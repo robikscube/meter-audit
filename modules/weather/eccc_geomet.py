@@ -1,0 +1,345 @@
+"""Environment and Climate Change Canada (ECCC) MSC GeoMet OGC API client."""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable, Sequence
+from datetime import date
+from typing import Any
+
+import httpx
+
+from contracts import Granularity, WeatherSeries
+from modules.weather.cache import WeatherFileCache
+from modules.weather.errors import WeatherProviderError
+from modules.weather.geocoding import ResolvedLocation
+from modules.weather.http_utils import get_json_with_retries
+from modules.weather.nasa_power import scrub_temperature
+from modules.weather.station_matching import (
+    CandidateStation,
+    RankedStation,
+    StationMatchConfig,
+    bounding_box_for_radius,
+    build_weather_series_from_daily,
+    rank_candidate_stations,
+)
+
+ECCC_STATIONS_URL = "https://api.weather.gc.ca/collections/climate-stations/items"
+ECCC_DAILY_URL = "https://api.weather.gc.ca/collections/climate-daily/items"
+ECCC_ATTRIBUTION = (
+    "Environment and Climate Change Canada (ECCC) MSC GeoMet OGC API "
+    "(Open Government Licence - Canada)"
+)
+
+
+def _parse_iso_date(raw: object) -> date | None:
+    if not isinstance(raw, str):
+        return None
+    stripped = raw.strip()
+    if len(stripped) < 10:
+        return None
+    try:
+        return date.fromisoformat(stripped[:10])
+    except ValueError:
+        return None
+
+
+def _parse_optional_float(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+    elif isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            val = float(stripped)
+        except ValueError:
+            return None
+    else:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def parse_eccc_stations_geojson(payload: dict[str, Any]) -> list[CandidateStation]:
+    """Parse ECCC `climate-stations` GeoJSON FeatureCollection into CandidateStations."""
+    features = payload.get("features")
+    if not isinstance(features, list):
+        raise WeatherProviderError("ECCC climate-stations GeoJSON is missing 'features' list.")
+
+    stations: list[CandidateStation] = []
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties")
+        geom = feature.get("geometry")
+        if not isinstance(props, dict) or not isinstance(geom, dict):
+            continue
+
+        coords = geom.get("coordinates")
+        if not isinstance(coords, list) or len(coords) < 2:
+            continue
+        lon = _parse_optional_float(coords[0])
+        lat = _parse_optional_float(coords[1])
+        if lat is None or lon is None or not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
+            continue
+
+        raw_id = props.get("CLIMATE_IDENTIFIER") or props.get("STN_ID")
+        if raw_id is None:
+            continue
+        station_id = str(raw_id).strip()
+        if not station_id:
+            continue
+
+        raw_name = props.get("STATION_NAME")
+        name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+        elev = _parse_optional_float(props.get("ELEVATION"))
+        active_start = _parse_iso_date(props.get("DAILY_FIRST_DATE") or props.get("FIRST_DATE"))
+        active_end = _parse_iso_date(props.get("DAILY_LAST_DATE") or props.get("LAST_DATE"))
+
+        stations.append(
+            CandidateStation(
+                provider="eccc_geomet",
+                station_id=station_id,
+                name=name,
+                latitude=lat,
+                longitude=lon,
+                elevation_m=elev,
+                active_start=active_start,
+                active_end=active_end,
+            )
+        )
+    return stations
+
+
+def parse_eccc_daily_geojson(payload: dict[str, Any]) -> dict[date, float | None]:
+    """Parse ECCC `climate-daily` GeoJSON FeatureCollection into daily °C map."""
+    features = payload.get("features")
+    if not isinstance(features, list):
+        raise WeatherProviderError("ECCC climate-daily GeoJSON is missing 'features' list.")
+
+    daily: dict[date, float | None] = {}
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties")
+        if not isinstance(props, dict):
+            continue
+
+        obs_date = _parse_iso_date(props.get("LOCAL_DATE"))
+        if obs_date is None:
+            continue
+
+        mean_temp = scrub_temperature(_parse_optional_float(props.get("MEAN_TEMPERATURE")))
+        if mean_temp is None:
+            tmax = scrub_temperature(_parse_optional_float(props.get("MAX_TEMPERATURE")))
+            tmin = scrub_temperature(_parse_optional_float(props.get("MIN_TEMPERATURE")))
+            if tmax is not None and tmin is not None:
+                mean_temp = round((tmax + tmin) / 2.0, 4)
+
+        daily[obs_date] = mean_temp
+    return daily
+
+
+def _has_next_link(payload: dict[str, Any]) -> bool:
+    links = payload.get("links")
+    if not isinstance(links, list):
+        return False
+    return any(
+        isinstance(link, dict) and link.get("rel") == "next" and isinstance(link.get("href"), str)
+        for link in links
+    )
+
+
+class EcccGeometClient:
+    """HTTP client for ECCC MSC GeoMet `climate-stations` and `climate-daily` OGC APIs."""
+
+    def __init__(
+        self,
+        *,
+        client: httpx.Client,
+        cache: WeatherFileCache | None = None,
+        max_retries: int = 3,
+        backoff_base_seconds: float = 0.5,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._client = client
+        self._cache = cache
+        self._max_retries = max_retries
+        self._backoff_base_seconds = backoff_base_seconds
+        self._sleep_fn = sleep_fn
+
+    def _get_cached_json(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+        cache_key: str | None = None
+        if self._cache is not None:
+            cache_key = self._cache.make_key("eccc_geomet", {"url": url, "params": params})
+            cached = self._cache.get("eccc_geomet", cache_key)
+            if cached is not None:
+                return cached
+
+        payload = get_json_with_retries(
+            self._client,
+            url,
+            params=params,
+            provider_label="ECCC GeoMet",
+            max_retries=self._max_retries,
+            backoff_base_seconds=self._backoff_base_seconds,
+            sleep_fn=self._sleep_fn,
+        )
+        if self._cache is not None and cache_key is not None:
+            self._cache.set("eccc_geomet", cache_key, payload)
+        return payload
+
+    def discover_stations(
+        self,
+        location: ResolvedLocation,
+        start_date: date,
+        end_date: date,
+        *,
+        match_config: StationMatchConfig | None = None,
+        limit: int = 200,
+    ) -> tuple[RankedStation, ...]:
+        """Discover and rank Canadian climate stations within max_radius_km."""
+        cfg = match_config if match_config is not None else StationMatchConfig()
+        min_lat, min_lon, max_lat, max_lon = bounding_box_for_radius(
+            location.latitude,
+            location.longitude,
+            cfg.max_radius_km,
+        )
+        # OGC API bbox order is min_lon,min_lat,max_lon,max_lat.
+        params = {
+            "f": "json",
+            "bbox": f"{min_lon:.4f},{min_lat:.4f},{max_lon:.4f},{max_lat:.4f}",
+            "limit": str(limit),
+        }
+        payload = self._get_cached_json(ECCC_STATIONS_URL, params)
+        candidates = parse_eccc_stations_geojson(payload)
+        return rank_candidate_stations(
+            candidates,
+            location.latitude,
+            location.longitude,
+            start_date,
+            end_date,
+            config=cfg,
+        )
+
+    def fetch_station_series(
+        self,
+        station: CandidateStation,
+        location: ResolvedLocation,
+        start_date: date,
+        end_date: date,
+        granularity: Granularity,
+        *,
+        fallback_reason: str | None = None,
+        page_limit: int = 500,
+        max_pages: int = 20,
+    ) -> WeatherSeries:
+        """Fetch paginated `climate-daily` observations for one ECCC station."""
+        daily_temps: dict[date, float | None] = {}
+        datetime_range = f"{start_date.isoformat()}T00:00:00Z/{end_date.isoformat()}T23:59:59Z"
+
+        for page_idx in range(max_pages):
+            offset = page_idx * page_limit
+            params = {
+                "f": "json",
+                "CLIMATE_IDENTIFIER": station.station_id,
+                "datetime": datetime_range,
+                "limit": str(page_limit),
+                "offset": str(offset),
+            }
+            payload = self._get_cached_json(ECCC_DAILY_URL, params)
+            page_daily = parse_eccc_daily_geojson(payload)
+            daily_temps.update(page_daily)
+
+            features = payload.get("features")
+            feature_count = len(features) if isinstance(features, list) else 0
+            if not _has_next_link(payload) and feature_count < page_limit:
+                break
+
+        return build_weather_series_from_daily(
+            station=station,
+            daily_temps_c=daily_temps,
+            target_latitude=location.latitude,
+            target_longitude=location.longitude,
+            start_date=start_date,
+            end_date=end_date,
+            granularity=granularity,
+            attribution=ECCC_ATTRIBUTION,
+            fallback_reason=fallback_reason,
+        )
+
+    def fetch_ranked_with_fallback(
+        self,
+        location: ResolvedLocation,
+        start_date: date,
+        end_date: date,
+        granularity: Granularity,
+        *,
+        match_config: StationMatchConfig | None = None,
+        candidate_stations: Sequence[CandidateStation] | None = None,
+    ) -> tuple[WeatherSeries | None, list[str]]:
+        """Try top-k ranked ECCC stations, cascading on HTTP error or >max_missing_pct gaps."""
+        cfg = match_config if match_config is not None else StationMatchConfig()
+        reasons: list[str] = []
+
+        if candidate_stations is not None:
+            ranked = rank_candidate_stations(
+                candidate_stations,
+                location.latitude,
+                location.longitude,
+                start_date,
+                end_date,
+                config=cfg,
+            )
+        else:
+            try:
+                ranked = self.discover_stations(
+                    location,
+                    start_date,
+                    end_date,
+                    match_config=cfg,
+                )
+            except WeatherProviderError as exc:
+                reasons.append(f"eccc_geomet discovery failed: {exc}")
+                return None, reasons
+
+        if not ranked:
+            reasons.append(
+                f"eccc_geomet found no stations within {cfg.max_radius_km:.0f} km "
+                "overlapping date range"
+            )
+            return None, reasons
+
+        best_series: WeatherSeries | None = None
+        for item in ranked:
+            station = item.station
+            try:
+                series = self.fetch_station_series(
+                    station,
+                    location,
+                    start_date,
+                    end_date,
+                    granularity,
+                )
+            except WeatherProviderError as exc:
+                reasons.append(f"eccc_geomet station {station.station_id} failed: {exc}")
+                continue
+
+            if (
+                best_series is None
+                or series.missing_temperature_pct < best_series.missing_temperature_pct
+            ):
+                best_series = series
+
+            if series.missing_temperature_pct <= cfg.max_missing_pct:
+                return series, reasons
+
+            reasons.append(
+                f"eccc_geomet station {station.station_id} had "
+                f"{series.missing_temperature_pct:.2f}% missing (> {cfg.max_missing_pct:.2f}%)"
+            )
+
+        return best_series, reasons
