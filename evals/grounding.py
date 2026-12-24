@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import math
 import re
+from collections.abc import Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
@@ -106,6 +107,7 @@ def _mask_non_claim_metadata(line: str) -> str:
 def _build_ground_truth_pool(
     fit_result: GoodnessOfFitData,
     savings_result: SavingsData,
+    extra_grounded_values: Sequence[float] = (),
 ) -> list[float]:
     values: list[float] = [
         fit_result.cv_rmse,
@@ -117,6 +119,8 @@ def _build_ground_truth_pool(
         savings_result.savings_pct,
         savings_result.uncertainty_pct,
     ]
+    if savings_result.confidence_level is not None:
+        values.append(savings_result.confidence_level * 100.0)
     for opt in (
         savings_result.rate_per_kwh,
         savings_result.co2_factor,
@@ -129,6 +133,7 @@ def _build_ground_truth_pool(
     for row in savings_result.monthly_comparison:
         values.extend([row.counterfactual_kwh, row.actual_kwh, row.avoided_kwh])
 
+    values.extend(float(v) for v in extra_grounded_values)
     return values
 
 
@@ -199,9 +204,12 @@ def audit_report_grounding(
     *,
     abs_tol: float = 1e-9,
     allow_comma_formatting: bool = True,
+    extra_grounded_values: Sequence[float] = (),
 ) -> GroundingAuditResult:
     """Verify every numeric claim in ``report_text`` matches ``fit_result`` / ``savings_result``."""
-    pool = _build_ground_truth_pool(fit_result, savings_result)
+    pool = _build_ground_truth_pool(
+        fit_result, savings_result, extra_grounded_values=extra_grounded_values
+    )
 
     # Strip fenced code blocks while preserving line count.
     text = _CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), report_text)
