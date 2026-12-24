@@ -41,6 +41,18 @@ class UnitEvalRun(BaseModel):
     fit: GoodnessOfFitData
 
 
+class SyracuseInsufficiencyCheck(BaseModel):
+    """Fail-closed sufficiency gate verification record for partial Syracuse data."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    unit_id: str
+    channel: str
+    rejected_fail_closed: bool
+    emitted_savings: bool = False
+    reason: str = ""
+
+
 class BDG2EvalRun(BaseModel):
     """Result wrapper for one BDG2 Year 1 vs. Year 2 evaluation."""
 
@@ -108,15 +120,33 @@ def evaluate_syracuse_eval1(
     retrofitted_results: list[UnitEvalRun],
     control_results: list[UnitEvalRun],
     *,
+    insufficiency_checks: list[SyracuseInsufficiencyCheck] | None = None,
     alpha: float = 0.05,
     control_tolerance_pct: float = 5.0,
 ) -> EvalCaseResult:
-    """Eval 1: Verify positive significant retrofit savings vs. ~0 control change."""
+    """Eval 1: Verify positive significant retrofit savings vs. ~0 control change.
+
+    When ``insufficiency_checks`` is supplied, also enforces that partial-year
+    Syracuse Figshare 27155988 units fail closed without emitting savings.
+    """
     failures: list[str] = []
     if not retrofitted_results:
         failures.append("No retrofitted unit results supplied.")
     if not control_results:
         failures.append("No control unit/channel results supplied.")
+
+    insuff_passed = True
+    if insufficiency_checks is not None:
+        if not insufficiency_checks:
+            insuff_passed = False
+            failures.append("No Syracuse fail-closed insufficiency checks recorded.")
+        for chk in insufficiency_checks:
+            if not chk.rejected_fail_closed or chk.emitted_savings:
+                insuff_passed = False
+                failures.append(
+                    f"Syracuse {chk.unit_id}/{chk.channel} failed to fail closed "
+                    f"(rejected={chk.rejected_fail_closed}, emitted_savings={chk.emitted_savings})."
+                )
 
     retro_pcts = [r.savings.savings_pct for r in retrofitted_results]
     ctrl_pcts = [c.savings.savings_pct for c in control_results]
@@ -162,6 +192,9 @@ def evaluate_syracuse_eval1(
         "mean_control_savings_pct": round(mean_ctrl, 6),
         "control_bound_pct": round(ctrl_bound, 6),
     }
+    if insufficiency_checks is not None:
+        metrics["n_insufficiency_checks"] = len(insufficiency_checks)
+        metrics["syracuse_fail_closed_passed"] = insuff_passed
     if p_retro is not None:
         metrics["p_retro_gt_zero"] = round(p_retro, 8)
     if p_diff is not None:
@@ -171,11 +204,16 @@ def evaluate_syracuse_eval1(
     summary = (
         f"PASS: Retrofitted mean={mean_retro:.2f}% vs control mean={mean_ctrl:.2f}%."
         if passed
-        else f"FAIL: {len(failures)} Syracuse Eval 1 check(s) failed."
+        else f"FAIL: {len(failures)} Eval 1 check(s) failed."
     )
+    if passed and insufficiency_checks is not None:
+        summary = (
+            f"PASS: {len(insufficiency_checks)} Syracuse unit(s) failed closed; "
+            f"retrofitted mean={mean_retro:.2f}% vs control mean={mean_ctrl:.2f}%."
+        )
     return EvalCaseResult(
         eval_id="eval_1_syracuse",
-        name="Syracuse Retrofit vs. Control",
+        name="True Retrofit Savings & Syracuse Fail-Closed Check",
         passed=passed,
         summary=summary,
         metrics=metrics,

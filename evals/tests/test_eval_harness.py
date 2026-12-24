@@ -16,6 +16,7 @@ from evals.contracts_adapter import (
 )
 from evals.metrics import (
     BDG2EvalRun,
+    SyracuseInsufficiencyCheck,
     UnitEvalRun,
     check_ashrae_g14,
     evaluate_bdg2_eval2,
@@ -28,8 +29,14 @@ from evals.runner import run_eval_suite
 class _StubPipelineAdapter:
     """Minimal deterministic double for exercising evals/runner.py end-to-end."""
 
-    def __init__(self, *, hallucinate_report: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        hallucinate_report: bool = False,
+        accept_partial_syracuse: bool = False,
+    ) -> None:
         self.hallucinate_report = hallucinate_report
+        self.accept_partial_syracuse = accept_partial_syracuse
         self._models: dict[str, tuple[str, str]] = {}
 
     def profile_meter_file(
@@ -40,10 +47,10 @@ class _StubPipelineAdapter:
         return MeterProfileData(
             file_path=str(file_path),
             granularity="daily",
-            date_start="2021-08-02",
-            date_end="2022-05-31",
-            row_count=300,
-            missing_interval_count=5,
+            date_start="2018-01-01",
+            date_end="2018-12-31",
+            row_count=365,
+            missing_interval_count=0,
             data_sufficiency_passed=True,
         )
 
@@ -71,8 +78,12 @@ class _StubPipelineAdapter:
         baseline_end: str,
         model_type: str,
     ) -> BaselineModelData:
+        if "syracuse" in str(meter_series_path).lower() and not self.accept_partial_syracuse:
+            raise RuntimeError(
+                "eemeter.sufficiency_criteria.incorrect_number_of_total_days: "
+                "Baseline length is not within the expected range of 329.0-366 days."
+            )
         mid = f"m_{len(self._models) + 1}"
-        # Tag model with source filename for deterministic test scenario routing.
         self._models[mid] = (meter_series_path.name, weather_series.reference_id)
         return BaselineModelData(
             baseline_model_id=mid,
@@ -100,41 +111,41 @@ class _StubPipelineAdapter:
         co2_factor: float | None = None,
     ) -> SavingsData:
         name = post_meter_series_path.name
-        if "syracuse" in str(post_meter_series_path).lower():
-            # Distinguishes control vs retrofitted via call sequence in runner (odd=hvac, even=non_hvac)
-            idx = int(baseline_model_id.split("_")[1])
-            is_retro = idx % 2 == 1
-            if is_retro:
-                pct = 74.0 if idx == 1 else 78.0
-                cf = 10000.0
-                avoided = cf * pct / 100.0
-                return SavingsData(
-                    baseline_model_id=baseline_model_id,
-                    counterfactual_kwh=cf,
-                    actual_kwh=cf - avoided,
-                    avoided_kwh=avoided,
-                    savings_pct=pct,
-                    uncertainty_pct=3.5,
-                )
-            pct = 0.5 if idx == 2 else -0.8
-            cf = 5000.0
-            avoided = cf * pct / 100.0
+        if "opendsm_110596" in name:
             return SavingsData(
                 baseline_model_id=baseline_model_id,
-                counterfactual_kwh=cf,
-                actual_kwh=cf - avoided,
-                avoided_kwh=avoided,
-                savings_pct=pct,
-                uncertainty_pct=4.0,
+                counterfactual_kwh=10000.0,
+                actual_kwh=7920.0,
+                avoided_kwh=2080.0,
+                savings_pct=20.8,
+                uncertainty_pct=2.96,
             )
-        if "Panther" in name:
+        if "opendsm_120841" in name:
+            return SavingsData(
+                baseline_model_id=baseline_model_id,
+                counterfactual_kwh=10000.0,
+                actual_kwh=8020.0,
+                avoided_kwh=1980.0,
+                savings_pct=19.8,
+                uncertainty_pct=1.16,
+            )
+        if "Fox_office_Clayton" in name:
             return SavingsData(
                 baseline_model_id=baseline_model_id,
                 counterfactual_kwh=20000.0,
-                actual_kwh=19800.0,
-                avoided_kwh=200.0,
-                savings_pct=1.0,
-                uncertainty_pct=4.5,
+                actual_kwh=19620.0,
+                avoided_kwh=380.0,
+                savings_pct=1.9,
+                uncertainty_pct=2.4,
+            )
+        if "Peacock_office_Effie" in name:
+            return SavingsData(
+                baseline_model_id=baseline_model_id,
+                counterfactual_kwh=20000.0,
+                actual_kwh=20200.0,
+                avoided_kwh=-200.0,
+                savings_pct=-1.0,
+                uncertainty_pct=2.8,
             )
         return SavingsData(
             baseline_model_id=baseline_model_id,
@@ -178,7 +189,7 @@ def _write_fake_cache(cache_root: Path) -> None:
                         "daily": {
                             "path": str(syr / f"daily_{uid}_{period}.csv"),
                             "start": "2021-08-02" if period == "before" else "2022-08-14",
-                            "end": "2022-05-31" if period == "before" else "2023-05-31",
+                            "end": "2022-06-14" if period == "before" else "2023-05-09",
                         },
                     }
                     for uid in ("341_1", "341_2")
@@ -189,26 +200,45 @@ def _write_fake_cache(cache_root: Path) -> None:
         encoding="utf-8",
     )
 
-    bdg = cache_root / "bdg2"
-    bdg.mkdir(parents=True)
-    (bdg / "raw_hourly_Panther_education_Rosalie.csv").write_text("timestamp,meter_reading_kwh\n", encoding="utf-8")
-    (bdg / "daily_Panther_education_Rosalie_2016.csv").write_text("date,kwh\n", encoding="utf-8")
-    (bdg / "daily_Panther_education_Rosalie_2017.csv").write_text("date,kwh\n", encoding="utf-8")
-    (bdg / "manifest.json").write_text(
-        json.dumps(
+    odsm = cache_root / "opendsm"
+    odsm.mkdir(parents=True)
+    treatment_records = []
+    for mid in (110596, 120841):
+        b_path = odsm / f"daily_opendsm_{mid}_baseline.csv"
+        r_path = odsm / f"daily_opendsm_{mid}_reporting.csv"
+        b_path.write_text("date,kwh,outdoor_temp_c\n2018-01-01,100,0\n", encoding="utf-8")
+        r_path.write_text("date,kwh,outdoor_temp_c\n2019-01-01,80,0\n", encoding="utf-8")
+        treatment_records.append(
             {
-                "buildings": [
-                    {
-                        "metadata": {"building_id": "Panther_education_Rosalie", "lat": "28.5", "lng": "-81.3"},
-                        "raw_hourly_csv": str(bdg / "raw_hourly_Panther_education_Rosalie.csv"),
-                        "daily_2016": {"path": str(bdg / "daily_Panther_education_Rosalie_2016.csv")},
-                        "daily_2017": {"path": str(bdg / "daily_Panther_education_Rosalie_2017.csv")},
-                    }
-                ]
+                "meter_id": mid,
+                "baseline": {"path": str(b_path), "periods": 365, "start": "2018-01-01", "end": "2018-12-31"},
+                "reporting": {"path": str(r_path), "periods": 365, "start": "2019-01-01", "end": "2019-12-31"},
             }
-        ),
+        )
+    (odsm / "manifest.json").write_text(
+        json.dumps({"treatment_meters": treatment_records}),
         encoding="utf-8",
     )
+
+    bdg = cache_root / "bdg2"
+    bdg.mkdir(parents=True)
+    buildings = []
+    for bid, lat, lng in (
+        ("Fox_office_Clayton", "33.42", "-111.93"),
+        ("Peacock_office_Effie", "40.35", "-74.70"),
+    ):
+        (bdg / f"raw_hourly_{bid}.csv").write_text("timestamp,meter_reading_kwh\n", encoding="utf-8")
+        (bdg / f"daily_{bid}_2016.csv").write_text("date,kwh\n", encoding="utf-8")
+        (bdg / f"daily_{bid}_2017.csv").write_text("date,kwh\n", encoding="utf-8")
+        buildings.append(
+            {
+                "metadata": {"building_id": bid, "lat": lat, "lng": lng},
+                "raw_hourly_csv": str(bdg / f"raw_hourly_{bid}.csv"),
+                "daily_2016": {"path": str(bdg / f"daily_{bid}_2016.csv")},
+                "daily_2017": {"path": str(bdg / f"daily_{bid}_2017.csv")},
+            }
+        )
+    (bdg / "manifest.json").write_text(json.dumps({"buildings": buildings}), encoding="utf-8")
 
     rmv = cache_root / "rmv2"
     rmv.mkdir(parents=True)
@@ -241,23 +271,57 @@ def test_eval1_syracuse_fails_on_control_drift() -> None:
     fit = GoodnessOfFitData(baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True)
     retro = [
         UnitEvalRun(
-            unit_id="341_1",
+            unit_id="opendsm_110596",
             role="retrofitted",
-            channel="hvac_kwh",
+            channel="kwh",
             fit=fit,
             savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=25, avoided_kwh=75, savings_pct=75.0, uncertainty_pct=3.0),
         )
     ]
     bad_ctrl = [
         UnitEvalRun(
-            unit_id="341_1",
+            unit_id="Fox_office_Clayton",
             role="control",
-            channel="non_hvac_kwh",
+            channel="kwh",
             fit=fit,
             savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=80, avoided_kwh=20, savings_pct=20.0, uncertainty_pct=3.0),
         )
     ]
     assert evaluate_syracuse_eval1(retro, bad_ctrl).passed is False
+
+
+def test_eval1_fails_when_syracuse_does_not_fail_closed() -> None:
+    fit = GoodnessOfFitData(baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True)
+    retro = [
+        UnitEvalRun(
+            unit_id="opendsm_110596",
+            role="retrofitted",
+            channel="kwh",
+            fit=fit,
+            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=75, avoided_kwh=25, savings_pct=25.0, uncertainty_pct=3.0),
+        )
+    ]
+    ctrl = [
+        UnitEvalRun(
+            unit_id="Fox_office_Clayton",
+            role="control",
+            channel="kwh",
+            fit=fit,
+            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=99, avoided_kwh=1, savings_pct=1.0, uncertainty_pct=3.0),
+        )
+    ]
+    bad_checks = [
+        SyracuseInsufficiencyCheck(
+            unit_id="341_1",
+            channel="hvac_kwh",
+            rejected_fail_closed=False,
+            emitted_savings=False,
+            reason="Unexpectedly accepted insufficient baseline.",
+        )
+    ]
+    res = evaluate_syracuse_eval1(retro, ctrl, insufficiency_checks=bad_checks)
+    assert res.passed is False
+    assert res.metrics["syracuse_fail_closed_passed"] is False
 
 
 def test_eval2_bdg2_fails_on_false_positive() -> None:
@@ -287,13 +351,16 @@ def test_runner_passes_all_4_evals_end_to_end(tmp_path: Path) -> None:
 
     report = run_eval_suite(adapter=adapter, cache_dir=cache_root, selected="all", reference_fn=_ref)
     assert report.passed is True
-    assert {r.eval_id for r in report.results} == {
+    assert [r.eval_id for r in report.results] == [
         "eval_1_syracuse",
         "eval_2_bdg2",
         "eval_3_parity",
         "eval_4_grounding",
-    }
-    assert len(report.grounding_audits) == 6
+    ]
+    eval1 = report.results[0]
+    assert eval1.metrics["syracuse_fail_closed_passed"] is True
+    assert eval1.metrics["n_insufficiency_checks"] == 2
+    assert len(report.grounding_audits) == 5  # 2 BDG2 + 2 OpenDSM + 1 RMV2
 
 
 def test_runner_catches_hallucinated_report_in_eval4(tmp_path: Path) -> None:

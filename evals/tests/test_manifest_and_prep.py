@@ -9,11 +9,13 @@ from pathlib import Path
 import pytest
 
 from evals.datasets.fetch_bdg2 import prep_bdg2_buildings
+from evals.datasets.fetch_opendsm import prep_opendsm_treatment_meters
 from evals.datasets.fetch_rmv2 import prep_rmv2_building
 from evals.datasets.fetch_syracuse import prep_syracuse_unit
 from evals.datasets.manifest import (
     BDG2_DEFAULT_BUILDINGS,
     BDG2_FILES,
+    BDG2_V2_NRE_STAGING_BUILDINGS,
     BDG2_ZENODO_RECORD_ID,
     SYRACUSE_FILES,
     DownloadError,
@@ -41,10 +43,45 @@ def test_syracuse_manifest_has_16_unique_file_ids() -> None:
 
 def test_bdg2_manifest_uses_lfs_media_and_correct_zenodo_record() -> None:
     assert BDG2_ZENODO_RECORD_ID == 3887306
-    assert len(BDG2_DEFAULT_BUILDINGS) == 3
+    assert [b.building_id for b in BDG2_DEFAULT_BUILDINGS] == [
+        "Fox_office_Clayton",
+        "Peacock_office_Effie",
+        "Robin_office_Gayle",
+    ]
+    assert [b.building_id for b in BDG2_V2_NRE_STAGING_BUILDINGS] == ["Rat_office_Adele"]
     for spec in BDG2_FILES:
         assert spec.url.startswith("https://media.githubusercontent.com/")
         assert spec.reject_git_lfs is True
+
+
+def test_prep_opendsm_treatment_meters_converts_f_to_c_and_shifts_reporting(tmp_path: Path) -> None:
+    import pandas as pd
+
+    idx = pd.date_range("2018-01-01", periods=48, freq="h", tz="UTC")
+    df = pd.DataFrame(
+        {
+            "id": [110596] * 48,
+            "datetime": idx,
+            "temperature": [32.0] * 24 + [50.0] * 24,
+            "observed_baseline": [10.0] * 48,
+            "observed_reporting": [8.0] * 48,
+        }
+    )
+    pq_path = tmp_path / "hourly_data_0.parquet"
+    df.to_parquet(pq_path, engine="pyarrow", index=False)
+
+    out_dir = tmp_path / "cache"
+    records = prep_opendsm_treatment_meters(pq_path, out_dir, meter_ids=(110596,))
+    assert len(records) == 1
+    assert records[0]["meter_id"] == 110596
+    base_rows = list(csv.DictReader((out_dir / "daily_opendsm_110596_baseline.csv").open(encoding="utf-8")))
+    rep_rows = list(csv.DictReader((out_dir / "daily_opendsm_110596_reporting.csv").open(encoding="utf-8")))
+    assert [r["date"] for r in base_rows] == ["2018-01-01", "2018-01-02"]
+    assert [r["date"] for r in rep_rows] == ["2019-01-01", "2019-01-02"]
+    assert float(base_rows[0]["kwh"]) == pytest.approx(240.0)
+    assert float(rep_rows[0]["kwh"]) == pytest.approx(192.0)
+    assert float(base_rows[0]["outdoor_temp_c"]) == pytest.approx(0.0)
+    assert float(base_rows[1]["outdoor_temp_c"]) == pytest.approx(10.0)
 
 
 def test_git_lfs_pointer_detection_rejects_stub(tmp_path: Path) -> None:
