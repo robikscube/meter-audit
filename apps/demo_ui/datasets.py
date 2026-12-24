@@ -21,7 +21,7 @@ class PresetDataset(BaseModel):
 
     dataset_id: str
     label: str
-    group: Literal["syracuse", "bdg2", "rmv2"]
+    group: Literal["syracuse", "opendsm", "bdg2", "rmv2"]
     description: str
     pre_csv: str
     post_csv: str
@@ -169,9 +169,50 @@ def _discover_rmv2(cache_root: Path) -> list[PresetDataset]:
     return presets
 
 
+def _discover_opendsm(cache_root: Path) -> list[PresetDataset]:
+    manifest_path = cache_root / "opendsm" / "manifest.json"
+    if not manifest_path.exists():
+        return []
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    presets: list[PresetDataset] = []
+    for rec in manifest.get("treatment_meters", []):
+        meter_id = rec["meter_id"]
+        pre_info = rec["baseline"]
+        post_info = rec["reporting"]
+        pre_path = Path(str(pre_info["path"]))
+        post_path = Path(str(post_info["path"]))
+        presets.append(
+            PresetDataset(
+                dataset_id=f"opendsm_{meter_id}",
+                label=f"OpenDSM ComStock #{meter_id} (Full-Year Retrofit)",
+                group="opendsm",
+                description=(
+                    f"OpenDSM hourly_data_0.parquet meter {meter_id}: "
+                    "365-day baseline vs. 365-day post-retrofit."
+                ),
+                pre_csv=str(pre_path),
+                post_csv=str(post_path),
+                pre_start=str(pre_info["start"]),
+                pre_end=_next_day_iso(str(pre_info["end"])),
+                post_start=str(post_info["start"]),
+                post_end=_next_day_iso(str(post_info["end"])),
+                granularity=Granularity.DAILY,
+                model_type=ModelType.CALTRACK_DAILY,
+                value_column="kwh",
+                latitude=None,
+                longitude=None,
+                bundled_weather_col="outdoor_temp_c",
+                default_weather_mode="bundled",
+                ready=pre_path.exists() and post_path.exists(),
+            )
+        )
+    return presets
+
+
 def discover_presets(cache_root: Path = DEFAULT_CACHE_ROOT) -> list[PresetDataset]:
     """Return all prepared real public datasets found under ``cache_root``."""
     return [
+        *_discover_opendsm(cache_root),
         *_discover_syracuse(cache_root),
         *_discover_bdg2(cache_root),
         *_discover_rmv2(cache_root),

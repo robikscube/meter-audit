@@ -45,9 +45,7 @@ class GroundingAuditResult(BaseModel):
 # Number literal (supports optional leading sign, comma grouping, decimal fraction)
 _NUM = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 
-_NON_FINITE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:NaN|nan|Infinity|-Infinity|inf|-inf)\b"
-)
+_NON_FINITE_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:NaN|nan|Infinity|-Infinity|inf|-inf)\b")
 _HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^>]+>")
 _CODE_FENCE_RE: Final[re.Pattern[str]] = re.compile(r"```.*?```", re.DOTALL)
 _ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"\b\d{4}-\d{2}(?:-\d{2})?\b")

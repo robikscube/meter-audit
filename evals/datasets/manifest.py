@@ -86,23 +86,151 @@ SYRACUSE_ALL_UNITS: Final[tuple[str, ...]] = tuple(f"341_{i}" for i in range(1, 
 
 SYRACUSE_FILES: Final[tuple[SyracuseFileSpec, ...]] = (
     # Before Retrofit (48 cols, Aug 2021 - May 2022)
-    SyracuseFileSpec("341_1", "before", 49643052, "All_Files_Combined_341_1.csv", 148106757, "940a425a5d01cb5620af4684244fc8d2", 48),
-    SyracuseFileSpec("341_2", "before", 49643061, "All_Files_Combined_341_2.csv", 166247523, "7b65be776b0ad961aeb2f747ab42ba39", 48),
-    SyracuseFileSpec("341_3", "before", 49643064, "All_Files_Combined_341_3.csv", 167576403, "09f5b12b334207054d27d663943ae169", 48),
-    SyracuseFileSpec("341_4", "before", 49643055, "All_Files_Combined_341_4.csv", 155495736, "668f52f82a6ea18fa894fd7f7ff378e6", 48),
-    SyracuseFileSpec("341_5", "before", 49643058, "All_Files_Combined_341_5.csv", 155059844, "7fdaa817c3ac70ecf2345479001cb6ec", 48),
-    SyracuseFileSpec("341_6", "before", 49643067, "All_Files_Combined_341_6.csv", 163117782, "3f9ca6c35c131cb85fba46c58e0e6677", 48),
-    SyracuseFileSpec("341_7", "before", 49643070, "All_Files_Combined_341_7.csv", 169289596, "97d336e569e37d6dd3105d4a5912f4ce", 48),
-    SyracuseFileSpec("341_8", "before", 49643073, "All_Files_Combined_341_8.csv", 164322182, "d5225815b166a5b8cdffe46b3b62e811", 48),
+    SyracuseFileSpec(
+        "341_1",
+        "before",
+        49643052,
+        "All_Files_Combined_341_1.csv",
+        148106757,
+        "940a425a5d01cb5620af4684244fc8d2",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_2",
+        "before",
+        49643061,
+        "All_Files_Combined_341_2.csv",
+        166247523,
+        "7b65be776b0ad961aeb2f747ab42ba39",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_3",
+        "before",
+        49643064,
+        "All_Files_Combined_341_3.csv",
+        167576403,
+        "09f5b12b334207054d27d663943ae169",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_4",
+        "before",
+        49643055,
+        "All_Files_Combined_341_4.csv",
+        155495736,
+        "668f52f82a6ea18fa894fd7f7ff378e6",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_5",
+        "before",
+        49643058,
+        "All_Files_Combined_341_5.csv",
+        155059844,
+        "7fdaa817c3ac70ecf2345479001cb6ec",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_6",
+        "before",
+        49643067,
+        "All_Files_Combined_341_6.csv",
+        163117782,
+        "3f9ca6c35c131cb85fba46c58e0e6677",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_7",
+        "before",
+        49643070,
+        "All_Files_Combined_341_7.csv",
+        169289596,
+        "97d336e569e37d6dd3105d4a5912f4ce",
+        48,
+    ),
+    SyracuseFileSpec(
+        "341_8",
+        "before",
+        49643073,
+        "All_Files_Combined_341_8.csv",
+        164322182,
+        "d5225815b166a5b8cdffe46b3b62e811",
+        48,
+    ),
     # After Retrofit (49 cols, Aug 2022 - May 2023)
-    SyracuseFileSpec("341_1", "after", 49643085, "All_Files_Combined_341_1.csv", 180892433, "2db07cd40fd737890801bf6612155613", 49),
-    SyracuseFileSpec("341_2", "after", 49643088, "All_Files_Combined_341_2.csv", 180288270, "b6bd9eec419fdae15b86efa6f2054d3c", 49),
-    SyracuseFileSpec("341_3", "after", 49643079, "All_Files_Combined_341_3.csv", 141415942, "4527011bcd189a4bae4cbfe95a2803e3", 49),
-    SyracuseFileSpec("341_4", "after", 49643082, "All_Files_Combined_341_4.csv", 157889170, "8df7a642e523eb928d8dd81d1bd34d05", 49),
-    SyracuseFileSpec("341_5", "after", 49643091, "All_Files_Combined_341_5.csv", 181887224, "bd46cb5ddd2f7fb4f46821e4fe35d3e5", 49),
-    SyracuseFileSpec("341_6", "after", 49643094, "All_Files_Combined_341_6.csv", 180094771, "ef925e271702229b3fb05da3cb355d71", 49),
-    SyracuseFileSpec("341_7", "after", 49643097, "All_Files_Combined_341_7.csv", 182096803, "490dbaef9f244e7d05242e042b9631ce", 49),
-    SyracuseFileSpec("341_8", "after", 49643100, "All_Files_Combined_341_8.csv", 182373365, "280f1a12ffe45cdbf63a5240e9f91db2", 49),
+    SyracuseFileSpec(
+        "341_1",
+        "after",
+        49643085,
+        "All_Files_Combined_341_1.csv",
+        180892433,
+        "2db07cd40fd737890801bf6612155613",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_2",
+        "after",
+        49643088,
+        "All_Files_Combined_341_2.csv",
+        180288270,
+        "b6bd9eec419fdae15b86efa6f2054d3c",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_3",
+        "after",
+        49643079,
+        "All_Files_Combined_341_3.csv",
+        141415942,
+        "4527011bcd189a4bae4cbfe95a2803e3",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_4",
+        "after",
+        49643082,
+        "All_Files_Combined_341_4.csv",
+        157889170,
+        "8df7a642e523eb928d8dd81d1bd34d05",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_5",
+        "after",
+        49643091,
+        "All_Files_Combined_341_5.csv",
+        181887224,
+        "bd46cb5ddd2f7fb4f46821e4fe35d3e5",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_6",
+        "after",
+        49643094,
+        "All_Files_Combined_341_6.csv",
+        180094771,
+        "ef925e271702229b3fb05da3cb355d71",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_7",
+        "after",
+        49643097,
+        "All_Files_Combined_341_7.csv",
+        182096803,
+        "490dbaef9f244e7d05242e042b9631ce",
+        49,
+    ),
+    SyracuseFileSpec(
+        "341_8",
+        "after",
+        49643100,
+        "All_Files_Combined_341_8.csv",
+        182373365,
+        "280f1a12ffe45cdbf63a5240e9f91db2",
+        49,
+    ),
 )
 
 
@@ -110,8 +238,7 @@ SYRACUSE_FILES: Final[tuple[SyracuseFileSpec, ...]] = (
 # Building Data Genome Project 2 (BDG2)
 # ---------------------------------------------------------------------------
 BDG2_MEDIA_BASE: Final[str] = (
-    "https://media.githubusercontent.com/media/buds-lab/"
-    "building-data-genome-project-2/master/data"
+    "https://media.githubusercontent.com/media/buds-lab/building-data-genome-project-2/master/data"
 )
 BDG2_FILES: Final[tuple[RemoteFileSpec, ...]] = (
     RemoteFileSpec(
@@ -147,15 +274,47 @@ BDG2_ZENODO_ARCHIVE: Final[RemoteFileSpec] = RemoteFileSpec(
 )
 
 BDG2_DEFAULT_BUILDINGS: Final[tuple[BDG2BuildingSpec, ...]] = (
-    BDG2BuildingSpec("Fox_office_Clayton", "Fox", "Office", 5258.0, 33.42442530000004, -111.92814039999979, "US/Mountain"),
-    BDG2BuildingSpec("Peacock_office_Effie", "Peacock", "Office", 104667.0, 40.349999999999966, -74.69999999999995, "US/Eastern"),
-    BDG2BuildingSpec("Robin_office_Gayle", "Robin", "Office", 44789.0, 51.51878965384613, -0.1345562307692307, "Europe/London"),
+    BDG2BuildingSpec(
+        "Fox_office_Clayton",
+        "Fox",
+        "Office",
+        5258.0,
+        33.42442530000004,
+        -111.92814039999979,
+        "US/Mountain",
+    ),
+    BDG2BuildingSpec(
+        "Peacock_office_Effie",
+        "Peacock",
+        "Office",
+        104667.0,
+        40.349999999999966,
+        -74.69999999999995,
+        "US/Eastern",
+    ),
+    BDG2BuildingSpec(
+        "Robin_office_Gayle",
+        "Robin",
+        "Office",
+        44789.0,
+        51.51878965384613,
+        -0.1345562307692307,
+        "Europe/London",
+    ),
 )
 
 # Staged for V2 Non-Routine Event (NRE) / change-point testing (not stationary 2016 vs. 2017):
 # Rat_office_Adele exhibited a +33.09% year-over-year load shift in 2017 vs. 2016.
 BDG2_V2_NRE_STAGING_BUILDINGS: Final[tuple[BDG2BuildingSpec, ...]] = (
-    BDG2BuildingSpec("Rat_office_Adele", "Rat", "Office", 408000.0, 38.9035039800032, -77.0053494170663, "US/Eastern"),
+    BDG2BuildingSpec(
+        "Rat_office_Adele",
+        "Rat",
+        "Office",
+        408000.0,
+        38.9035039800032,
+        -77.0053494170663,
+        "US/Eastern",
+    ),
 )
 
 
@@ -176,7 +335,9 @@ RMV2_ALL_BUILDINGS: Final[tuple[int, ...]] = (1, 2, 3)
 def rmv2_building_files(building_num: int) -> tuple[RemoteFileSpec, RemoteFileSpec]:
     """Return pinned pre/post RemoteFileSpec pair for an RMV2.0 sample building."""
     if building_num not in RMV2_ALL_BUILDINGS:
-        raise ValueError(f"Unsupported RMV2.0 building_num={building_num}; expected one of {RMV2_ALL_BUILDINGS}")
+        raise ValueError(
+            f"Unsupported RMV2.0 building_num={building_num}; expected one of {RMV2_ALL_BUILDINGS}"
+        )
     return (
         RemoteFileSpec(
             name=f"pre_{building_num}",

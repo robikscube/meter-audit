@@ -167,8 +167,10 @@ class _StubPipelineAdapter:
             format="markdown",
             baseline_model_id=fit_result.baseline_model_id,
             content=(
-                f"Avoided energy: {savings_result.avoided_kwh} kWh ({pct_text} +/- {savings_result.uncertainty_pct}%). "
-                f"CV(RMSE) = {fit_result.cv_rmse}%, NMBE = {fit_result.nmbe}%, R² = {fit_result.r_squared}."
+                f"Avoided energy: {savings_result.avoided_kwh} kWh "
+                f"({pct_text} +/- {savings_result.uncertainty_pct}%). "
+                f"CV(RMSE) = {fit_result.cv_rmse}%, NMBE = {fit_result.nmbe}%, "
+                f"R² = {fit_result.r_squared}."
             ),
         )
 
@@ -177,8 +179,12 @@ def _write_fake_cache(cache_root: Path) -> None:
     syr = cache_root / "syracuse"
     syr.mkdir(parents=True)
     for uid in ("341_1", "341_2"):
-        (syr / f"daily_{uid}_before.csv").write_text("date,hvac_kwh\n2021-08-02,10\n", encoding="utf-8")
-        (syr / f"daily_{uid}_after.csv").write_text("date,hvac_kwh\n2022-08-14,3\n", encoding="utf-8")
+        (syr / f"daily_{uid}_before.csv").write_text(
+            "date,hvac_kwh\n2021-08-02,10\n", encoding="utf-8"
+        )
+        (syr / f"daily_{uid}_after.csv").write_text(
+            "date,hvac_kwh\n2022-08-14,3\n", encoding="utf-8"
+        )
     (syr / "manifest.json").write_text(
         json.dumps(
             {
@@ -211,8 +217,18 @@ def _write_fake_cache(cache_root: Path) -> None:
         treatment_records.append(
             {
                 "meter_id": mid,
-                "baseline": {"path": str(b_path), "periods": 365, "start": "2018-01-01", "end": "2018-12-31"},
-                "reporting": {"path": str(r_path), "periods": 365, "start": "2019-01-01", "end": "2019-12-31"},
+                "baseline": {
+                    "path": str(b_path),
+                    "periods": 365,
+                    "start": "2018-01-01",
+                    "end": "2018-12-31",
+                },
+                "reporting": {
+                    "path": str(r_path),
+                    "periods": 365,
+                    "start": "2019-01-01",
+                    "end": "2019-12-31",
+                },
             }
         )
     (odsm / "manifest.json").write_text(
@@ -227,7 +243,9 @@ def _write_fake_cache(cache_root: Path) -> None:
         ("Fox_office_Clayton", "33.42", "-111.93"),
         ("Peacock_office_Effie", "40.35", "-74.70"),
     ):
-        (bdg / f"raw_hourly_{bid}.csv").write_text("timestamp,meter_reading_kwh\n", encoding="utf-8")
+        (bdg / f"raw_hourly_{bid}.csv").write_text(
+            "timestamp,meter_reading_kwh\n", encoding="utf-8"
+        )
         (bdg / f"daily_{bid}_2016.csv").write_text("date,kwh\n", encoding="utf-8")
         (bdg / f"daily_{bid}_2017.csv").write_text("date,kwh\n", encoding="utf-8")
         buildings.append(
@@ -250,8 +268,20 @@ def _write_fake_cache(cache_root: Path) -> None:
                 "records": [
                     {
                         "building_num": 1,
-                        "pre": {"daily": {"path": str(rmv / "daily_rmv2_1_pre.csv"), "start": "2006-01-01", "end": "2006-12-31"}},
-                        "post": {"daily": {"path": str(rmv / "daily_rmv2_1_post.csv"), "start": "2017-01-01", "end": "2017-12-31"}},
+                        "pre": {
+                            "daily": {
+                                "path": str(rmv / "daily_rmv2_1_pre.csv"),
+                                "start": "2006-01-01",
+                                "end": "2006-12-31",
+                            }
+                        },
+                        "post": {
+                            "daily": {
+                                "path": str(rmv / "daily_rmv2_1_post.csv"),
+                                "start": "2017-01-01",
+                                "end": "2017-12-31",
+                            }
+                        },
                     }
                 ]
             }
@@ -268,14 +298,23 @@ def test_ashrae_g14_thresholds() -> None:
 
 
 def test_eval1_syracuse_fails_on_control_drift() -> None:
-    fit = GoodnessOfFitData(baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True)
+    fit = GoodnessOfFitData(
+        baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True
+    )
     retro = [
         UnitEvalRun(
             unit_id="opendsm_110596",
             role="retrofitted",
             channel="kwh",
             fit=fit,
-            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=25, avoided_kwh=75, savings_pct=75.0, uncertainty_pct=3.0),
+            savings=SavingsData(
+                baseline_model_id="m",
+                counterfactual_kwh=100,
+                actual_kwh=25,
+                avoided_kwh=75,
+                savings_pct=75.0,
+                uncertainty_pct=3.0,
+            ),
         )
     ]
     bad_ctrl = [
@@ -284,21 +323,37 @@ def test_eval1_syracuse_fails_on_control_drift() -> None:
             role="control",
             channel="kwh",
             fit=fit,
-            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=80, avoided_kwh=20, savings_pct=20.0, uncertainty_pct=3.0),
+            savings=SavingsData(
+                baseline_model_id="m",
+                counterfactual_kwh=100,
+                actual_kwh=80,
+                avoided_kwh=20,
+                savings_pct=20.0,
+                uncertainty_pct=3.0,
+            ),
         )
     ]
     assert evaluate_syracuse_eval1(retro, bad_ctrl).passed is False
 
 
 def test_eval1_fails_when_syracuse_does_not_fail_closed() -> None:
-    fit = GoodnessOfFitData(baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True)
+    fit = GoodnessOfFitData(
+        baseline_model_id="m", cv_rmse=10.0, nmbe=0.0, r_squared=0.9, passes_ashrae_g14=True
+    )
     retro = [
         UnitEvalRun(
             unit_id="opendsm_110596",
             role="retrofitted",
             channel="kwh",
             fit=fit,
-            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=75, avoided_kwh=25, savings_pct=25.0, uncertainty_pct=3.0),
+            savings=SavingsData(
+                baseline_model_id="m",
+                counterfactual_kwh=100,
+                actual_kwh=75,
+                avoided_kwh=25,
+                savings_pct=25.0,
+                uncertainty_pct=3.0,
+            ),
         )
     ]
     ctrl = [
@@ -307,7 +362,14 @@ def test_eval1_fails_when_syracuse_does_not_fail_closed() -> None:
             role="control",
             channel="kwh",
             fit=fit,
-            savings=SavingsData(baseline_model_id="m", counterfactual_kwh=100, actual_kwh=99, avoided_kwh=1, savings_pct=1.0, uncertainty_pct=3.0),
+            savings=SavingsData(
+                baseline_model_id="m",
+                counterfactual_kwh=100,
+                actual_kwh=99,
+                avoided_kwh=1,
+                savings_pct=1.0,
+                uncertainty_pct=3.0,
+            ),
         )
     ]
     bad_checks = [
@@ -325,14 +387,32 @@ def test_eval1_fails_when_syracuse_does_not_fail_closed() -> None:
 
 
 def test_eval2_bdg2_fails_on_false_positive() -> None:
-    s = SavingsData(baseline_model_id="m", counterfactual_kwh=1000, actual_kwh=850, avoided_kwh=150, savings_pct=15.0, uncertainty_pct=4.0)
-    res = evaluate_bdg2_eval2([BDG2EvalRun(building_id="Fox_office_Clayton", profile_ok=True, savings=s)])
+    s = SavingsData(
+        baseline_model_id="m",
+        counterfactual_kwh=1000,
+        actual_kwh=850,
+        avoided_kwh=150,
+        savings_pct=15.0,
+        uncertainty_pct=4.0,
+    )
+    res = evaluate_bdg2_eval2(
+        [BDG2EvalRun(building_id="Fox_office_Clayton", profile_ok=True, savings=s)]
+    )
     assert res.passed is False
 
 
 def test_eval3_parity_checks_1e6_tolerance() -> None:
-    fit = GoodnessOfFitData(baseline_model_id="m", cv_rmse=12.0, nmbe=0.5, r_squared=0.88, passes_ashrae_g14=True)
-    sav = SavingsData(baseline_model_id="m", counterfactual_kwh=1000.0, actual_kwh=900.0, avoided_kwh=100.0, savings_pct=10.0, uncertainty_pct=2.0)
+    fit = GoodnessOfFitData(
+        baseline_model_id="m", cv_rmse=12.0, nmbe=0.5, r_squared=0.88, passes_ashrae_g14=True
+    )
+    sav = SavingsData(
+        baseline_model_id="m",
+        counterfactual_kwh=1000.0,
+        actual_kwh=900.0,
+        avoided_kwh=100.0,
+        savings_pct=10.0,
+        uncertainty_pct=2.0,
+    )
     fit_ok = fit.model_copy(update={"cv_rmse": 12.0 + 5e-7})
     fit_bad = fit.model_copy(update={"cv_rmse": 12.0 + 1e-5})
     assert evaluate_parity_eval3(fit_ok, sav, fit, sav).passed is True
@@ -345,11 +425,22 @@ def test_runner_passes_all_4_evals_end_to_end(tmp_path: Path) -> None:
     adapter = _StubPipelineAdapter(hallucinate_report=False)
 
     def _ref(pre: Path, post: Path) -> tuple[GoodnessOfFitData, SavingsData]:
-        fit = GoodnessOfFitData(baseline_model_id="ref", cv_rmse=12.5, nmbe=-1.2, r_squared=0.89, passes_ashrae_g14=True)
-        sav = SavingsData(baseline_model_id="ref", counterfactual_kwh=8000.0, actual_kwh=7600.0, avoided_kwh=400.0, savings_pct=5.0, uncertainty_pct=2.0)
+        fit = GoodnessOfFitData(
+            baseline_model_id="ref", cv_rmse=12.5, nmbe=-1.2, r_squared=0.89, passes_ashrae_g14=True
+        )
+        sav = SavingsData(
+            baseline_model_id="ref",
+            counterfactual_kwh=8000.0,
+            actual_kwh=7600.0,
+            avoided_kwh=400.0,
+            savings_pct=5.0,
+            uncertainty_pct=2.0,
+        )
         return fit, sav
 
-    report = run_eval_suite(adapter=adapter, cache_dir=cache_root, selected="all", reference_fn=_ref)
+    report = run_eval_suite(
+        adapter=adapter, cache_dir=cache_root, selected="all", reference_fn=_ref
+    )
     assert report.passed is True
     assert [r.eval_id for r in report.results] == [
         "eval_1_syracuse",
