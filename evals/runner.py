@@ -21,6 +21,7 @@ from evals.grounding import GroundingAuditResult, audit_report_grounding
 from evals.metrics import (
     BDG2EvalRun,
     EvalCaseResult,
+    SyracuseInsufficiencyCheck,
     UnitEvalRun,
     evaluate_bdg2_eval2,
     evaluate_parity_eval3,
@@ -41,97 +42,193 @@ class SuiteReport(BaseModel):
 _ReportEntry = tuple[str, GoodnessOfFitData, SavingsData, str, tuple[float, ...]]
 
 
+_SUFFICIENCY_KEYWORDS = (
+    "329",
+    "insufficient",
+    "sufficiency",
+    "missing",
+    "incorrect_number_of_total_days",
+)
+
+
+def _is_sufficiency_rejection(message: str) -> bool:
+    lower = message.lower()
+    return any(kw in lower for kw in _SUFFICIENCY_KEYWORDS)
+
+
 def _run_syracuse(
     adapter: MV2PipelineAdapter,
     cache_dir: Path,
     report_queue: list[_ReportEntry],
+    *,
+    shared_control_runs: list[UnitEvalRun] | None = None,
 ) -> EvalCaseResult:
-    manifest_path = cache_dir / "syracuse" / "manifest.json"
-    if not manifest_path.exists():
+    """Eval 1: Syracuse fail-closed insufficiency + full-year (>=365d) treatment vs. control."""
+    syr_manifest_path = cache_dir / "syracuse" / "manifest.json"
+    if not syr_manifest_path.exists():
         return EvalCaseResult(
             eval_id="eval_1_syracuse",
-            name="Syracuse Retrofit vs. Control",
+            name="True Retrofit Savings & Syracuse Fail-Closed Check",
             passed=False,
-            summary=f"FAIL: Missing prepared Syracuse manifest at {manifest_path}.",
+            summary=f"FAIL: Missing prepared Syracuse manifest at {syr_manifest_path}.",
             failures=("Run `python -m evals.datasets.fetch_syracuse` first.",),
         )
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    opendsm_manifest_path = cache_dir / "opendsm" / "manifest.json"
+    if not opendsm_manifest_path.exists():
+        return EvalCaseResult(
+            eval_id="eval_1_syracuse",
+            name="True Retrofit Savings & Syracuse Fail-Closed Check",
+            passed=False,
+            summary=f"FAIL: Missing prepared OpenDSM manifest at {opendsm_manifest_path}.",
+            failures=("Run `python -m evals.datasets.fetch_opendsm` first.",),
+        )
+
+    # Part 1a: Syracuse Figshare 27155988 academic-year fail-closed insufficiency check.
+    syr_manifest = json.loads(syr_manifest_path.read_text(encoding="utf-8"))
     by_unit: dict[str, dict[str, dict[str, object]]] = {}
-    for rec in manifest.get("records", []):
+    for rec in syr_manifest.get("records", []):
         by_unit.setdefault(rec["unit_id"], {})[rec["period"]] = rec
 
-    retro_runs: list[UnitEvalRun] = []
-    ctrl_runs: list[UnitEvalRun] = []
-
-    syracuse_errors: list[str] = []
+    insuff_checks: list[SyracuseInsufficiencyCheck] = []
     for unit_id, periods in sorted(by_unit.items()):
-        if "before" not in periods or "after" not in periods:
+        if "before" not in periods:
             continue
         pre_daily = Path(str(periods["before"]["daily"]["path"]))
-        post_daily = Path(str(periods["after"]["daily"]["path"]))
         pre_start = str(periods["before"]["daily"]["start"])
         pre_end = str(periods["before"]["daily"]["end"])
-        post_start = str(periods["after"]["daily"]["start"])
-        post_end = str(periods["after"]["daily"]["end"])
-
-        for channel, role in (("hvac_kwh", "retrofitted"), ("non_hvac_kwh", "control")):
-            try:
-                adapter.profile_meter_file(pre_daily, column_hints={"usage": channel})
-                pre_weather = adapter.fetch_weather("43.0392,-76.1351", pre_start, pre_end, "daily")
-                model = adapter.fit_baseline(pre_daily, pre_weather, pre_start, pre_end, "caltrack_daily")
-                fit = adapter.evaluate_fit(model.baseline_model_id)
-                post_weather = adapter.fetch_weather("43.0392,-76.1351", post_start, post_end, "daily")
-                savings = adapter.calculate_savings(model.baseline_model_id, post_daily, post_weather)
-                report = adapter.generate_report(fit, savings, metadata={"unit_id": unit_id, "channel": channel})
-                report_queue.append(
-                    (
-                        f"syracuse_{unit_id}_{channel}",
-                        fit,
-                        savings,
-                        report.content,
-                        report.extra_grounded_values,
+        channel = "hvac_kwh"
+        try:
+            adapter.profile_meter_file(pre_daily, column_hints={"usage": channel})
+            pre_weather = adapter.fetch_weather("43.0392,-76.1351", pre_start, pre_end, "daily")
+            model = adapter.fit_baseline(pre_daily, pre_weather, pre_start, pre_end, "caltrack_daily")
+            if not model.data_sufficiency_passed:
+                insuff_checks.append(
+                    SyracuseInsufficiencyCheck(
+                        unit_id=unit_id,
+                        channel=channel,
+                        rejected_fail_closed=True,
+                        emitted_savings=False,
+                        reason="; ".join(model.warnings) or "data_sufficiency_passed=False",
                     )
                 )
+            else:
+                insuff_checks.append(
+                    SyracuseInsufficiencyCheck(
+                        unit_id=unit_id,
+                        channel=channel,
+                        rejected_fail_closed=False,
+                        emitted_savings=False,
+                        reason="Unexpectedly accepted insufficient Syracuse baseline.",
+                    )
+                )
+        except (ValueError, RuntimeError) as exc:
+            msg = str(exc)
+            insuff_checks.append(
+                SyracuseInsufficiencyCheck(
+                    unit_id=unit_id,
+                    channel=channel,
+                    rejected_fail_closed=_is_sufficiency_rejection(msg),
+                    emitted_savings=False,
+                    reason=msg,
+                )
+            )
 
-                run = UnitEvalRun(unit_id=unit_id, role=role, channel=channel, savings=savings, fit=fit)
-                if role == "retrofitted":
-                    retro_runs.append(run)
-                else:
-                    ctrl_runs.append(run)
-            except (OSError, ValueError, RuntimeError) as exc:
-                syracuse_errors.append(f"{unit_id}/{channel}: {exc}")
+    # Part 1b: Full-year (>=365-day) OpenDSM treatment cohort vs. stationary BDG2 control cohort.
+    opendsm_manifest = json.loads(opendsm_manifest_path.read_text(encoding="utf-8"))
+    treatment_meters = opendsm_manifest.get("treatment_meters", [])
+    retro_runs: list[UnitEvalRun] = []
+    eval_errors: list[str] = []
 
-    res = evaluate_syracuse_eval1(retro_runs, ctrl_runs)
-    if syracuse_errors:
-        merged_failures = (*res.failures, *syracuse_errors)
+    for rec in treatment_meters:
+        meter_id = str(rec["meter_id"])
+        pre_info = rec["baseline"]
+        post_info = rec["reporting"]
+        pre_periods = int(pre_info["periods"])
+        post_periods = int(post_info["periods"])
+        if pre_periods < 365 or post_periods < 365:
+            eval_errors.append(
+                f"opendsm_{meter_id}: expected >=365 days, got pre={pre_periods}, post={post_periods}."
+            )
+            continue
+        pre_csv = Path(str(pre_info["path"]))
+        post_csv = Path(str(post_info["path"]))
+        pre_start = str(pre_info["start"])
+        pre_end = str(pre_info["end"])
+        post_start = str(post_info["start"])
+        post_end = str(post_info["end"])
+        try:
+            adapter.profile_meter_file(pre_csv)
+            pre_weather = adapter.fetch_weather(f"csv_weather:{pre_csv}", pre_start, pre_end, "daily")
+            model = adapter.fit_baseline(pre_csv, pre_weather, pre_start, pre_end, "caltrack_daily")
+            fit = adapter.evaluate_fit(model.baseline_model_id)
+            post_weather = adapter.fetch_weather(f"csv_weather:{post_csv}", post_start, post_end, "daily")
+            savings = adapter.calculate_savings(model.baseline_model_id, post_csv, post_weather)
+            report = adapter.generate_report(fit, savings, metadata={"meter_id": f"opendsm_{meter_id}"})
+            report_queue.append(
+                (
+                    f"opendsm_{meter_id}",
+                    fit,
+                    savings,
+                    report.content,
+                    report.extra_grounded_values,
+                )
+            )
+            retro_runs.append(
+                UnitEvalRun(
+                    unit_id=f"opendsm_{meter_id}",
+                    role="retrofitted",
+                    channel="kwh",
+                    savings=savings,
+                    fit=fit,
+                )
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            eval_errors.append(f"opendsm_{meter_id}: {exc}")
+
+    ctrl_runs: list[UnitEvalRun] = list(shared_control_runs) if shared_control_runs is not None else []
+    if shared_control_runs is None:
+        _, standalone_ctrl = _run_bdg2_with_controls(adapter, cache_dir, report_queue)
+        ctrl_runs = standalone_ctrl
+
+    res = evaluate_syracuse_eval1(
+        retro_runs,
+        ctrl_runs,
+        insufficiency_checks=insuff_checks,
+    )
+    if eval_errors:
+        merged_failures = (*res.failures, *eval_errors)
         return res.model_copy(
             update={
                 "passed": False,
                 "failures": merged_failures,
-                "summary": f"FAIL: {len(merged_failures)} Syracuse Eval 1 check(s) failed.",
+                "summary": f"FAIL: {len(merged_failures)} Eval 1 check(s) failed.",
             }
         )
     return res
 
 
-def _run_bdg2(
+def _run_bdg2_with_controls(
     adapter: MV2PipelineAdapter,
     cache_dir: Path,
     report_queue: list[_ReportEntry],
-) -> EvalCaseResult:
+) -> tuple[EvalCaseResult, list[UnitEvalRun]]:
     manifest_path = cache_dir / "bdg2" / "manifest.json"
     if not manifest_path.exists():
-        return EvalCaseResult(
-            eval_id="eval_2_bdg2",
-            name="BDG2 Raw Ingestion & False-Positive Check",
-            passed=False,
-            summary=f"FAIL: Missing prepared BDG2 manifest at {manifest_path}.",
-            failures=("Run `python -m evals.datasets.fetch_bdg2` first.",),
+        return (
+            EvalCaseResult(
+                eval_id="eval_2_bdg2",
+                name="BDG2 Raw Ingestion & False-Positive Check",
+                passed=False,
+                summary=f"FAIL: Missing prepared BDG2 manifest at {manifest_path}.",
+                failures=("Run `python -m evals.datasets.fetch_bdg2` first.",),
+            ),
+            [],
         )
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     runs: list[BDG2EvalRun] = []
+    control_runs: list[UnitEvalRun] = []
 
     for rec in manifest.get("buildings", []):
         meta = rec["metadata"]
@@ -140,8 +237,8 @@ def _run_bdg2(
         daily_2017 = Path(str(rec["daily_2017"]["path"]))
         loc = f"{meta['lat']},{meta['lng']}"
         try:
-            # V1 supports monthly/daily meter files; verify raw_hourly does not crash ingestion,
-            # then run the full daily baseline vs. reporting workflow on real BDG2 daily CSVs.
+            # V1 supports monthly/daily meter files; run full daily baseline vs. reporting
+            # workflow on real BDG2 daily CSVs.
             profile = adapter.profile_meter_file(daily_2016)
             if not profile.data_sufficiency_passed:
                 runs.append(
@@ -162,10 +259,28 @@ def _run_bdg2(
                 (f"bdg2_{bid}", fit, savings, report.content, report.extra_grounded_values)
             )
             runs.append(BDG2EvalRun(building_id=bid, profile_ok=True, fit=fit, savings=savings))
+            control_runs.append(
+                UnitEvalRun(
+                    unit_id=bid,
+                    role="control",
+                    channel="kwh",
+                    savings=savings,
+                    fit=fit,
+                )
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             runs.append(BDG2EvalRun(building_id=bid, profile_ok=False, error_message=str(exc)))
 
-    return evaluate_bdg2_eval2(runs)
+    return evaluate_bdg2_eval2(runs), control_runs
+
+
+def _run_bdg2(
+    adapter: MV2PipelineAdapter,
+    cache_dir: Path,
+    report_queue: list[_ReportEntry],
+) -> EvalCaseResult:
+    res, _ = _run_bdg2_with_controls(adapter, cache_dir, report_queue)
+    return res
 
 
 def _default_opendsm_reference(
@@ -345,12 +460,24 @@ def run_eval_suite(
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
 
-    if selected in ("all", "syracuse"):
-        results.append(_run_syracuse(active_adapter, cache_dir, report_queue))
-    if selected in ("all", "bdg2"):
-        results.append(_run_bdg2(active_adapter, cache_dir, report_queue))
-    if selected in ("all", "parity"):
+    if selected == "all":
+        bdg2_res, bdg2_controls = _run_bdg2_with_controls(active_adapter, cache_dir, report_queue)
+        syr_res = _run_syracuse(
+            active_adapter,
+            cache_dir,
+            report_queue,
+            shared_control_runs=bdg2_controls,
+        )
+        results.append(syr_res)
+        results.append(bdg2_res)
         results.append(_run_parity(active_adapter, cache_dir, report_queue, reference_fn))
+    else:
+        if selected == "syracuse":
+            results.append(_run_syracuse(active_adapter, cache_dir, report_queue))
+        if selected == "bdg2":
+            results.append(_run_bdg2(active_adapter, cache_dir, report_queue))
+        if selected == "parity":
+            results.append(_run_parity(active_adapter, cache_dir, report_queue, reference_fn))
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):

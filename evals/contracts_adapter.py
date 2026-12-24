@@ -319,6 +319,18 @@ class LiveMCPPipelineAdapter:
         from contracts import FetchWeatherOutput
 
         ref_id = f"w_{location}_{start_date}_{end_date}_{granularity}"
+        if location.startswith("csv_weather:"):
+            csv_path = Path(location.removeprefix("csv_weather:"))
+            ws = _load_bundled_weather_from_csv(csv_path, granularity, weather_series_id=ref_id)
+            self._weather_by_ref[ref_id] = ws
+            return WeatherSeriesData(
+                reference_id=ref_id,
+                source=ws.station.station_id,
+                granularity=granularity,
+                start_date=ws.start_date.isoformat(),
+                end_date=ws.end_date.isoformat(),
+                missing_coverage_pct=ws.missing_temperature_pct,
+            )
         if location == "rmv2_fixture":
             rmv2_root = (
                 (self.cache_dir / "rmv2")
@@ -534,6 +546,7 @@ class LiveMCPPipelineAdapter:
         site_id = str(
             (metadata or {}).get("unit_id")
             or (metadata or {}).get("building_id")
+            or (metadata or {}).get("meter_id")
             or profile.normalized_series.site_id
         )
         report_id = f"eval_{mid}"

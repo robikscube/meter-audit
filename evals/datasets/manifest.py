@@ -147,8 +147,14 @@ BDG2_ZENODO_ARCHIVE: Final[RemoteFileSpec] = RemoteFileSpec(
 )
 
 BDG2_DEFAULT_BUILDINGS: Final[tuple[BDG2BuildingSpec, ...]] = (
-    BDG2BuildingSpec("Panther_education_Rosalie", "Panther", "Education", 7432.0, 28.5176885788321, -81.3790387999998, "US/Eastern"),
     BDG2BuildingSpec("Fox_office_Clayton", "Fox", "Office", 5258.0, 33.42442530000004, -111.92814039999979, "US/Mountain"),
+    BDG2BuildingSpec("Peacock_office_Effie", "Peacock", "Office", 104667.0, 40.349999999999966, -74.69999999999995, "US/Eastern"),
+    BDG2BuildingSpec("Robin_office_Gayle", "Robin", "Office", 44789.0, 51.51878965384613, -0.1345562307692307, "Europe/London"),
+)
+
+# Staged for V2 Non-Routine Event (NRE) / change-point testing (not stationary 2016 vs. 2017):
+# Rat_office_Adele exhibited a +33.09% year-over-year load shift in 2017 vs. 2016.
+BDG2_V2_NRE_STAGING_BUILDINGS: Final[tuple[BDG2BuildingSpec, ...]] = (
     BDG2BuildingSpec("Rat_office_Adele", "Rat", "Office", 408000.0, 38.9035039800032, -77.0053494170663, "US/Eastern"),
 )
 
@@ -201,6 +207,8 @@ OPENDSM_HOURLY_PARQUET: Final[RemoteFileSpec] = RemoteFileSpec(
     relative_path="hourly_data_0.parquet",
     expected_bytes=7401595,
 )
+# First 4 full-year (365-day) NREL ComStock treatment meters in hourly_data_0.parquet.
+OPENDSM_DEFAULT_TREATMENT_IDS: Final[tuple[int, ...]] = (110596, 120841, 116750, 116756)
 
 
 # ---------------------------------------------------------------------------
