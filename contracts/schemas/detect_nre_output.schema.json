@@ -1,0 +1,215 @@
+{
+  "$defs": {
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "NreChangePoint": {
+      "additionalProperties": false,
+      "description": "Single detected Non-Routine Event (NRE) change point in post-retrofit residuals.",
+      "properties": {
+        "change_date": {
+          "format": "date",
+          "title": "Change Date",
+          "type": "string"
+        },
+        "explanation": {
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        },
+        "index": {
+          "ge": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "mean_shift": {
+          "title": "Mean Shift",
+          "type": "number"
+        },
+        "post_mean_residual": {
+          "title": "Post Mean Residual",
+          "type": "number"
+        },
+        "pre_mean_residual": {
+          "title": "Pre Mean Residual",
+          "type": "number"
+        },
+        "segment_end": {
+          "format": "date",
+          "title": "Segment End",
+          "type": "string"
+        },
+        "segment_start": {
+          "format": "date",
+          "title": "Segment Start",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "low",
+            "moderate",
+            "high"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "z_score": {
+          "title": "Z Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "index",
+        "change_date",
+        "segment_start",
+        "segment_end",
+        "pre_mean_residual",
+        "post_mean_residual",
+        "mean_shift",
+        "z_score",
+        "severity",
+        "explanation"
+      ],
+      "title": "NreChangePoint",
+      "type": "object"
+    },
+    "NreDetectionResult": {
+      "additionalProperties": false,
+      "description": "Deterministic PELT residual-based Non-Routine Event (NRE) screening output.",
+      "properties": {
+        "baseline_model_id": {
+          "minLength": 1,
+          "title": "Baseline Model Id",
+          "type": "string"
+        },
+        "change_points": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NreChangePoint"
+          },
+          "title": "Change Points",
+          "type": "array"
+        },
+        "diagnostic_summary": {
+          "minLength": 1,
+          "title": "Diagnostic Summary",
+          "type": "string"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "method": {
+          "default": "pelt_l2",
+          "enum": [
+            "pelt_l2",
+            "pelt_l1",
+            "pelt_rbf"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "min_segment_size": {
+          "gt": 0,
+          "title": "Min Segment Size",
+          "type": "integer"
+        },
+        "n_observations": {
+          "gt": 0,
+          "title": "N Observations",
+          "type": "integer"
+        },
+        "nre_detected": {
+          "title": "Nre Detected",
+          "type": "boolean"
+        },
+        "penalty_value": {
+          "gt": 0.0,
+          "title": "Penalty Value",
+          "type": "number"
+        },
+        "schema_version": {
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "baseline_model_id",
+        "granularity",
+        "penalty_value",
+        "min_segment_size",
+        "n_observations",
+        "nre_detected",
+        "diagnostic_summary"
+      ],
+      "title": "NreDetectionResult",
+      "type": "object"
+    },
+    "ToolStatus": {
+      "description": "Standard status envelope returned by all V1 MCP tools.",
+      "enum": [
+        "ok",
+        "insufficient_data",
+        "validation_error",
+        "error"
+      ],
+      "title": "ToolStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Output contract for V2 MCP tool `detect_nre`.",
+  "properties": {
+    "error_message": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Message"
+    },
+    "nre_result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NreDetectionResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "default": "2.0.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/ToolStatus"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "DetectNreOutput",
+  "type": "object"
+}

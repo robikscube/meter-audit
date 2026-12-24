@@ -111,8 +111,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -264,6 +267,11 @@
         "granularity": {
           "$ref": "#/$defs/Granularity"
         },
+        "is_tmy": {
+          "default": false,
+          "title": "Is Tmy",
+          "type": "boolean"
+        },
         "missing_temperature_count": {
           "ge": 0,
           "title": "Missing Temperature Count",
@@ -284,8 +292,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -356,6 +367,19 @@
           "default": null,
           "title": "Elevation M"
         },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
         "latitude": {
           "ge": -90.0,
           "le": 90.0,
@@ -371,7 +395,12 @@
         "provider": {
           "enum": [
             "nasa_power",
-            "eeweather_noaa"
+            "eeweather_noaa",
+            "noaa_ncei",
+            "eccc_geomet",
+            "meteostat",
+            "pvgis_tmy",
+            "tmy3_local"
           ],
           "title": "Provider",
           "type": "string"

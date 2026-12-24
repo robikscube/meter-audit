@@ -9,6 +9,8 @@ from contracts.base import (
     ContractModel,
     Granularity,
     NonNegativeFloat,
+    PositiveFloat,
+    PositiveInt,
     SchemaVersion,
     StrictDate,
     StrictNonEmptyStr,
@@ -20,8 +22,11 @@ from contracts.mv import (
     BaselineModelArtifact,
     GoodnessOfFitResult,
     ModelType,
+    NreDetectionResult,
+    NreMethod,
     SavingsResult,
 )
+from contracts.tariffs import TariffSchedule
 from contracts.weather import LocationQuery, WeatherSeries
 
 
@@ -193,6 +198,10 @@ class CalculateSavingsInput(ContractModel):
     baseline_model_path: StrictNonEmptyStr | None = None
     rate_per_kwh: NonNegativeFloat | None = None
     co2_factor_kg_per_kwh: NonNegativeFloat | None = None
+    tariff_schedule: TariffSchedule | None = None
+    emission_region_code: StrictNonEmptyStr | None = None
+    baseline_peak_kw: NonNegativeFloat | None = None
+    reporting_peak_kw: NonNegativeFloat | None = None
 
     @model_validator(mode="after")
     def _validate_inputs(self) -> CalculateSavingsInput:
@@ -200,6 +209,11 @@ class CalculateSavingsInput(ContractModel):
             raise ValueError(
                 f"post_meter_series granularity ({self.post_meter_series.granularity}) must match "
                 f"post_weather_series granularity ({self.post_weather_series.granularity})."
+            )
+        if self.post_weather_series.is_tmy:
+            raise ValueError(
+                "TMY weather series (is_tmy=True) cannot be used as actual reporting weather "
+                "in calculate_savings."
             )
         if self.baseline_model is not None:
             if self.baseline_model.baseline_model_id != self.baseline_model_id:
@@ -226,5 +240,58 @@ class CalculateSavingsOutput(ContractModel):
             has_payload=self.savings is not None,
             error_message=self.error_message,
             payload_field="savings",
+        )
+        return self
+
+
+class DetectNreInput(ContractModel):
+    """Input contract for V2 MCP tool `detect_nre`."""
+
+    baseline_model_id: StrictNonEmptyStr
+    post_meter_series: MeterSeries
+    post_weather_series: WeatherSeries
+    baseline_model: BaselineModelArtifact | None = None
+    baseline_model_path: StrictNonEmptyStr | None = None
+    method: NreMethod = "pelt_l2"
+    penalty_multiplier: PositiveFloat = 3.0
+    min_segment_size: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def _validate_inputs(self) -> DetectNreInput:
+        if self.post_meter_series.granularity != self.post_weather_series.granularity:
+            raise ValueError(
+                f"post_meter_series granularity ({self.post_meter_series.granularity}) must match "
+                f"post_weather_series granularity ({self.post_weather_series.granularity})."
+            )
+        if self.post_weather_series.is_tmy:
+            raise ValueError(
+                "TMY weather series (is_tmy=True) cannot be used for NRE detection on actual "
+                "reporting data."
+            )
+        if self.baseline_model is not None:
+            if self.baseline_model.baseline_model_id != self.baseline_model_id:
+                raise ValueError("baseline_model.baseline_model_id must match baseline_model_id.")
+            if self.baseline_model.granularity != self.post_meter_series.granularity:
+                raise ValueError(
+                    "baseline_model granularity must match post_meter_series granularity."
+                )
+        return self
+
+
+class DetectNreOutput(ContractModel):
+    """Output contract for V2 MCP tool `detect_nre`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    nre_result: NreDetectionResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> DetectNreOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.nre_result is not None,
+            error_message=self.error_message,
+            payload_field="nre_result",
         )
         return self

@@ -59,8 +59,11 @@
           "type": "object"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -109,10 +112,41 @@
       "additionalProperties": false,
       "description": "Deterministic data-sufficiency verdict for a meter series.",
       "properties": {
+        "date_gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DateGap"
+          },
+          "title": "Date Gaps",
+          "type": "array"
+        },
+        "min_required_billing_periods": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Billing Periods"
+        },
         "min_required_days": {
           "gt": 0,
           "title": "Min Required Days",
           "type": "integer"
+        },
+        "missing_calendar_months": {
+          "default": [],
+          "items": {
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "title": "Missing Calendar Months",
+          "type": "array"
         },
         "missing_interval_count": {
           "ge": 0,
@@ -124,6 +158,19 @@
           "le": 100.0,
           "title": "Missing Interval Pct",
           "type": "number"
+        },
+        "observed_billing_periods": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Billing Periods"
         },
         "observed_days": {
           "ge": 0,
@@ -142,6 +189,19 @@
           },
           "title": "Reasons",
           "type": "array"
+        },
+        "remediation_guidance": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation Guidance"
         },
         "status": {
           "$ref": "#/$defs/DataSufficiencyStatus"
@@ -167,6 +227,34 @@
       ],
       "title": "DataSufficiencyStatus",
       "type": "string"
+    },
+    "DateGap": {
+      "additionalProperties": false,
+      "description": "Contiguous missing-data date range within a meter series.",
+      "properties": {
+        "gap_end": {
+          "format": "date",
+          "title": "Gap End",
+          "type": "string"
+        },
+        "gap_start": {
+          "format": "date",
+          "title": "Gap Start",
+          "type": "string"
+        },
+        "missing_days": {
+          "gt": 0,
+          "title": "Missing Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gap_start",
+        "gap_end",
+        "missing_days"
+      ],
+      "title": "DateGap",
+      "type": "object"
     },
     "EnergyUnit": {
       "description": "Supported energy consumption units.",
@@ -279,8 +367,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -323,6 +414,186 @@
       ],
       "title": "ModelType",
       "type": "string"
+    },
+    "TariffSchedule": {
+      "additionalProperties": false,
+      "description": "URDB-aligned electricity tariff with TOU rates and demand charges.",
+      "properties": {
+        "currency": {
+          "default": "USD",
+          "enum": [
+            "USD",
+            "CAD"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "fixed_monthly_charge": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Fixed Monthly Charge",
+          "type": "number"
+        },
+        "flat_demand_rate_per_kw": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Flat Demand Rate Per Kw",
+          "type": "number"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "default": "custom",
+          "enum": [
+            "custom",
+            "openei_urdb"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tariff_id": {
+          "minLength": 1,
+          "title": "Tariff Id",
+          "type": "string"
+        },
+        "tou_periods": {
+          "items": {
+            "$ref": "#/$defs/TouPeriodRate"
+          },
+          "minItems": 1,
+          "title": "Tou Periods",
+          "type": "array"
+        },
+        "urdb_label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Urdb Label"
+        },
+        "utility_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Name"
+        }
+      },
+      "required": [
+        "tariff_id",
+        "name",
+        "tou_periods"
+      ],
+      "title": "TariffSchedule",
+      "type": "object"
+    },
+    "TouPeriodRate": {
+      "additionalProperties": false,
+      "description": "Single Time-of-Use (TOU) energy and optional demand charge rate period.",
+      "properties": {
+        "demand_rate_per_kw": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Demand Rate Per Kw",
+          "type": "number"
+        },
+        "energy_share_weight": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Share Weight"
+        },
+        "months": {
+          "default": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Months",
+          "type": "array"
+        },
+        "period_name": {
+          "enum": [
+            "off_peak",
+            "mid_peak",
+            "on_peak",
+            "super_off_peak"
+          ],
+          "title": "Period Name",
+          "type": "string"
+        },
+        "rate_per_kwh": {
+          "ge": 0.0,
+          "title": "Rate Per Kwh",
+          "type": "number"
+        },
+        "weekday_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekday Hours",
+          "type": "array"
+        },
+        "weekend_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekend Hours",
+          "type": "array"
+        }
+      },
+      "required": [
+        "period_name",
+        "rate_per_kwh"
+      ],
+      "title": "TouPeriodRate",
+      "type": "object"
     },
     "TransformationRecord": {
       "additionalProperties": false,
@@ -432,6 +703,11 @@
         "granularity": {
           "$ref": "#/$defs/Granularity"
         },
+        "is_tmy": {
+          "default": false,
+          "title": "Is Tmy",
+          "type": "boolean"
+        },
         "missing_temperature_count": {
           "ge": 0,
           "title": "Missing Temperature Count",
@@ -452,8 +728,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -524,6 +803,19 @@
           "default": null,
           "title": "Elevation M"
         },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
         "latitude": {
           "ge": -90.0,
           "le": 90.0,
@@ -539,7 +831,12 @@
         "provider": {
           "enum": [
             "nasa_power",
-            "eeweather_noaa"
+            "eeweather_noaa",
+            "noaa_ncei",
+            "eccc_geomet",
+            "meteostat",
+            "pvgis_tmy",
+            "tmy3_local"
           ],
           "title": "Provider",
           "type": "string"
@@ -593,6 +890,19 @@
       "default": null,
       "title": "Baseline Model Path"
     },
+    "baseline_peak_kw": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Peak Kw"
+    },
     "co2_factor_kg_per_kwh": {
       "anyOf": [
         {
@@ -605,6 +915,19 @@
       ],
       "default": null,
       "title": "Co2 Factor Kg Per Kwh"
+    },
+    "emission_region_code": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emission Region Code"
     },
     "post_meter_series": {
       "$ref": "#/$defs/MeterSeries"
@@ -624,6 +947,30 @@
       ],
       "default": null,
       "title": "Rate Per Kwh"
+    },
+    "reporting_peak_kw": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reporting Peak Kw"
+    },
+    "tariff_schedule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TariffSchedule"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

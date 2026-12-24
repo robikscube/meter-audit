@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
@@ -48,13 +48,22 @@ class LocationQuery(ContractModel):
 class WeatherStationMetadata(ContractModel):
     """Provenance metadata for the weather data provider or station."""
 
-    provider: Literal["nasa_power", "eeweather_noaa"]
+    provider: Literal[
+        "nasa_power",
+        "eeweather_noaa",
+        "noaa_ncei",
+        "eccc_geomet",
+        "meteostat",
+        "pvgis_tmy",
+        "tmy3_local",
+    ]
     station_id: StrictNonEmptyStr
     latitude: LatitudeFloat
     longitude: LongitudeFloat
     elevation_m: FiniteFloat | None = None
     distance_km: NonNegativeFloat | None = None
     attribution: StrictNonEmptyStr
+    fallback_reason: StrictNonEmptyStr | None = None
 
 
 class WeatherPoint(ContractModel):
@@ -80,6 +89,7 @@ class WeatherSeries(ContractModel):
     points: tuple[WeatherPoint, ...] = Field(min_length=1)
     missing_temperature_count: NonNegativeInt
     missing_temperature_pct: PercentageFloat
+    is_tmy: StrictBool = False
 
     @model_validator(mode="after")
     def _validate_series(self) -> WeatherSeries:

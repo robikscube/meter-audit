@@ -12,12 +12,16 @@ from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
     BaselineModelArtifact,
     GoodnessOfFitResult,
+    NreDetectionResult,
     SavingsResult,
 )
-from contracts.reporting import ExecutiveReportPayload
+from contracts.reporting import ExecutiveReportPayload, ExploratoryTrendPayload
+from contracts.tariffs import GridEmissionFactor, TariffSchedule
 from contracts.tools import (
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    DetectNreInput,
+    DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
     FetchWeatherInput,
@@ -49,6 +53,12 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "evaluate_fit_output": EvaluateFitOutput,
     "calculate_savings_input": CalculateSavingsInput,
     "calculate_savings_output": CalculateSavingsOutput,
+    "exploratory_trend_payload": ExploratoryTrendPayload,
+    "nre_detection_result": NreDetectionResult,
+    "detect_nre_input": DetectNreInput,
+    "detect_nre_output": DetectNreOutput,
+    "tariff_schedule": TariffSchedule,
+    "grid_emission_factor": GridEmissionFactor,
 }
 
 

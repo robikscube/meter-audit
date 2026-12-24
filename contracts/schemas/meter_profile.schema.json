@@ -4,10 +4,41 @@
       "additionalProperties": false,
       "description": "Deterministic data-sufficiency verdict for a meter series.",
       "properties": {
+        "date_gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DateGap"
+          },
+          "title": "Date Gaps",
+          "type": "array"
+        },
+        "min_required_billing_periods": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Billing Periods"
+        },
         "min_required_days": {
           "gt": 0,
           "title": "Min Required Days",
           "type": "integer"
+        },
+        "missing_calendar_months": {
+          "default": [],
+          "items": {
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "title": "Missing Calendar Months",
+          "type": "array"
         },
         "missing_interval_count": {
           "ge": 0,
@@ -19,6 +50,19 @@
           "le": 100.0,
           "title": "Missing Interval Pct",
           "type": "number"
+        },
+        "observed_billing_periods": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Billing Periods"
         },
         "observed_days": {
           "ge": 0,
@@ -37,6 +81,19 @@
           },
           "title": "Reasons",
           "type": "array"
+        },
+        "remediation_guidance": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation Guidance"
         },
         "status": {
           "$ref": "#/$defs/DataSufficiencyStatus"
@@ -62,6 +119,34 @@
       ],
       "title": "DataSufficiencyStatus",
       "type": "string"
+    },
+    "DateGap": {
+      "additionalProperties": false,
+      "description": "Contiguous missing-data date range within a meter series.",
+      "properties": {
+        "gap_end": {
+          "format": "date",
+          "title": "Gap End",
+          "type": "string"
+        },
+        "gap_start": {
+          "format": "date",
+          "title": "Gap Start",
+          "type": "string"
+        },
+        "missing_days": {
+          "gt": 0,
+          "title": "Missing Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gap_start",
+        "gap_end",
+        "missing_days"
+      ],
+      "title": "DateGap",
+      "type": "object"
     },
     "EnergyUnit": {
       "description": "Supported energy consumption units.",
@@ -174,8 +259,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -354,8 +442,11 @@
       "type": "array"
     },
     "schema_version": {
-      "const": "1.0.0",
-      "default": "1.0.0",
+      "default": "2.0.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

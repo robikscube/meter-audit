@@ -20,6 +20,7 @@ from contracts.base import (
     SchemaVersion,
     StrictDate,
     StrictNonEmptyStr,
+    YearMonthStr,
     validate_strictly_increasing_timestamps,
 )
 
@@ -51,6 +52,25 @@ class TransformationRecord(ContractModel):
     affected_rows: NonNegativeInt = 0
 
 
+class DateGap(ContractModel):
+    """Contiguous missing-data date range within a meter series."""
+
+    gap_start: StrictDate
+    gap_end: StrictDate
+    missing_days: PositiveInt
+
+    @model_validator(mode="after")
+    def _validate_gap(self) -> DateGap:
+        if self.gap_end < self.gap_start:
+            raise ValueError("gap_end must be greater than or equal to gap_start.")
+        span_days = (self.gap_end - self.gap_start).days + 1
+        if self.missing_days > span_days:
+            raise ValueError(
+                f"missing_days ({self.missing_days}) cannot exceed calendar span ({span_days})."
+            )
+        return self
+
+
 class DataSufficiencyReport(ContractModel):
     """Deterministic data-sufficiency verdict for a meter series."""
 
@@ -61,6 +81,11 @@ class DataSufficiencyReport(ContractModel):
     missing_interval_count: NonNegativeInt
     missing_interval_pct: PercentageFloat
     reasons: tuple[StrictNonEmptyStr, ...] = ()
+    missing_calendar_months: tuple[YearMonthStr, ...] = ()
+    date_gaps: tuple[DateGap, ...] = ()
+    observed_billing_periods: NonNegativeInt | None = None
+    min_required_billing_periods: PositiveInt | None = None
+    remediation_guidance: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> DataSufficiencyReport:
@@ -71,6 +96,22 @@ class DataSufficiencyReport(ContractModel):
                 raise ValueError("status must be 'fail' when passed is False.")
             if not self.reasons:
                 raise ValueError("reasons must be non-empty when passed is False.")
+        for idx in range(1, len(self.missing_calendar_months)):
+            prev_m = self.missing_calendar_months[idx - 1]
+            curr_m = self.missing_calendar_months[idx]
+            if curr_m <= prev_m:
+                raise ValueError(
+                    "missing_calendar_months must be strictly sorted and unique "
+                    f"(found '{curr_m}' after '{prev_m}')."
+                )
+        for idx in range(1, len(self.date_gaps)):
+            prev_gap = self.date_gaps[idx - 1]
+            curr_gap = self.date_gaps[idx]
+            if curr_gap.gap_start <= prev_gap.gap_end:
+                raise ValueError(
+                    "date_gaps must be strictly sorted and non-overlapping "
+                    f"(gap starting {curr_gap.gap_start} overlaps/precedes {prev_gap.gap_end})."
+                )
         return self
 
 

@@ -11,6 +11,8 @@ import pytest
 from contracts import (
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    DetectNreInput,
+    DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
     FetchWeatherInput,
@@ -27,11 +29,15 @@ from contracts.export_schemas import SCHEMA_DIR, SCHEMA_MODELS, render_schema_js
 from contracts.tests.factories import (
     make_baseline_artifact,
     make_executive_report,
+    make_exploratory_trend_payload,
     make_goodness_of_fit,
+    make_grid_emission_factor,
     make_location_query,
     make_meter_profile,
     make_meter_series,
+    make_nre_detection_result,
     make_savings_result,
+    make_tariff_schedule,
     make_weather_series,
 )
 
@@ -78,6 +84,18 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
     "calculate_savings_output": CalculateSavingsOutput(
         status=ToolStatus.OK, savings=make_savings_result()
     ),
+    "exploratory_trend_payload": make_exploratory_trend_payload(),
+    "nre_detection_result": make_nre_detection_result(),
+    "detect_nre_input": DetectNreInput(
+        baseline_model_id="model-001",
+        post_meter_series=make_meter_series(granularity=Granularity.DAILY),
+        post_weather_series=make_weather_series(granularity=Granularity.DAILY),
+    ),
+    "detect_nre_output": DetectNreOutput(
+        status=ToolStatus.OK, nre_result=make_nre_detection_result()
+    ),
+    "tariff_schedule": make_tariff_schedule(),
+    "grid_emission_factor": make_grid_emission_factor(),
 }
 
 
@@ -85,7 +103,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 17
+    assert len(SCHEMA_MODELS) == 23
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

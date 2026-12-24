@@ -1,0 +1,664 @@
+{
+  "$defs": {
+    "ChartArtifact": {
+      "additionalProperties": false,
+      "description": "Deterministic chart asset referenced by the executive or exploratory report.",
+      "properties": {
+        "caption": {
+          "minLength": 1,
+          "title": "Caption",
+          "type": "string"
+        },
+        "chart_type": {
+          "enum": [
+            "actual_vs_counterfactual",
+            "exploratory_raw_trend",
+            "nre_residuals"
+          ],
+          "title": "Chart Type",
+          "type": "string"
+        },
+        "file_path": {
+          "minLength": 1,
+          "title": "File Path",
+          "type": "string"
+        },
+        "mime_type": {
+          "enum": [
+            "image/png",
+            "image/svg+xml"
+          ],
+          "title": "Mime Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chart_type",
+        "file_path",
+        "mime_type",
+        "caption"
+      ],
+      "title": "ChartArtifact",
+      "type": "object"
+    },
+    "DataSufficiencyReport": {
+      "additionalProperties": false,
+      "description": "Deterministic data-sufficiency verdict for a meter series.",
+      "properties": {
+        "date_gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DateGap"
+          },
+          "title": "Date Gaps",
+          "type": "array"
+        },
+        "min_required_billing_periods": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Billing Periods"
+        },
+        "min_required_days": {
+          "gt": 0,
+          "title": "Min Required Days",
+          "type": "integer"
+        },
+        "missing_calendar_months": {
+          "default": [],
+          "items": {
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "title": "Missing Calendar Months",
+          "type": "array"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "missing_interval_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Interval Pct",
+          "type": "number"
+        },
+        "observed_billing_periods": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Billing Periods"
+        },
+        "observed_days": {
+          "ge": 0,
+          "title": "Observed Days",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "reasons": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "remediation_guidance": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation Guidance"
+        },
+        "status": {
+          "$ref": "#/$defs/DataSufficiencyStatus"
+        }
+      },
+      "required": [
+        "status",
+        "passed",
+        "min_required_days",
+        "observed_days",
+        "missing_interval_count",
+        "missing_interval_pct"
+      ],
+      "title": "DataSufficiencyReport",
+      "type": "object"
+    },
+    "DataSufficiencyStatus": {
+      "description": "Data sufficiency evaluation outcome.",
+      "enum": [
+        "pass",
+        "fail",
+        "warning"
+      ],
+      "title": "DataSufficiencyStatus",
+      "type": "string"
+    },
+    "DateGap": {
+      "additionalProperties": false,
+      "description": "Contiguous missing-data date range within a meter series.",
+      "properties": {
+        "gap_end": {
+          "format": "date",
+          "title": "Gap End",
+          "type": "string"
+        },
+        "gap_start": {
+          "format": "date",
+          "title": "Gap Start",
+          "type": "string"
+        },
+        "missing_days": {
+          "gt": 0,
+          "title": "Missing Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gap_start",
+        "gap_end",
+        "missing_days"
+      ],
+      "title": "DateGap",
+      "type": "object"
+    },
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "ExploratoryDataPoint": {
+      "additionalProperties": false,
+      "description": "Single raw observed reading paired with optional outdoor temperature (non-audit).",
+      "properties": {
+        "observed_value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Observed Value"
+        },
+        "temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temperature C"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "observed_value"
+      ],
+      "title": "ExploratoryDataPoint",
+      "type": "object"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "MeterPoint": {
+      "additionalProperties": false,
+      "description": "Single meter reading interval.",
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Timestamp"
+        },
+        "is_estimated": {
+          "default": false,
+          "title": "Is Estimated",
+          "type": "boolean"
+        },
+        "is_outlier": {
+          "default": false,
+          "title": "Is Outlier",
+          "type": "boolean"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "timestamp",
+        "value"
+      ],
+      "title": "MeterPoint",
+      "type": "object"
+    },
+    "MeterProfile": {
+      "additionalProperties": false,
+      "description": "Structured inspection summary produced by `profile_meter_file`.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "date_end": {
+          "format": "date",
+          "title": "Date End",
+          "type": "string"
+        },
+        "date_start": {
+          "format": "date",
+          "title": "Date Start",
+          "type": "string"
+        },
+        "detected_columns": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Detected Columns",
+          "type": "array"
+        },
+        "detected_unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        },
+        "file_path": {
+          "minLength": 1,
+          "title": "File Path",
+          "type": "string"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "mapped_timestamp_column": {
+          "minLength": 1,
+          "title": "Mapped Timestamp Column",
+          "type": "string"
+        },
+        "mapped_value_column": {
+          "minLength": 1,
+          "title": "Mapped Value Column",
+          "type": "string"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "normalized_series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeterSeries"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outlier_timestamps": {
+          "default": [],
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Outlier Timestamps",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "sufficiency": {
+          "$ref": "#/$defs/DataSufficiencyReport"
+        },
+        "total_intervals": {
+          "gt": 0,
+          "title": "Total Intervals",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file_path",
+        "detected_columns",
+        "mapped_timestamp_column",
+        "mapped_value_column",
+        "detected_unit",
+        "granularity",
+        "date_start",
+        "date_end",
+        "total_intervals",
+        "missing_interval_count",
+        "sufficiency"
+      ],
+      "title": "MeterProfile",
+      "type": "object"
+    },
+    "MeterSeries": {
+      "additionalProperties": false,
+      "description": "Normalized, timezone-aware meter consumption time series.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MeterPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "series_id": {
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "series_id",
+        "site_id",
+        "fuel_type",
+        "granularity",
+        "unit",
+        "points"
+      ],
+      "title": "MeterSeries",
+      "type": "object"
+    },
+    "TransformationRecord": {
+      "additionalProperties": false,
+      "description": "Immutable audit-trail entry documenting an ingestion normalization step.",
+      "properties": {
+        "affected_rows": {
+          "default": 0,
+          "ge": 0,
+          "title": "Affected Rows",
+          "type": "integer"
+        },
+        "conversion_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversion Factor"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "step": {
+          "minLength": 1,
+          "title": "Step",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        }
+      },
+      "required": [
+        "step",
+        "description"
+      ],
+      "title": "TransformationRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Structurally separate non-audit trend payload for insufficient baseline data.\n\nContains ONLY raw observed consumption, outdoor air temperature, missing-month\nbands, date gaps, and remediation guidance. Contains ZERO savings, counterfactual,\ncost, carbon, or baseline regression fields (enforced by ``extra='forbid'``).",
+  "properties": {
+    "audit_status": {
+      "const": "NOT_AUDIT_READY",
+      "default": "NOT_AUDIT_READY",
+      "title": "Audit Status",
+      "type": "string"
+    },
+    "chart": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChartArtifact"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "date_gaps": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DateGap"
+      },
+      "title": "Date Gaps",
+      "type": "array"
+    },
+    "export_certified_report_allowed": {
+      "const": false,
+      "default": false,
+      "title": "Export Certified Report Allowed",
+      "type": "boolean"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "meter_profile": {
+      "$ref": "#/$defs/MeterProfile"
+    },
+    "missing_month_bands": {
+      "default": [],
+      "items": {
+        "maxLength": 7,
+        "minLength": 7,
+        "type": "string"
+      },
+      "title": "Missing Month Bands",
+      "type": "array"
+    },
+    "payload_id": {
+      "minLength": 1,
+      "title": "Payload Id",
+      "type": "string"
+    },
+    "raw_points": {
+      "items": {
+        "$ref": "#/$defs/ExploratoryDataPoint"
+      },
+      "minItems": 1,
+      "title": "Raw Points",
+      "type": "array"
+    },
+    "remediation_summary": {
+      "minLength": 1,
+      "title": "Remediation Summary",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "2.0.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "site_id": {
+      "minLength": 1,
+      "title": "Site Id",
+      "type": "string"
+    },
+    "warning_banner": {
+      "const": "NOT AUDIT-READY \u2014 INSUFFICIENT BASELINE DATA",
+      "default": "NOT AUDIT-READY \u2014 INSUFFICIENT BASELINE DATA",
+      "title": "Warning Banner",
+      "type": "string"
+    }
+  },
+  "required": [
+    "payload_id",
+    "site_id",
+    "generated_at",
+    "meter_profile",
+    "raw_points",
+    "remediation_summary"
+  ],
+  "title": "ExploratoryTrendPayload",
+  "type": "object"
+}

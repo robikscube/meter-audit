@@ -47,7 +47,7 @@
     },
     "ChartArtifact": {
       "additionalProperties": false,
-      "description": "Deterministic chart asset referenced by the executive report.",
+      "description": "Deterministic chart asset referenced by the executive or exploratory report.",
       "properties": {
         "caption": {
           "minLength": 1,
@@ -55,7 +55,11 @@
           "type": "string"
         },
         "chart_type": {
-          "const": "actual_vs_counterfactual",
+          "enum": [
+            "actual_vs_counterfactual",
+            "exploratory_raw_trend",
+            "nre_residuals"
+          ],
           "title": "Chart Type",
           "type": "string"
         },
@@ -86,10 +90,41 @@
       "additionalProperties": false,
       "description": "Deterministic data-sufficiency verdict for a meter series.",
       "properties": {
+        "date_gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DateGap"
+          },
+          "title": "Date Gaps",
+          "type": "array"
+        },
+        "min_required_billing_periods": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Billing Periods"
+        },
         "min_required_days": {
           "gt": 0,
           "title": "Min Required Days",
           "type": "integer"
+        },
+        "missing_calendar_months": {
+          "default": [],
+          "items": {
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "title": "Missing Calendar Months",
+          "type": "array"
         },
         "missing_interval_count": {
           "ge": 0,
@@ -101,6 +136,19 @@
           "le": 100.0,
           "title": "Missing Interval Pct",
           "type": "number"
+        },
+        "observed_billing_periods": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Billing Periods"
         },
         "observed_days": {
           "ge": 0,
@@ -119,6 +167,19 @@
           },
           "title": "Reasons",
           "type": "array"
+        },
+        "remediation_guidance": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation Guidance"
         },
         "status": {
           "$ref": "#/$defs/DataSufficiencyStatus"
@@ -144,6 +205,34 @@
       ],
       "title": "DataSufficiencyStatus",
       "type": "string"
+    },
+    "DateGap": {
+      "additionalProperties": false,
+      "description": "Contiguous missing-data date range within a meter series.",
+      "properties": {
+        "gap_end": {
+          "format": "date",
+          "title": "Gap End",
+          "type": "string"
+        },
+        "gap_start": {
+          "format": "date",
+          "title": "Gap Start",
+          "type": "string"
+        },
+        "missing_days": {
+          "gt": 0,
+          "title": "Missing Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gap_start",
+        "gap_end",
+        "missing_days"
+      ],
+      "title": "DateGap",
+      "type": "object"
     },
     "EnergyUnit": {
       "description": "Supported energy consumption units.",
@@ -213,8 +302,11 @@
           "type": "number"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -243,6 +335,72 @@
       ],
       "title": "Granularity",
       "type": "string"
+    },
+    "GridEmissionFactor": {
+      "additionalProperties": false,
+      "description": "Versioned regional grid greenhouse-gas emission factor with audit provenance.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "country_code": {
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Country Code",
+          "type": "string"
+        },
+        "edition": {
+          "minLength": 1,
+          "title": "Edition",
+          "type": "string"
+        },
+        "effective_year": {
+          "gt": 0,
+          "title": "Effective Year",
+          "type": "integer"
+        },
+        "kg_co2e_per_kwh": {
+          "ge": 0.0,
+          "title": "Kg Co2E Per Kwh",
+          "type": "number"
+        },
+        "region_code": {
+          "minLength": 1,
+          "title": "Region Code",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "epa_egrid",
+            "eccc_nir",
+            "user_override"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "edition",
+        "region_code",
+        "country_code",
+        "effective_year",
+        "kg_co2e_per_kwh",
+        "attribution"
+      ],
+      "title": "GridEmissionFactor",
+      "type": "object"
     },
     "GroundedMetricClaim": {
       "additionalProperties": false,
@@ -421,8 +579,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -478,8 +639,11 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -628,6 +792,41 @@
           "title": "Counterfactual Kwh",
           "type": "number"
         },
+        "demand_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Cost Saved"
+        },
+        "emission_factor_metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridEmissionFactor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "energy_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Cost Saved"
+        },
         "monthly_comparison": {
           "items": {
             "$ref": "#/$defs/MonthlyComparisonRow"
@@ -664,14 +863,30 @@
           "type": "number"
         },
         "schema_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "2.0.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
         "statistically_significant": {
           "title": "Statistically Significant",
           "type": "boolean"
+        },
+        "tariff_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tariff Id"
         },
         "uncertainty_pct": {
           "ge": 0.0,
@@ -818,8 +1033,11 @@
       "$ref": "#/$defs/SavingsResult"
     },
     "schema_version": {
-      "const": "1.0.0",
-      "default": "1.0.0",
+      "default": "2.0.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

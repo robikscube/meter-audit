@@ -10,11 +10,15 @@ from contracts import (
     ChartArtifact,
     DataSufficiencyReport,
     DataSufficiencyStatus,
+    DateGap,
     EnergyUnit,
     ExecutiveReportPayload,
+    ExploratoryDataPoint,
+    ExploratoryTrendPayload,
     FuelType,
     GoodnessOfFitResult,
     Granularity,
+    GridEmissionFactor,
     GroundedMetricClaim,
     LocationQuery,
     MeterPoint,
@@ -22,7 +26,11 @@ from contracts import (
     MeterSeries,
     ModelType,
     MonthlyComparisonRow,
+    NreChangePoint,
+    NreDetectionResult,
     SavingsResult,
+    TariffSchedule,
+    TouPeriodRate,
     TransformationRecord,
     WeatherPoint,
     WeatherSeries,
@@ -262,4 +270,147 @@ def make_executive_report(
             ),
         ),
         grounding_passed=grounding_passed,
+    )
+
+
+def make_date_gap() -> DateGap:
+    return DateGap(gap_start=date(2022, 6, 1), gap_end=date(2022, 7, 31), missing_days=61)
+
+
+def make_insufficient_sufficiency() -> DataSufficiencyReport:
+    return DataSufficiencyReport(
+        status=DataSufficiencyStatus.FAIL,
+        passed=False,
+        min_required_days=329,
+        observed_days=293,
+        missing_interval_count=72,
+        missing_interval_pct=19.73,
+        reasons=("Baseline spans 293 days (< 329 required for caltrack_daily).",),
+        missing_calendar_months=("2022-06", "2022-07"),
+        date_gaps=(make_date_gap(),),
+        observed_billing_periods=None,
+        min_required_billing_periods=None,
+        remediation_guidance=(
+            "Add utility readings for 2022-06 and 2022-07 (at least 36 additional days) "
+            "to qualify for an audit-grade CalTRACK baseline."
+        ),
+    )
+
+
+def make_exploratory_trend_payload() -> ExploratoryTrendPayload:
+    insufficient_profile = make_meter_profile(granularity=Granularity.DAILY).model_copy(
+        update={"sufficiency": make_insufficient_sufficiency()}
+    )
+    return ExploratoryTrendPayload(
+        payload_id="explore-syr-001",
+        site_id="site-syr-01",
+        generated_at=datetime(2025, 2, 1, 10, 0, tzinfo=UTC),
+        meter_profile=insufficient_profile,
+        raw_points=(
+            ExploratoryDataPoint(
+                timestamp=datetime(2022, 5, 1, tzinfo=UTC),
+                observed_value=42.5,
+                temperature_c=14.2,
+            ),
+            ExploratoryDataPoint(
+                timestamp=datetime(2022, 8, 1, tzinfo=UTC),
+                observed_value=58.1,
+                temperature_c=23.4,
+            ),
+        ),
+        missing_month_bands=("2022-06", "2022-07"),
+        date_gaps=(make_date_gap(),),
+        remediation_summary="Missing 2022-06 and 2022-07. Supply summer bills before auditing.",
+        chart=ChartArtifact(
+            chart_type="exploratory_raw_trend",
+            file_path="reports/exploratory_trend.png",
+            mime_type="image/png",
+            caption="Raw observed kWh and temperature with shaded missing-month bands (non-audit).",
+        ),
+    )
+
+
+def make_nre_detection_result(
+    baseline_model_id: str = "model-001",
+    *,
+    with_change_point: bool = True,
+) -> NreDetectionResult:
+    cps = (
+        (
+            NreChangePoint(
+                index=120,
+                change_date=date(2024, 5, 1),
+                segment_start=date(2024, 5, 1),
+                segment_end=date(2024, 12, 31),
+                pre_mean_residual=-1.2,
+                post_mean_residual=34.8,
+                mean_shift=36.0,
+                z_score=3.85,
+                severity="high",
+                explanation="Sustained +36.0 kWh/day upward residual shift starting 2024-05-01.",
+            ),
+        )
+        if with_change_point
+        else ()
+    )
+    return NreDetectionResult(
+        baseline_model_id=baseline_model_id,
+        granularity=Granularity.DAILY,
+        method="pelt_l2",
+        penalty_value=17.7,
+        min_segment_size=14,
+        n_observations=365,
+        change_points=cps,
+        nre_detected=with_change_point,
+        diagnostic_summary=(
+            "1 potential Non-Routine Event detected for engineering review."
+            if with_change_point
+            else "No statistically significant Non-Routine Events detected."
+        ),
+    )
+
+
+def make_tariff_schedule() -> TariffSchedule:
+    return TariffSchedule(
+        tariff_id="tou-on-sample",
+        name="Ontario Sample TOU Commercial",
+        currency="CAD",
+        utility_name="Local Distribution Co.",
+        source="custom",
+        fixed_monthly_charge=45.0,
+        flat_demand_rate_per_kw=12.5,
+        tou_periods=(
+            TouPeriodRate(
+                period_name="off_peak",
+                rate_per_kwh=0.087,
+                energy_share_weight=0.55,
+                weekday_hours=(0, 1, 2, 3, 4, 5, 6, 19, 20, 21, 22, 23),
+                weekend_hours=tuple(range(24)),
+            ),
+            TouPeriodRate(
+                period_name="mid_peak",
+                rate_per_kwh=0.122,
+                energy_share_weight=0.25,
+                weekday_hours=(7, 8, 9, 10, 17, 18),
+            ),
+            TouPeriodRate(
+                period_name="on_peak",
+                rate_per_kwh=0.182,
+                demand_rate_per_kw=8.0,
+                energy_share_weight=0.20,
+                weekday_hours=(11, 12, 13, 14, 15, 16),
+            ),
+        ),
+    )
+
+
+def make_grid_emission_factor() -> GridEmissionFactor:
+    return GridEmissionFactor(
+        source="eccc_nir",
+        edition="NIR2024",
+        region_code="CA-ON",
+        country_code="CA",
+        effective_year=2024,
+        kg_co2e_per_kwh=0.030,
+        attribution="Environment and Climate Change Canada National Inventory Report (2024)",
     )

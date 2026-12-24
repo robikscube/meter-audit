@@ -17,6 +17,7 @@ from contracts.base import (
     FuelType,
     Granularity,
     NonNegativeFloat,
+    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     RSquaredFloat,
@@ -25,6 +26,10 @@ from contracts.base import (
     StrictNonEmptyStr,
 )
 from contracts.meter import DataSufficiencyReport
+from contracts.tariffs import GridEmissionFactor
+
+NreMethod = Literal["pelt_l2", "pelt_l1", "pelt_rbf"]
+NreSeverity = Literal["low", "moderate", "high"]
 
 
 class ModelType(StrEnum):
@@ -165,6 +170,10 @@ class SavingsResult(ContractModel):
     co2_factor_kg_per_kwh: NonNegativeFloat | None = None
     cost_saved: FiniteFloat | None = None
     co2_saved_kg: FiniteFloat | None = None
+    energy_cost_saved: FiniteFloat | None = None
+    demand_cost_saved: FiniteFloat | None = None
+    tariff_id: StrictNonEmptyStr | None = None
+    emission_factor_metadata: GridEmissionFactor | None = None
     monthly_comparison: tuple[MonthlyComparisonRow, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -177,15 +186,38 @@ class SavingsResult(ContractModel):
                 f"avoided_kwh ({self.avoided_kwh}) must equal "
                 f"counterfactual_kwh - actual_kwh ({expected_avoided:.6f})."
             )
-        if self.cost_saved is not None:
-            if self.rate_per_kwh is None:
-                raise ValueError("rate_per_kwh must be provided when cost_saved is set.")
-            expected_cost = self.avoided_kwh * self.rate_per_kwh
-            if abs(expected_cost - self.cost_saved) > 1e-2:
+        if self.tariff_id is None:
+            if self.cost_saved is not None:
+                if self.rate_per_kwh is None:
+                    raise ValueError("rate_per_kwh must be provided when cost_saved is set.")
+                expected_cost = self.avoided_kwh * self.rate_per_kwh
+                if abs(expected_cost - self.cost_saved) > 1e-2:
+                    raise ValueError(
+                        f"cost_saved ({self.cost_saved}) does not match "
+                        f"avoided_kwh * rate_per_kwh ({expected_cost:.4f})."
+                    )
+        elif (
+            self.cost_saved is not None
+            and self.energy_cost_saved is not None
+            and self.demand_cost_saved is not None
+        ):
+            expected_total = self.energy_cost_saved + self.demand_cost_saved
+            if abs(expected_total - self.cost_saved) > 1e-2:
                 raise ValueError(
-                    f"cost_saved ({self.cost_saved}) does not match "
-                    f"avoided_kwh * rate_per_kwh ({expected_cost:.4f})."
+                    f"cost_saved ({self.cost_saved}) must equal "
+                    f"energy_cost_saved + demand_cost_saved ({expected_total:.4f})."
                 )
+        if (
+            self.emission_factor_metadata is not None
+            and self.co2_factor_kg_per_kwh is not None
+            and abs(self.emission_factor_metadata.kg_co2e_per_kwh - self.co2_factor_kg_per_kwh)
+            > 1e-6
+        ):
+            raise ValueError(
+                "emission_factor_metadata.kg_co2e_per_kwh "
+                f"({self.emission_factor_metadata.kg_co2e_per_kwh}) must match "
+                f"co2_factor_kg_per_kwh ({self.co2_factor_kg_per_kwh})."
+            )
         if self.co2_saved_kg is not None:
             if self.co2_factor_kg_per_kwh is None:
                 raise ValueError("co2_factor_kg_per_kwh must be provided when co2_saved_kg is set.")
@@ -195,4 +227,65 @@ class SavingsResult(ContractModel):
                     f"co2_saved_kg ({self.co2_saved_kg}) does not match "
                     f"avoided_kwh * co2_factor_kg_per_kwh ({expected_co2:.4f})."
                 )
+        return self
+
+
+class NreChangePoint(ContractModel):
+    """Single detected Non-Routine Event (NRE) change point in post-retrofit residuals."""
+
+    index: NonNegativeInt
+    change_date: StrictDate
+    segment_start: StrictDate
+    segment_end: StrictDate
+    pre_mean_residual: FiniteFloat
+    post_mean_residual: FiniteFloat
+    mean_shift: FiniteFloat
+    z_score: FiniteFloat
+    severity: NreSeverity
+    explanation: StrictNonEmptyStr
+
+    @model_validator(mode="after")
+    def _validate_change_point(self) -> NreChangePoint:
+        if self.segment_end < self.segment_start:
+            raise ValueError("segment_end must be greater than or equal to segment_start.")
+        if not (self.segment_start <= self.change_date <= self.segment_end):
+            raise ValueError("change_date must lie within [segment_start, segment_end].")
+        expected_shift = self.post_mean_residual - self.pre_mean_residual
+        if abs(expected_shift - self.mean_shift) > 1e-4:
+            raise ValueError(
+                f"mean_shift ({self.mean_shift}) must equal "
+                f"post_mean_residual - pre_mean_residual ({expected_shift:.6f})."
+            )
+        return self
+
+
+class NreDetectionResult(ContractModel):
+    """Deterministic PELT residual-based Non-Routine Event (NRE) screening output."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    baseline_model_id: StrictNonEmptyStr
+    granularity: Granularity
+    method: NreMethod = "pelt_l2"
+    penalty_value: PositiveFloat
+    min_segment_size: PositiveInt
+    n_observations: PositiveInt
+    change_points: tuple[NreChangePoint, ...] = ()
+    nre_detected: StrictBool
+    diagnostic_summary: StrictNonEmptyStr
+
+    @model_validator(mode="after")
+    def _validate_detection(self) -> NreDetectionResult:
+        expected_detected = len(self.change_points) > 0
+        if self.nre_detected != expected_detected:
+            raise ValueError(
+                f"nre_detected ({self.nre_detected}) must match whether "
+                f"change_points is non-empty ({expected_detected})."
+            )
+        for idx in range(1, len(self.change_points)):
+            prev_cp = self.change_points[idx - 1]
+            curr_cp = self.change_points[idx]
+            if curr_cp.index <= prev_cp.index:
+                raise ValueError("change_points must have strictly increasing index values.")
+            if curr_cp.change_date < prev_cp.change_date:
+                raise ValueError("change_points must have non-decreasing change_date values.")
         return self

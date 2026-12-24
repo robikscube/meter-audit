@@ -13,8 +13,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-SCHEMA_VERSION: Final[Literal["1.0.0"]] = "1.0.0"
-SchemaVersion = Literal["1.0.0"]
+SCHEMA_VERSION: Final[Literal["2.0.0"]] = "2.0.0"
+SchemaVersion = Literal["1.0.0", "2.0.0"]
 
 
 def _validate_finite_float(value: object) -> float:
@@ -78,6 +78,21 @@ def _validate_country_code(value: object) -> str:
     return code
 
 
+def _validate_year_month(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Expected a calendar month string formatted as YYYY-MM.")
+    raw = value.strip()
+    if len(raw) != 7 or raw[4] != "-" or not raw[:4].isdigit() or not raw[5:].isdigit():
+        raise ValueError("Expected a calendar month string formatted as YYYY-MM.")
+    year = int(raw[:4])
+    month = int(raw[5:])
+    if not (1900 <= year <= 2100):
+        raise ValueError(f"Year must be between 1900 and 2100 (got {year}).")
+    if not (1 <= month <= 12):
+        raise ValueError(f"Month must be between 01 and 12 (got {month:02d}).")
+    return raw
+
+
 FiniteFloat = Annotated[float, BeforeValidator(_validate_finite_float)]
 NonNegativeFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(ge=0.0)]
 PositiveFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(gt=0.0)]
@@ -91,6 +106,7 @@ RSquaredFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(
 ConfidenceLevelFloat = Annotated[
     float, BeforeValidator(_validate_finite_float), Field(gt=0.0, lt=1.0)
 ]
+UnitIntervalFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(ge=0.0, le=1.0)]
 
 StrictInt = Annotated[int, BeforeValidator(_validate_strict_int)]
 NonNegativeInt = Annotated[int, BeforeValidator(_validate_strict_int), Field(ge=0)]
@@ -99,6 +115,9 @@ PositiveInt = Annotated[int, BeforeValidator(_validate_strict_int), Field(gt=0)]
 StrictNonEmptyStr = Annotated[str, BeforeValidator(_validate_non_empty_str), Field(min_length=1)]
 CountryCode = Annotated[
     str, BeforeValidator(_validate_country_code), Field(min_length=2, max_length=2)
+]
+YearMonthStr = Annotated[
+    str, BeforeValidator(_validate_year_month), Field(min_length=7, max_length=7)
 ]
 
 AwareDatetime = Annotated[datetime, BeforeValidator(_validate_aware_datetime)]

@@ -1,0 +1,182 @@
+{
+  "$defs": {
+    "TouPeriodRate": {
+      "additionalProperties": false,
+      "description": "Single Time-of-Use (TOU) energy and optional demand charge rate period.",
+      "properties": {
+        "demand_rate_per_kw": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Demand Rate Per Kw",
+          "type": "number"
+        },
+        "energy_share_weight": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Share Weight"
+        },
+        "months": {
+          "default": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Months",
+          "type": "array"
+        },
+        "period_name": {
+          "enum": [
+            "off_peak",
+            "mid_peak",
+            "on_peak",
+            "super_off_peak"
+          ],
+          "title": "Period Name",
+          "type": "string"
+        },
+        "rate_per_kwh": {
+          "ge": 0.0,
+          "title": "Rate Per Kwh",
+          "type": "number"
+        },
+        "weekday_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekday Hours",
+          "type": "array"
+        },
+        "weekend_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekend Hours",
+          "type": "array"
+        }
+      },
+      "required": [
+        "period_name",
+        "rate_per_kwh"
+      ],
+      "title": "TouPeriodRate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "URDB-aligned electricity tariff with TOU rates and demand charges.",
+  "properties": {
+    "currency": {
+      "default": "USD",
+      "enum": [
+        "USD",
+        "CAD"
+      ],
+      "title": "Currency",
+      "type": "string"
+    },
+    "fixed_monthly_charge": {
+      "default": 0.0,
+      "ge": 0.0,
+      "title": "Fixed Monthly Charge",
+      "type": "number"
+    },
+    "flat_demand_rate_per_kw": {
+      "default": 0.0,
+      "ge": 0.0,
+      "title": "Flat Demand Rate Per Kw",
+      "type": "number"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "2.0.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "default": "custom",
+      "enum": [
+        "custom",
+        "openei_urdb"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "tariff_id": {
+      "minLength": 1,
+      "title": "Tariff Id",
+      "type": "string"
+    },
+    "tou_periods": {
+      "items": {
+        "$ref": "#/$defs/TouPeriodRate"
+      },
+      "minItems": 1,
+      "title": "Tou Periods",
+      "type": "array"
+    },
+    "urdb_label": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Urdb Label"
+    },
+    "utility_name": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Utility Name"
+    }
+  },
+  "required": [
+    "tariff_id",
+    "name",
+    "tou_periods"
+  ],
+  "title": "TariffSchedule",
+  "type": "object"
+}
