@@ -60,6 +60,7 @@ _STD_ID_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _UNIT_ID_RE: Final[re.Pattern[str]] = re.compile(r"\b\d+_\d+\b")
+_ALGO_THRESHOLD_RE: Final[re.Pattern[str]] = re.compile(r"\(\s*\|M_i\|\s*>\s*\d+(?:\.\d+)?\s*\)")
 _HEADING_OR_LIST_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:#{1,6}\s+)?\d+[.)]\s+")
 
 _CLAIM_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
@@ -101,6 +102,7 @@ def _mask_non_claim_metadata(line: str) -> str:
     masked = _MONTH_YEAR_RE.sub(lambda m: " " * len(m.group(0)), masked)
     masked = _STD_ID_RE.sub(lambda m: " " * len(m.group(0)), masked)
     masked = _UNIT_ID_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = _ALGO_THRESHOLD_RE.sub(lambda m: " " * len(m.group(0)), masked)
     return masked
 
 

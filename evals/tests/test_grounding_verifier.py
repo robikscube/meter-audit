@@ -100,3 +100,20 @@ Note: carbon figure was NaN.
     kinds = {c.kind for c in audit.ungrounded_claims}
     assert "table_cell" in kinds
     assert "non_finite" in kinds
+
+
+def test_mad_threshold_formula_masked_but_energy_claim_still_checked() -> None:
+    fit, savings = _sample_outputs()
+    clean_report = (
+        "| Step | Description | Rows |\n"
+        "| --- | --- | --- |\n"
+        "| outlier_detection | Flagged via MAD Modified Z-Score (|M_i| > 3.5); preserved. | 2 |\n"
+    )
+    audit_ok = audit_report_grounding(clean_report, fit, savings, extra_grounded_values=(2.0,))
+    assert audit_ok.passed is True
+    assert audit_ok.ungrounded_claims == ()
+
+    bad_report = clean_report + "\nEstimated bonus savings: 3.5 kWh (3.5%).\n"
+    audit_bad = audit_report_grounding(bad_report, fit, savings, extra_grounded_values=(2.0,))
+    assert audit_bad.passed is False
+    assert {c.kind for c in audit_bad.ungrounded_claims} == {"energy", "percent"}
