@@ -1,7 +1,9 @@
 """MCP-only workflow orchestrator for the meter-audit demo CLI and web UI.
 
 Dependency rule: imports strictly from ``contracts/``, ``modules/mcp_server/``,
-``mcp``, and Python stdlib. Zero M&V math or direct sibling module imports.
+``modules/reporting/`` (exploratory payload helper only), ``mcp``, and Python
+stdlib. Zero M&V math or direct sibling imports (``ingestion``, ``weather``,
+``mv_engine``).
 """
 
 from __future__ import annotations
@@ -18,7 +20,9 @@ from pydantic import BaseModel, ConfigDict
 
 from contracts import (
     CalculateSavingsOutput,
+    DetectNreOutput,
     EvaluateFitOutput,
+    ExploratoryTrendPayload,
     FetchWeatherOutput,
     FitBaselineOutput,
     GoodnessOfFitResult,
@@ -26,6 +30,7 @@ from contracts import (
     LocationQuery,
     MeterProfile,
     ModelType,
+    NreDetectionResult,
     ProfileMeterFileOutput,
     SavingsResult,
     ToolStatus,
@@ -34,6 +39,7 @@ from contracts import (
     WeatherStationMetadata,
 )
 from modules.mcp_server import create_mcp_server
+from modules.reporting import build_exploratory_trend_payload
 
 
 class ToolTraceEntry(BaseModel):
@@ -47,7 +53,7 @@ class ToolTraceEntry(BaseModel):
 
 
 class DemoRunResult(BaseModel):
-    """Deterministic bundle returned verbatim from the 5-tool MCP pipeline."""
+    """Deterministic bundle returned verbatim from the MCP pipeline."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -55,11 +61,14 @@ class DemoRunResult(BaseModel):
     label: str
     weather_source: str
     error_message: str | None = None
+    audit_ready: bool = True
     pre_profile: MeterProfile | None = None
     post_profile: MeterProfile | None = None
     baseline_model_id: str | None = None
     goodness_of_fit: GoodnessOfFitResult | None = None
     savings: SavingsResult | None = None
+    nre_result: NreDetectionResult | None = None
+    exploratory_trend: ExploratoryTrendPayload | None = None
     tool_trace: tuple[ToolTraceEntry, ...] = ()
 
 
@@ -172,6 +181,7 @@ async def run_mcp_workflow(
                     ok=False,
                     label=label,
                     weather_source=weather_mode,
+                    audit_ready=False,
                     error_message=pre_out.error_message or "Pre-retrofit profiling failed.",
                     pre_profile=pre_out.profile,
                     tool_trace=tuple(trace),
@@ -202,6 +212,7 @@ async def run_mcp_workflow(
                     ok=False,
                     label=label,
                     weather_source=weather_mode,
+                    audit_ready=False,
                     error_message=post_out.error_message or "Post-retrofit profiling failed.",
                     pre_profile=pre_out.profile,
                     post_profile=post_out.profile,
@@ -370,13 +381,30 @@ async def run_mcp_workflow(
                 )
             )
             if fit_out.status != ToolStatus.OK or fit_out.baseline_model is None:
+                exploratory: ExploratoryTrendPayload | None = None
+                if not pre_profile.sufficiency.passed and pre_profile.normalized_series is not None:
+                    safe_id = "".join(
+                        ch if ch.isalnum() or ch in "-_" else "-" for ch in pre_csv.stem
+                    ).strip("-") or "partial"
+                    exploratory = build_exploratory_trend_payload(
+                        payload_id=f"exp-{safe_id}",
+                        site_id=pre_series.site_id,
+                        meter_profile=pre_profile,
+                        weather_series=pre_weather,
+                        include_chart=False,
+                    )
                 return DemoRunResult(
                     ok=False,
                     label=label,
                     weather_source=weather_source,
+                    audit_ready=False,
                     error_message=fit_out.error_message or "Baseline fitting failed.",
                     pre_profile=pre_profile,
                     post_profile=post_profile,
+                    baseline_model_id=None,
+                    goodness_of_fit=None,
+                    savings=None,
+                    exploratory_trend=exploratory,
                     tool_trace=tuple(trace),
                 )
             model_id = fit_out.baseline_model.baseline_model_id
@@ -407,6 +435,7 @@ async def run_mcp_workflow(
                     ok=False,
                     label=label,
                     weather_source=weather_source,
+                    audit_ready=False,
                     error_message=eval_out.error_message or "Fit evaluation failed.",
                     pre_profile=pre_profile,
                     post_profile=post_profile,
@@ -445,6 +474,7 @@ async def run_mcp_workflow(
                     ok=False,
                     label=label,
                     weather_source=weather_source,
+                    audit_ready=False,
                     error_message=sav_out.error_message or "Savings calculation failed.",
                     pre_profile=pre_profile,
                     post_profile=post_profile,
@@ -453,14 +483,55 @@ async def run_mcp_workflow(
                     tool_trace=tuple(trace),
                 )
 
+            # 7. Optional V2 NRE screening (only when detect_nre is exposed by MCP server)
+            nre_result: NreDetectionResult | None = None
+            tools_listing = await client.list_tools()
+            tool_names = {t.name for t in tools_listing.tools}
+            if "detect_nre" in tool_names:
+                nre_raw = await client.call_tool(
+                    "detect_nre",
+                    {
+                        "baseline_model_id": model_id,
+                        "post_meter_series": json.loads(post_series.model_dump_json()),
+                        "post_weather_series": json.loads(post_weather.model_dump_json()),
+                    },
+                )
+                nre_out = DetectNreOutput.model_validate(nre_raw.structured_content)
+                if nre_out.status == ToolStatus.OK and nre_out.nre_result is not None:
+                    nre_result = nre_out.nre_result
+                trace.append(
+                    ToolTraceEntry(
+                        tool="detect_nre",
+                        status=nre_out.status.value,
+                        detail=nre_out.error_message
+                        or (
+                            f"{nre_out.nre_result.method}, "
+                            f"change_points={len(nre_out.nre_result.change_points)}, "
+                            f"nre_detected={nre_out.nre_result.nre_detected}"
+                            if nre_out.nre_result
+                            else ""
+                        ),
+                    )
+                )
+            else:
+                trace.append(
+                    ToolTraceEntry(
+                        tool="detect_nre",
+                        status="skipped",
+                        detail="Not exposed by MCP server (V1 5-tool compatibility mode).",
+                    )
+                )
+
             return DemoRunResult(
                 ok=True,
                 label=label,
                 weather_source=weather_source,
+                audit_ready=True,
                 pre_profile=pre_profile,
                 post_profile=post_profile,
                 baseline_model_id=model_id,
                 goodness_of_fit=eval_out.fit_result,
                 savings=sav_out.savings,
+                nre_result=nre_result,
                 tool_trace=tuple(trace),
             )

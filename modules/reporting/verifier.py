@@ -24,7 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from contracts import ExecutiveReportPayload, GroundedMetricClaim
+from contracts import ExecutiveReportPayload, GroundedMetricClaim, NreDetectionResult
 
 _SKIP_HTML_TAGS = frozenset({"style", "script", "svg"})
 _BLOCK_HTML_TAGS = frozenset(
@@ -273,7 +273,11 @@ def _resolve_field_path(root: object, path: str) -> tuple[bool, float | None]:
     return True, value
 
 
-def _build_numeric_ledger(payload: ExecutiveReportPayload) -> list[float]:
+def _build_numeric_ledger(
+    payload: ExecutiveReportPayload,
+    *,
+    nre_result: NreDetectionResult | None = None,
+) -> list[float]:
     """Collect every authorized deterministic numeric value from the payload."""
     fit = payload.goodness_of_fit
     savings = payload.savings
@@ -314,8 +318,35 @@ def _build_numeric_ledger(payload: ExecutiveReportPayload) -> list[float]:
         values.append(float(savings.co2_factor_kg_per_kwh))
     if savings.cost_saved is not None:
         values.append(float(savings.cost_saved))
+    if savings.energy_cost_saved is not None:
+        values.append(float(savings.energy_cost_saved))
+    if savings.demand_cost_saved is not None:
+        values.append(float(savings.demand_cost_saved))
+    if savings.emission_factor_metadata is not None:
+        values.append(float(savings.emission_factor_metadata.kg_co2e_per_kwh))
+        values.append(float(savings.emission_factor_metadata.effective_year))
     if savings.co2_saved_kg is not None:
         values.append(float(savings.co2_saved_kg))
+
+    if nre_result is not None:
+        values.extend(
+            [
+                float(nre_result.penalty_value),
+                float(nre_result.min_segment_size),
+                float(nre_result.n_observations),
+                float(len(nre_result.change_points)),
+            ]
+        )
+        for cp in nre_result.change_points:
+            values.extend(
+                [
+                    float(cp.index),
+                    float(cp.pre_mean_residual),
+                    float(cp.post_mean_residual),
+                    float(cp.mean_shift),
+                    float(cp.z_score),
+                ]
+            )
 
     for row in savings.monthly_comparison:
         values.extend(
@@ -338,6 +369,8 @@ def _build_numeric_ledger(payload: ExecutiveReportPayload) -> list[float]:
 
 def _build_date_ledger(
     payload: ExecutiveReportPayload,
+    *,
+    nre_result: NreDetectionResult | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     """Build sets of authorized ISO datetimes, ISO dates, and YYYY-MM periods."""
     datetimes: set[str] = set()
@@ -366,10 +399,20 @@ def _build_date_ledger(
         _register_date(row.period_start)
         _register_date(row.period_end)
 
+    if nre_result is not None:
+        for cp in nre_result.change_points:
+            _register_date(cp.change_date)
+            _register_date(cp.segment_start)
+            _register_date(cp.segment_end)
+
     return datetimes, dates, year_months
 
 
-def _build_metadata_allowlist(payload: ExecutiveReportPayload) -> list[str]:
+def _build_metadata_allowlist(
+    payload: ExecutiveReportPayload,
+    *,
+    nre_result: NreDetectionResult | None = None,
+) -> list[str]:
     """Collect verbatim metadata identifiers and upstream prose strings to exclude."""
     candidates: set[str] = {
         payload.report_id,
@@ -385,6 +428,17 @@ def _build_metadata_allowlist(payload: ExecutiveReportPayload) -> list[str]:
     candidates.update(chart.file_path for chart in payload.charts)
     candidates.update(payload.goodness_of_fit.diagnostic_flags)
     candidates.update(payload.meter_profile.sufficiency.reasons)
+    if payload.savings.tariff_id is not None:
+        candidates.add(payload.savings.tariff_id)
+    if payload.savings.emission_factor_metadata is not None:
+        ef = payload.savings.emission_factor_metadata
+        candidates.update((ef.source, ef.edition, ef.region_code, ef.country_code, ef.attribution))
+    if nre_result is not None:
+        candidates.update(
+            (nre_result.method, nre_result.baseline_model_id, nre_result.diagnostic_summary)
+        )
+        for cp in nre_result.change_points:
+            candidates.add(cp.explanation)
     for rec in payload.meter_profile.audit_trail:
         candidates.add(rec.step)
         candidates.add(rec.description)
@@ -525,7 +579,11 @@ def _audit_full_text(
     return checked_numbers, violations
 
 
-def verify_report_grounding(payload: ExecutiveReportPayload) -> GroundingVerificationResult:
+def verify_report_grounding(
+    payload: ExecutiveReportPayload,
+    *,
+    nre_result: NreDetectionResult | None = None,
+) -> GroundingVerificationResult:
     """Verify that every structured claim and free-text number traces to contract JSON."""
     violations: list[GroundingViolation] = []
     verified_claims: list[GroundedMetricClaim] = []
@@ -640,9 +698,11 @@ def verify_report_grounding(payload: ExecutiveReportPayload) -> GroundingVerific
 
         verified_claims.append(claim.model_copy(update={"verified": claim_ok}))
 
-    numeric_ledger = _build_numeric_ledger(payload)
-    allowed_datetimes, allowed_dates, allowed_year_months = _build_date_ledger(payload)
-    metadata_strings = _build_metadata_allowlist(payload)
+    numeric_ledger = _build_numeric_ledger(payload, nre_result=nre_result)
+    allowed_datetimes, allowed_dates, allowed_year_months = _build_date_ledger(
+        payload, nre_result=nre_result
+    )
+    metadata_strings = _build_metadata_allowlist(payload, nre_result=nre_result)
 
     md_num_count, md_violations = _audit_full_text(
         payload.markdown_report,
@@ -676,9 +736,13 @@ def verify_report_grounding(payload: ExecutiveReportPayload) -> GroundingVerific
     )
 
 
-def assert_report_grounded(payload: ExecutiveReportPayload) -> GroundingVerificationResult:
+def assert_report_grounded(
+    payload: ExecutiveReportPayload,
+    *,
+    nre_result: NreDetectionResult | None = None,
+) -> GroundingVerificationResult:
     """Run ``verify_report_grounding`` and raise ``GroundingVerificationError`` on failure."""
-    result = verify_report_grounding(payload)
+    result = verify_report_grounding(payload, nre_result=nre_result)
     if not result.passed:
         raise GroundingVerificationError(result)
     return result

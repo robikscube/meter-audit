@@ -19,6 +19,7 @@ from contracts import (
     GoodnessOfFitResult,
     GroundedMetricClaim,
     MeterProfile,
+    NreDetectionResult,
     SavingsResult,
 )
 
@@ -119,6 +120,24 @@ def build_grounded_claims(
                 format_currency(savings.cost_saved),
             )
         )
+    if savings.energy_cost_saved is not None:
+        raw_claims.append(
+            (
+                "calculate_savings",
+                "energy_cost_saved",
+                savings.energy_cost_saved,
+                format_currency(savings.energy_cost_saved),
+            )
+        )
+    if savings.demand_cost_saved is not None:
+        raw_claims.append(
+            (
+                "calculate_savings",
+                "demand_cost_saved",
+                savings.demand_cost_saved,
+                format_currency(savings.demand_cost_saved),
+            )
+        )
     if savings.co2_factor_kg_per_kwh is not None:
         raw_claims.append(
             (
@@ -126,6 +145,18 @@ def build_grounded_claims(
                 "co2_factor_kg_per_kwh",
                 savings.co2_factor_kg_per_kwh,
                 f"{format_metric_number(savings.co2_factor_kg_per_kwh)} kg CO2/{unit}",
+            )
+        )
+    if savings.emission_factor_metadata is not None:
+        raw_claims.append(
+            (
+                "calculate_savings",
+                "emission_factor_metadata.kg_co2e_per_kwh",
+                savings.emission_factor_metadata.kg_co2e_per_kwh,
+                (
+                    f"{format_metric_number(savings.emission_factor_metadata.kg_co2e_per_kwh)} "
+                    f"kg CO2e/{unit}"
+                ),
             )
         )
     if savings.co2_saved_kg is not None:
@@ -256,12 +287,32 @@ def _executive_bullets(
 
     bullets = [direction, sig_text, fit_text]
 
-    if savings.cost_saved is not None and savings.rate_per_kwh is not None:
+    if savings.cost_saved is not None and savings.tariff_id is not None:
+        parts = [
+            f"Estimated utility cost impact under tariff {savings.tariff_id}: "
+            f"{format_currency(savings.cost_saved)}"
+        ]
+        breakdown: list[str] = []
+        if savings.energy_cost_saved is not None:
+            breakdown.append(f"energy {format_currency(savings.energy_cost_saved)}")
+        if savings.demand_cost_saved is not None:
+            breakdown.append(f"demand {format_currency(savings.demand_cost_saved)}")
+        if breakdown:
+            parts.append(f" ({', '.join(breakdown)})")
+        bullets.append("".join(parts) + ".")
+    elif savings.cost_saved is not None and savings.rate_per_kwh is not None:
         bullets.append(
             f"Estimated utility cost impact: {format_currency(savings.cost_saved)} "
             f"at a flat rate of ${format_metric_number(savings.rate_per_kwh)}/{unit}."
         )
-    if savings.co2_saved_kg is not None and savings.co2_factor_kg_per_kwh is not None:
+    if savings.co2_saved_kg is not None and savings.emission_factor_metadata is not None:
+        ef = savings.emission_factor_metadata
+        bullets.append(
+            f"Estimated emissions impact: {format_metric_number(savings.co2_saved_kg)} kg CO2 "
+            f"at {format_metric_number(ef.kg_co2e_per_kwh)} kg CO2e/{unit} "
+            f"({ef.source} {ef.edition}, region {ef.region_code}, effective {ef.effective_year})."
+        )
+    elif savings.co2_saved_kg is not None and savings.co2_factor_kg_per_kwh is not None:
         bullets.append(
             f"Estimated emissions impact: {format_metric_number(savings.co2_saved_kg)} kg CO2 "
             f"at {format_metric_number(savings.co2_factor_kg_per_kwh)} kg CO2/{unit}."
@@ -277,6 +328,8 @@ def render_markdown_report(
     goodness_of_fit: GoodnessOfFitResult,
     savings: SavingsResult,
     charts: Sequence[ChartArtifact] = (),
+    *,
+    nre_result: NreDetectionResult | None = None,
 ) -> str:
     """Render a deterministic, plain-English single-page Markdown M&V report."""
     unit = savings.unit.value
@@ -320,14 +373,27 @@ def render_markdown_report(
         ]
     )
 
+    if savings.tariff_id is not None:
+        lines.append(f"| Tariff Schedule ID | {savings.tariff_id} |")
     if savings.rate_per_kwh is not None:
         lines.append(f"| Energy Rate | ${format_metric_number(savings.rate_per_kwh)}/{unit} |")
+    if savings.energy_cost_saved is not None:
+        lines.append(f"| Energy Cost Saved | {format_currency(savings.energy_cost_saved)} |")
+    if savings.demand_cost_saved is not None:
+        lines.append(f"| Demand Cost Saved | {format_currency(savings.demand_cost_saved)} |")
     if savings.cost_saved is not None:
         lines.append(f"| Cost Saved | {format_currency(savings.cost_saved)} |")
     if savings.co2_factor_kg_per_kwh is not None:
         lines.append(
             f"| CO2 Intensity Factor | "
             f"{format_metric_number(savings.co2_factor_kg_per_kwh)} kg CO2/{unit} |"
+        )
+    if savings.emission_factor_metadata is not None:
+        ef = savings.emission_factor_metadata
+        lines.append(
+            f"| Emission Factor Provenance | {ef.source} {ef.edition} "
+            f"({ef.region_code}, {ef.effective_year}): "
+            f"{format_metric_number(ef.kg_co2e_per_kwh)} kg CO2e/{unit} |"
         )
     if savings.co2_saved_kg is not None:
         lines.append(f"| CO2 Avoided | {format_metric_number(savings.co2_saved_kg)} kg CO2 |")
@@ -360,7 +426,12 @@ def render_markdown_report(
             lines.append(f"- {flag}")
 
     if charts:
-        lines.extend(["", "## Actual vs. Counterfactual Chart", ""])
+        heading = (
+            "## Verification & Diagnostic Charts"
+            if len(charts) > 1 or any(c.chart_type != "actual_vs_counterfactual" for c in charts)
+            else "## Actual vs. Counterfactual Chart"
+        )
+        lines.extend(["", heading, ""])
         for chart in charts:
             lines.append(f"![{chart.caption}]({chart.file_path})")
             lines.append("")
@@ -386,6 +457,53 @@ def render_markdown_report(
             f"| {format_metric_number(row.actual_kwh)} "
             f"| {format_metric_number(row.avoided_kwh)} "
             f"| {temp_str} |"
+        )
+
+    if nre_result is not None:
+        lines.extend(
+            [
+                "",
+                "## Non-Routine Event (NRE) Screening",
+                "",
+                f"- **Method:** {nre_result.method} "
+                f"(penalty: {format_metric_number(nre_result.penalty_value)}, "
+                f"min segment size: {format_metric_number(nre_result.min_segment_size)}, "
+                f"observations: {format_metric_number(nre_result.n_observations)})",
+                f"- **Detected Change Points:** "
+                f"{format_metric_number(len(nre_result.change_points))}",
+                f"- **Summary:** {nre_result.diagnostic_summary}",
+                "- **Audit Note:** Diagnostic screening only; verified savings are not "
+                "automatically adjusted.",
+            ]
+        )
+        if nre_result.change_points:
+            lines.extend(
+                [
+                    "",
+                    "| Change Date | Segment | Pre Mean | Post Mean "
+                    "| Shift | z-score | Severity | Explanation |",
+                    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                ]
+            )
+            for cp in nre_result.change_points:
+                lines.append(
+                    f"| {cp.change_date.isoformat()} "
+                    f"| {cp.segment_start.isoformat()} to {cp.segment_end.isoformat()} "
+                    f"| {format_metric_number(cp.pre_mean_residual)} "
+                    f"| {format_metric_number(cp.post_mean_residual)} "
+                    f"| {format_metric_number(cp.mean_shift)} "
+                    f"| {format_metric_number(cp.z_score)} "
+                    f"| {cp.severity} "
+                    f"| {cp.explanation} |"
+                )
+
+    if savings.emission_factor_metadata is not None:
+        ef = savings.emission_factor_metadata
+        lines.extend(
+            [
+                "",
+                f"- **Emission Factor Attribution:** {ef.attribution}",
+            ]
         )
 
     sufficiency = meter_profile.sufficiency
@@ -451,6 +569,7 @@ def render_html_report(
     charts: Sequence[ChartArtifact] = (),
     *,
     embed_charts: bool = True,
+    nre_result: NreDetectionResult | None = None,
 ) -> str:
     """Render a self-contained, XSS-safe, print-ready HTML5 executive M&V report."""
     esc = _esc
@@ -486,11 +605,12 @@ def render_html_report(
         ),
     ]
     if savings.cost_saved is not None:
-        rate_sub = (
-            f"at ${format_metric_number(savings.rate_per_kwh)}/{unit}"
-            if savings.rate_per_kwh is not None
-            else "utility cost impact"
-        )
+        if savings.tariff_id is not None:
+            rate_sub = f"tariff {savings.tariff_id}"
+        elif savings.rate_per_kwh is not None:
+            rate_sub = f"at ${format_metric_number(savings.rate_per_kwh)}/{unit}"
+        else:
+            rate_sub = "utility cost impact"
         kpi_cards.append(("Cost Saved", format_currency(savings.cost_saved), rate_sub))
     elif savings.co2_saved_kg is not None:
         factor_sub = (
@@ -530,10 +650,16 @@ def render_html_report(
         ),
         ("Statistically Significant", "Yes" if savings.statistically_significant else "No"),
     ]
+    if savings.tariff_id is not None:
+        savings_rows.append(("Tariff Schedule ID", savings.tariff_id))
     if savings.rate_per_kwh is not None:
         savings_rows.append(
             ("Energy Rate", f"${format_metric_number(savings.rate_per_kwh)}/{unit}")
         )
+    if savings.energy_cost_saved is not None:
+        savings_rows.append(("Energy Cost Saved", format_currency(savings.energy_cost_saved)))
+    if savings.demand_cost_saved is not None:
+        savings_rows.append(("Demand Cost Saved", format_currency(savings.demand_cost_saved)))
     if savings.cost_saved is not None:
         savings_rows.append(("Cost Saved", format_currency(savings.cost_saved)))
     if savings.co2_factor_kg_per_kwh is not None:
@@ -541,6 +667,15 @@ def render_html_report(
             (
                 "CO2 Intensity Factor",
                 f"{format_metric_number(savings.co2_factor_kg_per_kwh)} kg CO2/{unit}",
+            )
+        )
+    if savings.emission_factor_metadata is not None:
+        ef = savings.emission_factor_metadata
+        savings_rows.append(
+            (
+                "Emission Factor Provenance",
+                f"{ef.source} {ef.edition} ({ef.region_code}, {ef.effective_year}): "
+                f"{format_metric_number(ef.kg_co2e_per_kwh)} kg CO2e/{unit}",
             )
         )
     if savings.co2_saved_kg is not None:
@@ -583,6 +718,11 @@ def render_html_report(
 
     charts_html = ""
     if charts:
+        chart_heading = (
+            "Verification &amp; Diagnostic Charts"
+            if len(charts) > 1 or any(c.chart_type != "actual_vs_counterfactual" for c in charts)
+            else "Actual vs. Counterfactual Chart"
+        )
         figures = []
         for chart in charts:
             src = _chart_img_src(chart, embed_charts=embed_charts)
@@ -593,7 +733,7 @@ def render_html_report(
                 f"</figure>"
             )
         charts_html = (
-            '<section class="section"><h2>Actual vs. Counterfactual Chart</h2>'
+            f'<section class="section"><h2>{chart_heading}</h2>'
             + "".join(figures)
             + "</section>"
         )
@@ -613,6 +753,58 @@ def render_html_report(
         + "</td></tr>"
         for row in savings.monthly_comparison
     )
+
+    nre_html = ""
+    if nre_result is not None:
+        cp_rows = ""
+        if nre_result.change_points:
+            row_parts = []
+            for cp in nre_result.change_points:
+                sev_cls = "pill-fail" if cp.severity == "high" else "pill-warn"
+                row_parts.append(
+                    "<tr>"
+                    f"<td>{esc(cp.change_date.isoformat())}</td>"
+                    f"<td>{esc(cp.segment_start.isoformat())} to "
+                    f"{esc(cp.segment_end.isoformat())}</td>"
+                    f'<td class="num">{esc(format_metric_number(cp.pre_mean_residual))}</td>'
+                    f'<td class="num">{esc(format_metric_number(cp.post_mean_residual))}</td>'
+                    f'<td class="num">{esc(format_metric_number(cp.mean_shift))}</td>'
+                    f'<td class="num">{esc(format_metric_number(cp.z_score))}</td>'
+                    f'<td><span class="pill {sev_cls}">{esc(cp.severity)}</span></td>'
+                    f"<td>{esc(cp.explanation)}</td>"
+                    "</tr>"
+                )
+            cp_rows = (
+                "<table><thead><tr>"
+                "<th>Change Date</th><th>Segment</th>"
+                '<th class="num">Pre Mean</th><th class="num">Post Mean</th>'
+                '<th class="num">Shift</th><th class="num">z-score</th>'
+                "<th>Severity</th><th>Explanation</th>"
+                "</tr></thead><tbody>"
+                + "".join(row_parts)
+                + "</tbody></table>"
+            )
+        nre_html = (
+            '<section class="section">'
+            "<h2>Non-Routine Event (NRE) Screening</h2>"
+            f'<p class="meta">Method: {esc(nre_result.method)} | '
+            f"Penalty: {esc(format_metric_number(nre_result.penalty_value))} | "
+            f"Min Segment Size: {esc(format_metric_number(nre_result.min_segment_size))} | "
+            f"Observations: {esc(format_metric_number(nre_result.n_observations))} | "
+            f"Detected: {esc(format_metric_number(len(nre_result.change_points)))}</p>"
+            f"<p>{esc(nre_result.diagnostic_summary)} "
+            '<span class="muted">Diagnostic screening only; verified savings are not '
+            "automatically adjusted.</span></p>"
+            f"{cp_rows}"
+            "</section>"
+        )
+
+    ef_attr_html = ""
+    if savings.emission_factor_metadata is not None:
+        ef_attr_html = (
+            f'<p class="meta"><strong>Emission Factor Attribution:</strong> '
+            f"{esc(savings.emission_factor_metadata.attribution)}</p>"
+        )
 
     sufficiency = meter_profile.sufficiency
     reasons_html = ""
@@ -904,6 +1096,8 @@ def render_html_report(
       </table>
     </section>
 
+    {nre_html}
+
     <section class="section">
       <h2>Data Quality &amp; Audit Trail</h2>
       <p class="meta">
@@ -918,6 +1112,7 @@ def render_html_report(
         ({esc(format_metric_number(sufficiency.observed_days))} observed days /
         {esc(format_metric_number(sufficiency.min_required_days))} required days)
       </p>
+      {ef_attr_html}
       {reasons_html}
       {audit_html}
     </section>
