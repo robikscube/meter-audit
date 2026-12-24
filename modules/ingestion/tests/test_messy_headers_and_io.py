@@ -165,7 +165,7 @@ def test_missing_value_header_ambiguity_and_file_errors(tmp_path: Path) -> None:
         profile_meter_file(tmp_path / "does_not_exist.csv")
 
     # Unsupported extension
-    bad_ext = tmp_path / "meter.pdf"
+    bad_ext = tmp_path / "meter.xml"
     bad_ext.write_text("dummy", encoding="utf-8")
     with pytest.raises(FileLoadError, match="Unsupported file extension"):
         profile_meter_file(bad_ext)

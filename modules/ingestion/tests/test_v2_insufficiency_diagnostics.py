@@ -1,0 +1,178 @@
+"""V2 tests for Section 8 actionable insufficiency diagnostics and Syracuse Figshare 27155988."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from contracts import DataSufficiencyStatus, DateGap, Granularity, MeterProfile
+from modules.ingestion import profile_meter_file
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SYRACUSE_DIR = _REPO_ROOT / "evals" / "datasets" / "cache" / "syracuse"
+
+
+def test_syracuse_daily_341_1_before_actionable_diagnostics() -> None:
+    csv_path = _SYRACUSE_DIR / "daily_341_1_before.csv"
+    if not csv_path.exists():
+        pytest.skip("Syracuse cache file not present locally.")
+
+    profile = profile_meter_file(
+        csv_path,
+        column_hints={"timestamp": "date", "value": "overall_kwh", "unit": "kWh"},
+    )
+    suff = profile.sufficiency
+
+    assert profile.granularity == Granularity.DAILY
+    assert suff.passed is False
+    assert suff.status == DataSufficiencyStatus.FAIL
+    assert suff.observed_billing_periods is None
+    assert suff.min_required_billing_periods is None
+
+    # Exact leading (12 days) and trailing (11 days) null blocks preserved without imputation
+    assert suff.date_gaps == (
+        DateGap(gap_start=date(2021, 8, 2), gap_end=date(2021, 8, 13), missing_days=12),
+        DateGap(gap_start=date(2022, 6, 4), gap_end=date(2022, 6, 14), missing_days=11),
+    )
+    # Trailing calendar months required to span 365 days from 2021-08-02 -> 2022-08-01
+    assert suff.missing_calendar_months == ("2022-07", "2022-08")
+    assert suff.remediation_guidance is not None
+    assert "2022-07" in suff.remediation_guidance
+    assert "2021-08-02 to 2021-08-13" in suff.remediation_guidance
+    assert "2022-06-04 to 2022-06-14" in suff.remediation_guidance
+
+    # Golden Rule: no interpolation of null overall_kwh values
+    assert profile.normalized_series is not None
+    null_count = sum(1 for pt in profile.normalized_series.points if pt.value is None)
+    assert null_count == 23
+
+    # Contract JSON round-trip
+    assert MeterProfile.model_validate_json(profile.model_dump_json()) == profile
+
+
+def test_syracuse_monthly_341_1_before_actionable_diagnostics() -> None:
+    csv_path = _SYRACUSE_DIR / "monthly_341_1_before.csv"
+    if not csv_path.exists():
+        pytest.skip("Syracuse cache file not present locally.")
+
+    profile = profile_meter_file(
+        csv_path,
+        column_hints={"timestamp": "month", "value": "overall_kwh", "unit": "kWh"},
+    )
+    suff = profile.sufficiency
+
+    assert profile.granularity == Granularity.MONTHLY
+    assert suff.passed is False
+    assert suff.status == DataSufficiencyStatus.FAIL
+    assert suff.observed_billing_periods == 11
+    assert suff.min_required_billing_periods == 12
+    assert suff.missing_calendar_months == ("2022-07",)
+    assert suff.date_gaps == ()
+    assert suff.remediation_guidance is not None
+    assert "11 of 12" in suff.remediation_guidance
+    assert "2022-07" in suff.remediation_guidance
+    assert MeterProfile.model_validate_json(profile.model_dump_json()) == profile
+
+
+def test_syracuse_after_files_report_missing_summer_months() -> None:
+    daily_after = _SYRACUSE_DIR / "daily_341_1_after.csv"
+    monthly_after = _SYRACUSE_DIR / "monthly_341_1_after.csv"
+    if not (daily_after.exists() and monthly_after.exists()):
+        pytest.skip("Syracuse after cache files not present locally.")
+
+    d_profile = profile_meter_file(
+        daily_after,
+        column_hints={"timestamp": "date", "value": "overall_kwh", "unit": "kWh"},
+    )
+    assert d_profile.sufficiency.passed is False
+    assert d_profile.sufficiency.date_gaps == (
+        DateGap(gap_start=date(2023, 5, 9), gap_end=date(2023, 5, 9), missing_days=1),
+    )
+    assert d_profile.sufficiency.missing_calendar_months == ("2023-06", "2023-07", "2023-08")
+    assert d_profile.sufficiency.remediation_guidance is not None
+    assert "2023-06" in d_profile.sufficiency.remediation_guidance
+
+    m_profile = profile_meter_file(
+        monthly_after,
+        column_hints={"timestamp": "month", "value": "overall_kwh", "unit": "kWh"},
+    )
+    assert m_profile.sufficiency.passed is False
+    assert m_profile.sufficiency.observed_billing_periods == 10
+    assert m_profile.sufficiency.min_required_billing_periods == 12
+    assert m_profile.sufficiency.missing_calendar_months == ("2023-06", "2023-07")
+    assert m_profile.sufficiency.remediation_guidance is not None
+    assert "10 of 12" in m_profile.sufficiency.remediation_guidance
+
+
+def test_synthetic_daily_interior_omitted_and_null_gaps_sorted(tmp_path: Path) -> None:
+    rows = ["Date,Usage (kWh)"]
+    start = date(2024, 1, 1)
+    for i in range(365):
+        d = start + timedelta(days=i)
+        if date(2024, 6, 1) <= d <= date(2024, 6, 30):
+            continue  # full omitted month
+        if date(2024, 9, 10) <= d <= date(2024, 9, 12):
+            rows.append(f"{d.isoformat()},N/A")  # null gap
+            continue
+        rows.append(f"{d.isoformat()},{50.0 + (i % 5)}")
+    path = tmp_path / "daily_interior_gaps.csv"
+    path.write_text("\n".join(rows), encoding="utf-8")
+
+    profile = profile_meter_file(path)
+    suff = profile.sufficiency
+    assert suff.missing_calendar_months == ("2024-06",)
+    assert suff.date_gaps == (
+        DateGap(gap_start=date(2024, 6, 1), gap_end=date(2024, 6, 30), missing_days=30),
+        DateGap(gap_start=date(2024, 9, 10), gap_end=date(2024, 9, 12), missing_days=3),
+    )
+    assert suff.remediation_guidance is not None
+    assert "2024-06" in suff.remediation_guidance
+
+
+def test_synthetic_monthly_billing_windows_gap_and_null(tmp_path: Path) -> None:
+    rows = [
+        "Service Start,Service End,Usage (kWh)",
+        "2024-01-01,2024-02-01,1000",
+        "2024-02-01,2024-03-01,950",
+        "2024-03-01,2024-04-01,N/A",  # null billing window
+        # 2024-04-01 to 2024-05-01 omitted entirely
+        "2024-05-01,2024-06-01,880",
+        "2024-06-01,2024-07-01,920",
+        "2024-07-01,2024-08-01,960",
+        "2024-08-01,2024-09-01,910",
+        "2024-09-01,2024-10-01,890",
+        "2024-10-01,2024-11-01,970",
+    ]
+    path = tmp_path / "monthly_windows_gaps.csv"
+    path.write_text("\n".join(rows), encoding="utf-8")
+
+    profile = profile_meter_file(path)
+    suff = profile.sufficiency
+    assert suff.passed is False
+    assert suff.observed_billing_periods == 8
+    assert suff.min_required_billing_periods == 12
+    assert suff.missing_calendar_months == ("2024-03", "2024-04", "2024-12")
+    assert suff.date_gaps == (
+        DateGap(gap_start=date(2024, 3, 1), gap_end=date(2024, 4, 30), missing_days=61),
+    )
+    assert suff.remediation_guidance is not None
+    assert "8 of 12" in suff.remediation_guidance
+
+
+def test_clean_series_has_no_missing_months_gaps_or_remediation(tmp_path: Path) -> None:
+    rows = ["Date,Usage (kWh)"] + [
+        f"2024-{m:02d}-01,{900 + m * 10}" for m in range(1, 13)
+    ]
+    path = tmp_path / "clean_monthly.csv"
+    path.write_text("\n".join(rows), encoding="utf-8")
+
+    profile = profile_meter_file(path)
+    suff = profile.sufficiency
+    assert suff.status == DataSufficiencyStatus.PASS
+    assert suff.observed_billing_periods == 12
+    assert suff.min_required_billing_periods == 12
+    assert suff.missing_calendar_months == ()
+    assert suff.date_gaps == ()
+    assert suff.remediation_guidance is None

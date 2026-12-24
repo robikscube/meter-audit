@@ -15,6 +15,7 @@ import numpy as np
 from contracts import (
     DataSufficiencyReport,
     DataSufficiencyStatus,
+    DateGap,
     Granularity,
     MeterPoint,
 )
@@ -29,6 +30,7 @@ _FLATLINE_RUN_LENGTH = 3
 _MAX_BILLING_PERIOD_DAYS = 70
 _MAX_MISSING_PCT = 10.0
 _MAX_NEGATIVE_PCT_FAIL = 5.0
+_MIN_REQUIRED_BILLING_PERIODS = 12
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,298 @@ class QualityAssessment:
 
 def _month_index(year: int, month: int) -> int:
     return year * 12 + (month - 1)
+
+
+def _index_to_ym(index: int) -> str:
+    year = index // 12
+    month = (index % 12) + 1
+    return f"{year:04d}-{month:02d}"
+
+
+def _ym_bounds(ym_index: int) -> tuple[date, date]:
+    year = ym_index // 12
+    month = (ym_index % 12) + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last_day)
+
+
+def _compress_dates_to_gaps(missing_dates: Sequence[date]) -> tuple[DateGap, ...]:
+    """Compress sorted/unsorted calendar dates into strictly sorted non-overlapping DateGaps."""
+    if not missing_dates:
+        return ()
+    ordered = sorted(set(missing_dates))
+    gaps: list[DateGap] = []
+    run_start = ordered[0]
+    run_end = ordered[0]
+    for curr in ordered[1:]:
+        if curr == run_end + timedelta(days=1):
+            run_end = curr
+        else:
+            gaps.append(
+                DateGap(
+                    gap_start=run_start,
+                    gap_end=run_end,
+                    missing_days=(run_end - run_start).days + 1,
+                )
+            )
+            run_start = curr
+            run_end = curr
+    gaps.append(
+        DateGap(
+            gap_start=run_start,
+            gap_end=run_end,
+            missing_days=(run_end - run_start).days + 1,
+        )
+    )
+    return tuple(gaps)
+
+
+def _merge_date_gaps(gaps: Sequence[DateGap]) -> tuple[DateGap, ...]:
+    """Sort and merge overlapping or adjacent DateGap spans."""
+    if not gaps:
+        return ()
+    ordered = sorted(gaps, key=lambda g: (g.gap_start, g.gap_end))
+    merged: list[DateGap] = [ordered[0]]
+    for curr in ordered[1:]:
+        prev = merged[-1]
+        if curr.gap_start <= prev.gap_end + timedelta(days=1):
+            new_end = max(prev.gap_end, curr.gap_end)
+            span_days = (new_end - prev.gap_start).days + 1
+            if curr.gap_start <= prev.gap_end:
+                # Overlapping: bound missing_days to full calendar span
+                overlap_days = (min(prev.gap_end, curr.gap_end) - curr.gap_start).days + 1
+                combined_missing = min(
+                    span_days,
+                    prev.missing_days + curr.missing_days - overlap_days,
+                )
+            else:
+                combined_missing = min(span_days, prev.missing_days + curr.missing_days)
+            merged[-1] = DateGap(
+                gap_start=prev.gap_start,
+                gap_end=new_end,
+                missing_days=combined_missing,
+            )
+        else:
+            merged.append(curr)
+    return tuple(merged)
+
+
+def _full_months_in_range(start: date, end: date) -> list[str]:
+    """Return all YYYY-MM calendar months fully contained within `[start, end]`."""
+    if end < start:
+        return []
+    start_idx = _month_index(start.year, start.month)
+    end_idx = _month_index(end.year, end.month)
+    months: list[str] = []
+    for ym_idx in range(start_idx, end_idx + 1):
+        m_start, m_end = _ym_bounds(ym_idx)
+        if m_start >= start and m_end <= end:
+            months.append(_index_to_ym(ym_idx))
+    return months
+
+
+def _compute_actionable_diagnostics(
+    points: Sequence[MeterPoint],
+    granularity: Granularity,
+    *,
+    observed_days: int,
+    min_required_days: int,
+) -> tuple[
+    tuple[str, ...],
+    tuple[DateGap, ...],
+    int | None,
+    int | None,
+]:
+    """Compute strictly sorted missing months, date gaps, and billing period counts."""
+    first_date = points[0].timestamp.date()
+    last_point = points[-1]
+
+    if granularity == Granularity.DAILY:
+        last_date = last_point.timestamp.date()
+        valid_dates = {p.timestamp.date() for p in points if p.value is not None}
+        total_span = (last_date - first_date).days + 1
+        missing_dates = [
+            d
+            for offset in range(total_span)
+            if (d := first_date + timedelta(days=offset)) not in valid_dates
+        ]
+        date_gaps = _compress_dates_to_gaps(missing_dates)
+
+        valid_ym_indices = {_month_index(d.year, d.month) for d in valid_dates}
+        first_ym = _month_index(first_date.year, first_date.month)
+        last_ym = _month_index(last_date.year, last_date.month)
+        missing_ym_indices: set[int] = {
+            ym for ym in range(first_ym, last_ym + 1) if ym not in valid_ym_indices
+        }
+
+        # Include trailing calendar months required to reach min_required_days.
+        if observed_days < min_required_days:
+            horizon_end = first_date + timedelta(days=min_required_days - 1)
+            horizon_ym = _month_index(horizon_end.year, horizon_end.month)
+            for ym in range(last_ym + 1, horizon_ym + 1):
+                missing_ym_indices.add(ym)
+
+        missing_months = tuple(_index_to_ym(ym) for ym in sorted(missing_ym_indices))
+        return missing_months, date_gaps, None, None
+
+    # Monthly / billing granularity
+    observed_billing = sum(1 for p in points if p.value is not None)
+    min_billing = _MIN_REQUIRED_BILLING_PERIODS
+    has_end = any(p.end_timestamp is not None for p in points)
+
+    if has_end:
+        raw_gaps: list[DateGap] = []
+        missing_ym_set: set[str] = set()
+        for idx, pt in enumerate(points):
+            if pt.value is None and pt.end_timestamp is not None:
+                gap_end = pt.end_timestamp.date() - timedelta(days=1)
+                if gap_end >= pt.timestamp.date():
+                    raw_gaps.append(
+                        DateGap(
+                            gap_start=pt.timestamp.date(),
+                            gap_end=gap_end,
+                            missing_days=(gap_end - pt.timestamp.date()).days + 1,
+                        )
+                    )
+                    missing_ym_set.update(_full_months_in_range(pt.timestamp.date(), gap_end))
+            if idx > 0:
+                prev_end = points[idx - 1].end_timestamp
+                if prev_end is not None:
+                    gap_days = (pt.timestamp - prev_end).days
+                    if gap_days >= 25:
+                        g_start = prev_end.date()
+                        g_end = pt.timestamp.date() - timedelta(days=1)
+                        if g_end >= g_start:
+                            raw_gaps.append(
+                                DateGap(
+                                    gap_start=g_start,
+                                    gap_end=g_end,
+                                    missing_days=(g_end - g_start).days + 1,
+                                )
+                            )
+                            missing_ym_set.update(_full_months_in_range(g_start, g_end))
+
+        date_gaps = _merge_date_gaps(raw_gaps)
+        first_ym = _month_index(first_date.year, first_date.month)
+        last_end_date = (
+            last_point.end_timestamp.date()
+            if last_point.end_timestamp is not None
+            else last_point.timestamp.date()
+        )
+        last_ym = _month_index(last_end_date.year, last_end_date.month)
+        # If fewer than 12 billing periods exist, list trailing months to reach 12 periods.
+        if observed_billing < min_billing:
+            target_last_ym = first_ym + min_billing - 1
+            for ym in range(last_ym + 1, target_last_ym + 1):
+                missing_ym_set.add(_index_to_ym(ym))
+
+        return tuple(sorted(missing_ym_set)), date_gaps, observed_billing, min_billing
+
+    # Single-timestamp monthly series
+    first_ym = _month_index(first_date.year, first_date.month)
+    last_date = last_point.timestamp.date()
+    last_ym = _month_index(last_date.year, last_date.month)
+    valid_ym_indices = {
+        _month_index(p.timestamp.year, p.timestamp.month) for p in points if p.value is not None
+    }
+    interior_missing_yms = [
+        ym for ym in range(first_ym, last_ym + 1) if ym not in valid_ym_indices
+    ]
+
+    all_missing_yms: set[int] = set(interior_missing_yms)
+    if observed_billing < min_billing:
+        target_last_ym = first_ym + min_billing - 1
+        for ym in range(last_ym + 1, target_last_ym + 1):
+            all_missing_yms.add(ym)
+
+    interior_gaps: list[DateGap] = []
+    for ym in interior_missing_yms:
+        m_start, m_end = _ym_bounds(ym)
+        interior_gaps.append(
+            DateGap(
+                gap_start=m_start,
+                gap_end=m_end,
+                missing_days=(m_end - m_start).days + 1,
+            )
+        )
+
+    return (
+        tuple(_index_to_ym(ym) for ym in sorted(all_missing_yms)),
+        _merge_date_gaps(interior_gaps),
+        observed_billing,
+        min_billing,
+    )
+
+
+def _format_remediation_guidance(
+    granularity: Granularity,
+    *,
+    observed_days: int,
+    min_required_days: int,
+    observed_billing_periods: int | None,
+    min_required_billing_periods: int | None,
+    missing_calendar_months: tuple[str, ...],
+    date_gaps: tuple[DateGap, ...],
+    fail_reasons: Sequence[str],
+) -> str | None:
+    """Build deterministic plain-English guidance listing missing months/gaps to add."""
+    has_deficit = (
+        bool(fail_reasons)
+        or bool(missing_calendar_months)
+        or bool(date_gaps)
+        or (
+            observed_billing_periods is not None
+            and min_required_billing_periods is not None
+            and observed_billing_periods < min_required_billing_periods
+        )
+    )
+    if not has_deficit:
+        return None
+
+    parts: list[str] = []
+    if granularity == Granularity.MONTHLY and observed_billing_periods is not None:
+        required_bp = min_required_billing_periods or _MIN_REQUIRED_BILLING_PERIODS
+        if observed_billing_periods < required_bp:
+            deficit = required_bp - observed_billing_periods
+            parts.append(
+                f"Observed {observed_billing_periods} of {required_bp} required monthly billing "
+                f"periods (add {deficit} more valid bill(s))."
+            )
+    elif observed_days < min_required_days:
+        deficit_days = min_required_days - observed_days
+        parts.append(
+            f"Observed span is {observed_days} day(s), below the {min_required_days}-day "
+            f"baseline requirement (add at least {deficit_days} more day(s))."
+        )
+
+    if missing_calendar_months:
+        sample = ", ".join(missing_calendar_months[:12])
+        suffix = (
+            f" (+{len(missing_calendar_months) - 12} more)"
+            if len(missing_calendar_months) > 12
+            else ""
+        )
+        parts.append(f"Add utility data for missing calendar month(s): {sample}{suffix}.")
+
+    if date_gaps:
+        gap_labels = [
+            (
+                f"{g.gap_start.isoformat()} ({g.missing_days} day)"
+                if g.gap_start == g.gap_end
+                else f"{g.gap_start.isoformat()} to {g.gap_end.isoformat()} ({g.missing_days} days)"
+            )
+            for g in date_gaps[:5]
+        ]
+        suffix = f" (+{len(date_gaps) - 5} more gap(s))" if len(date_gaps) > 5 else ""
+        parts.append(f"Fill contiguous data gap(s): {'; '.join(gap_labels)}{suffix}.")
+
+    if not parts and fail_reasons:
+        parts.append(
+            "Resolve the reported data-quality issue(s) before fitting an audit-grade baseline: "
+            + " ".join(fail_reasons)
+        )
+
+    return " ".join(parts)
 
 
 def _detect_gaps(
@@ -331,6 +625,18 @@ def assess_quality_and_sufficiency(
 
     missing_pct = min(100.0, round(100.0 * missing_interval_count / total_intervals, 4))
 
+    (
+        missing_calendar_months,
+        date_gaps,
+        observed_billing_periods,
+        min_required_billing_periods,
+    ) = _compute_actionable_diagnostics(
+        points,
+        granularity,
+        observed_days=observed_days,
+        min_required_days=min_required_days,
+    )
+
     fail_reasons: list[str] = []
     warn_reasons: list[str] = []
 
@@ -377,6 +683,17 @@ def assess_quality_and_sufficiency(
             "confirm exact utility calorific value."
         )
 
+    remediation_guidance = _format_remediation_guidance(
+        granularity,
+        observed_days=observed_days,
+        min_required_days=min_required_days,
+        observed_billing_periods=observed_billing_periods,
+        min_required_billing_periods=min_required_billing_periods,
+        missing_calendar_months=missing_calendar_months,
+        date_gaps=date_gaps,
+        fail_reasons=fail_reasons,
+    )
+
     if fail_reasons:
         sufficiency = DataSufficiencyReport(
             status=DataSufficiencyStatus.FAIL,
@@ -386,6 +703,11 @@ def assess_quality_and_sufficiency(
             missing_interval_count=missing_interval_count,
             missing_interval_pct=missing_pct,
             reasons=tuple(fail_reasons + warn_reasons),
+            missing_calendar_months=missing_calendar_months,
+            date_gaps=date_gaps,
+            observed_billing_periods=observed_billing_periods,
+            min_required_billing_periods=min_required_billing_periods,
+            remediation_guidance=remediation_guidance,
         )
     elif warn_reasons:
         sufficiency = DataSufficiencyReport(
@@ -396,6 +718,11 @@ def assess_quality_and_sufficiency(
             missing_interval_count=missing_interval_count,
             missing_interval_pct=missing_pct,
             reasons=tuple(warn_reasons),
+            missing_calendar_months=missing_calendar_months,
+            date_gaps=date_gaps,
+            observed_billing_periods=observed_billing_periods,
+            min_required_billing_periods=min_required_billing_periods,
+            remediation_guidance=remediation_guidance,
         )
     else:
         sufficiency = DataSufficiencyReport(
@@ -406,6 +733,11 @@ def assess_quality_and_sufficiency(
             missing_interval_count=missing_interval_count,
             missing_interval_pct=missing_pct,
             reasons=(),
+            missing_calendar_months=missing_calendar_months,
+            date_gaps=date_gaps,
+            observed_billing_periods=observed_billing_periods,
+            min_required_billing_periods=min_required_billing_periods,
+            remediation_guidance=remediation_guidance,
         )
 
     return QualityAssessment(

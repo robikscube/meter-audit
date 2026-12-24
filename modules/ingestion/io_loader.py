@@ -18,10 +18,16 @@ from charset_normalizer import from_bytes
 
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import FileLoadError
+from modules.ingestion.pdf_extractor import (
+    VlmPageExtractor,
+    extract_utility_bill_pdf,
+    pdf_result_to_dataframe,
+)
 
 _CSV_EXTENSIONS = {".csv", ".tsv", ".txt"}
 _OPENPYXL_EXTENSIONS = {".xlsx", ".xlsm"}
 _CALAMINE_EXTENSIONS = {".xls", ".xlsb", ".ods"}
+_PDF_EXTENSIONS = {".pdf"}
 _CANDIDATE_DELIMITERS = (",", ";", "\t", "|")
 
 _HEADER_DATE_TOKENS = (
@@ -619,13 +625,34 @@ def _load_calamine(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder)
     )
 
 
+def _load_pdf(
+    path: Path,
+    audit: AuditTrailBuilder,
+    vlm_extractor: VlmPageExtractor | None = None,
+) -> RawTable:
+    result = extract_utility_bill_pdf(path, vlm_extractor=vlm_extractor, audit=audit)
+    df = pdf_result_to_dataframe(result)
+    return RawTable(
+        df=df,
+        file_path=str(path),
+        detected_columns=tuple(str(col) for col in df.columns),
+        encoding=None,
+        delimiter=None,
+        sheet_name=None,
+        excel_epoch=None,
+        skipped_preamble_rows=0,
+        skipped_footer_rows=0,
+    )
+
+
 def load_raw_table(
     file_path: str | Path,
     *,
     sheet_name: str | None = None,
+    vlm_extractor: VlmPageExtractor | None = None,
     audit: AuditTrailBuilder | None = None,
 ) -> RawTable:
-    """Load a messy CSV/TSV or Excel utility file into a RawTable with audit logging."""
+    """Load a messy CSV/TSV, Excel, or PDF utility file into a RawTable with audit logging."""
     path = Path(file_path)
     if not path.exists():
         raise FileLoadError(f"Meter file not found: {path}")
@@ -641,6 +668,10 @@ def load_raw_table(
         return _load_openpyxl(path, sheet_name, local_audit)
     if ext in _CALAMINE_EXTENSIONS:
         return _load_calamine(path, sheet_name, local_audit)
+    if ext in _PDF_EXTENSIONS:
+        return _load_pdf(path, local_audit, vlm_extractor=vlm_extractor)
 
-    supported = sorted(_CSV_EXTENSIONS | _OPENPYXL_EXTENSIONS | _CALAMINE_EXTENSIONS)
+    supported = sorted(
+        _CSV_EXTENSIONS | _OPENPYXL_EXTENSIONS | _CALAMINE_EXTENSIONS | _PDF_EXTENSIONS
+    )
     raise FileLoadError(f"Unsupported file extension '{ext}'. Supported extensions: {supported}")

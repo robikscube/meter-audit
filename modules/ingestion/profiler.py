@@ -26,6 +26,7 @@ from modules.ingestion.exceptions import (
     UnsupportedUnitError,
 )
 from modules.ingestion.io_loader import load_raw_table
+from modules.ingestion.pdf_extractor import VlmPageExtractor
 from modules.ingestion.quality import assess_quality_and_sufficiency
 from modules.ingestion.schema_mapper import map_columns
 from modules.ingestion.timestamps import (
@@ -114,16 +115,18 @@ def profile_meter_file(
     target_unit: EnergyUnit | None = None,
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
+    vlm_extractor: VlmPageExtractor | None = None,
 ) -> MeterProfile:
-    """Profile, clean, and normalize a raw CSV/Excel meter file into a frozen MeterProfile."""
+    """Profile, clean, and normalize a raw CSV/Excel/PDF meter file into a frozen MeterProfile."""
     hints = column_hints or {}
     path = Path(file_path)
     audit = AuditTrailBuilder()
 
-    # 1. Load raw CSV/Excel table
+    # 1. Load raw CSV/Excel/PDF table
     raw_table = load_raw_table(
         path,
         sheet_name=hints.get("sheet_name"),
+        vlm_extractor=vlm_extractor,
         audit=audit,
     )
 
@@ -233,8 +236,9 @@ def clean_meter_file(
     target_unit: EnergyUnit | None = None,
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
+    vlm_extractor: VlmPageExtractor | None = None,
 ) -> MeterSeries:
-    """Clean and normalize a raw CSV/Excel meter file directly into a frozen MeterSeries."""
+    """Clean and normalize a raw CSV/Excel/PDF meter file directly into a frozen MeterSeries."""
     profile = profile_meter_file(
         file_path,
         column_hints=column_hints,
@@ -244,17 +248,23 @@ def clean_meter_file(
         target_unit=target_unit,
         min_required_days=min_required_days,
         duplicate_conflict_policy=duplicate_conflict_policy,
+        vlm_extractor=vlm_extractor,
     )
     assert profile.normalized_series is not None
     return profile.normalized_series
 
 
-def profile_meter_file_tool(request: ProfileMeterFileInput) -> ProfileMeterFileOutput:
+def profile_meter_file_tool(
+    request: ProfileMeterFileInput,
+    *,
+    vlm_extractor: VlmPageExtractor | None = None,
+) -> ProfileMeterFileOutput:
     """Execute `profile_meter_file` conforming to the MCP tool contract envelope."""
     try:
         profile = profile_meter_file(
             request.file_path,
             column_hints=request.column_hints,
+            vlm_extractor=vlm_extractor,
         )
     except (
         SchemaMappingError,

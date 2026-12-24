@@ -11,6 +11,21 @@ class FileLoadError(IngestionError):
     """Raised when a meter file cannot be located, read, decoded, or parsed."""
 
 
+class PdfExtractionError(FileLoadError):
+    """Raised when a PDF utility bill cannot be parsed offline or needs human review."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        needs_human_review: bool = True,
+        scanned_pages: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.needs_human_review = needs_human_review
+        self.scanned_pages = scanned_pages
+
+
 class SchemaMappingError(IngestionError):
     """Raised when required meter columns are missing, ambiguous, or invalidly hinted."""
 
