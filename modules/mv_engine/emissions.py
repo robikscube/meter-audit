@@ -1,0 +1,198 @@
+"""Versioned US EPA eGRID and Canada ECCC NIR regional grid CO2e emission factors.
+
+All values are pinned to authoritative published government editions for reproducible,
+auditable GHG accounting:
+
+- **US EPA eGRID2023 (Rev. 2):** Total output CO2e emission rates (lb/MWh), converted
+  to kg CO2e/kWh via ``0.45359237 / 1000``. Public Domain (17 U.S.C. § 105).
+- **Canada ECCC NIR2024 (1990–2022, Annex 13):** Electricity consumption intensities
+  (g CO2e/kWh), converted to kg CO2e/kWh via ``/ 1000``. Open Government Licence – Canada.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Final
+
+from contracts import CountryCode, GridEmissionFactor
+
+_LB_PER_MWH_TO_KG_PER_KWH: Final[float] = 0.45359237 / 1000.0
+_EPA_EDITION: Final[str] = "eGRID2023"
+_EPA_YEAR: Final[int] = 2023
+_EPA_ATTRIBUTION: Final[str] = (
+    "U.S. EPA Emissions & Generation Resource Integrated Database (eGRID2023, Rev. 2), "
+    "total output CO2e emission rate (Public Domain)."
+)
+
+_ECCC_EDITION: Final[str] = "NIR2024"
+_ECCC_YEAR: Final[int] = 2022
+_ECCC_ATTRIBUTION: Final[str] = (
+    "Environment and Climate Change Canada, National Inventory Report 1990–2022 "
+    "(NIR2024, Part 3, Annex 13), electricity consumption intensity "
+    "(Open Government Licence – Canada)."
+)
+
+
+def _epa_factor(region_code: str, lb_co2e_per_mwh: float) -> GridEmissionFactor:
+    return GridEmissionFactor(
+        source="epa_egrid",
+        edition=_EPA_EDITION,
+        region_code=region_code,
+        country_code="US",
+        effective_year=_EPA_YEAR,
+        kg_co2e_per_kwh=round(lb_co2e_per_mwh * _LB_PER_MWH_TO_KG_PER_KWH, 6),
+        attribution=_EPA_ATTRIBUTION,
+    )
+
+
+def _eccc_factor(region_code: str, g_co2e_per_kwh: float) -> GridEmissionFactor:
+    return GridEmissionFactor(
+        source="eccc_nir",
+        edition=_ECCC_EDITION,
+        region_code=region_code,
+        country_code="CA",
+        effective_year=_ECCC_YEAR,
+        kg_co2e_per_kwh=round(g_co2e_per_kwh / 1000.0, 6),
+        attribution=_ECCC_ATTRIBUTION,
+    )
+
+
+# EPA eGRID2023 (Rev. 2) — all 27 subregions + US national average + major states (lb CO2e/MWh).
+_EPA_EGRID2023_LB_PER_MWH: Final[dict[str, float]] = {
+    # National average
+    "US": 770.884,
+    # All 27 eGRID2023 subregions
+    "AKGD": 905.109,
+    "AKMS": 522.400,
+    "AZNM": 706.189,
+    "CAMX": 429.983,
+    "ERCT": 736.629,
+    "FRCC": 784.785,
+    "HIMS": 1133.294,
+    "HIOA": 1498.947,
+    "MROE": 1404.963,
+    "MROW": 926.552,
+    "NEWE": 543.178,
+    "NWPP": 635.267,
+    "NYCW": 865.744,
+    "NYLI": 1189.333,
+    "NYUP": 242.776,
+    "PRMS": 1548.530,
+    "RFCE": 599.170,
+    "RFCM": 975.978,
+    "RFCW": 916.054,
+    "RMPA": 1042.539,
+    "SPNO": 867.740,
+    "SPSO": 875.567,
+    "SRMV": 741.741,
+    "SRMW": 1248.582,
+    "SRSO": 846.007,
+    "SRTV": 903.306,
+    "SRVC": 596.326,
+    # Key US state-level total output CO2e rates (eGRID2023 Table 3)
+    "US-CA": 394.8,
+    "US-CO": 1091.1,
+    "US-FL": 789.1,
+    "US-GA": 717.4,
+    "US-IL": 474.4,
+    "US-MA": 830.1,
+    "US-MI": 797.4,
+    "US-NC": 626.4,
+    "US-NJ": 470.2,
+    "US-NY": 466.6,
+    "US-OH": 1068.3,
+    "US-PA": 647.9,
+    "US-TX": 771.2,
+    "US-VA": 539.6,
+    "US-WA": 266.6,
+}
+
+# ECCC NIR2024 (1990–2022, Annex 13) — CA national average + all 13 provinces/territories
+# (g CO2e/kWh consumption intensity).
+_ECCC_NIR2024_G_PER_KWH: Final[dict[str, float]] = {
+    "CA": 114.0,
+    "CA-AB": 540.0,
+    "CA-BC": 15.0,
+    "CA-MB": 2.0,
+    "CA-NB": 300.0,
+    "CA-NL": 17.0,
+    "CA-NS": 690.0,
+    "CA-NT": 490.0,
+    "CA-NU": 760.0,
+    "CA-ON": 30.0,
+    "CA-PE": 300.0,  # Mirrors NB due to heavy interprovincial import reliance
+    "CA-QC": 1.7,
+    "CA-SK": 730.0,
+    "CA-YT": 134.0,
+}
+
+GRID_EMISSION_FACTORS: Final[dict[str, GridEmissionFactor]] = {
+    **{code: _epa_factor(code, val) for code, val in _EPA_EGRID2023_LB_PER_MWH.items()},
+    **{code: _eccc_factor(code, val) for code, val in _ECCC_NIR2024_G_PER_KWH.items()},
+}
+
+
+def list_supported_emission_regions() -> tuple[str, ...]:
+    """Return sorted tuple of supported EPA eGRID2023 and ECCC NIR2024 region codes."""
+    return tuple(sorted(GRID_EMISSION_FACTORS))
+
+
+def lookup_emission_factor(region_code: str) -> GridEmissionFactor:
+    """Look up a versioned ``GridEmissionFactor`` by normalized region code.
+
+    Raises ``ValueError`` for unknown region codes (fail-closed; never silently falls back).
+    """
+    normalized = region_code.strip().upper()
+    factor = GRID_EMISSION_FACTORS.get(normalized)
+    if factor is None:
+        raise ValueError(
+            f"Unsupported emission_region_code '{region_code}'. "
+            f"Use an EPA eGRID2023 code (e.g. 'US', 'NYUP', 'CAMX', 'ERCT', 'US-CA') "
+            f"or ECCC NIR2024 code (e.g. 'CA', 'CA-ON', 'CA-QC', 'CA-BC', 'CA-AB')."
+        )
+    return factor
+
+
+def _infer_country_code(region_code: str) -> CountryCode:
+    normalized = region_code.strip().upper()
+    if normalized in GRID_EMISSION_FACTORS:
+        return GRID_EMISSION_FACTORS[normalized].country_code
+    if normalized == "CA" or normalized.startswith("CA-"):
+        return "CA"
+    return "US"
+
+
+def resolve_emission_factor(
+    *,
+    region_code: str | None,
+    user_override_kg_per_kwh: float | None,
+) -> tuple[float | None, GridEmissionFactor | None]:
+    """Resolve effective ``(co2_factor_kg_per_kwh, emission_factor_metadata)``.
+
+    Precedence:
+    1. Neither supplied -> ``(None, None)``.
+    2. User override only -> ``(user_override, None)`` (exact V1 backwards compatibility).
+    3. User override + region code -> user override wins with ``source="user_override"``
+       provenance metadata.
+    4. Region code only -> authoritative lookup from EPA eGRID2023 or ECCC NIR2024.
+    """
+    if user_override_kg_per_kwh is not None:
+        if region_code is None:
+            return user_override_kg_per_kwh, None
+        norm = region_code.strip().upper()
+        meta = GridEmissionFactor(
+            source="user_override",
+            edition="user_override",
+            region_code=norm,
+            country_code=_infer_country_code(norm),
+            effective_year=datetime.now(UTC).year,
+            kg_co2e_per_kwh=user_override_kg_per_kwh,
+            attribution="Explicit user-supplied CO2e emission factor override.",
+        )
+        return user_override_kg_per_kwh, meta
+
+    if region_code is not None:
+        factor = lookup_emission_factor(region_code)
+        return factor.kg_co2e_per_kwh, factor
+
+    return None, None

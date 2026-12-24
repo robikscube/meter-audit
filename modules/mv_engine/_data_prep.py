@@ -19,12 +19,14 @@ import pandas as pd  # type: ignore[import-untyped]
 from contracts import (
     DataSufficiencyReport,
     DataSufficiencyStatus,
+    DateGap,
     MeterPoint,
     MeterSeries,
     WeatherSeries,
 )
 
 DEFAULT_MIN_BASELINE_DAYS = 329
+DEFAULT_MIN_BILLING_PERIODS = 12
 
 
 def celsius_to_fahrenheit(temp_c: float) -> float:
@@ -238,27 +240,214 @@ def format_eemeter_warning(warning: Any) -> str:
     return f"{qname}: {desc}" if desc else qname
 
 
+def _iter_year_months(start_ym: tuple[int, int], end_ym: tuple[int, int]) -> list[tuple[int, int]]:
+    items: list[tuple[int, int]] = []
+    year, month = start_ym
+    end_year, end_month = end_ym
+    while (year, month) <= (end_year, end_month):
+        items.append((year, month))
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return items
+
+
+def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
+    total = (year * 12 + (month - 1)) + delta
+    return total // 12, (total % 12) + 1
+
+
+def compute_date_gaps(missing_dates: list[date]) -> tuple[DateGap, ...]:
+    """Group sorted missing calendar dates into contiguous non-overlapping ``DateGap`` ranges."""
+    if not missing_dates:
+        return ()
+    ordered = sorted(set(missing_dates))
+    gaps: list[DateGap] = []
+    run_start = ordered[0]
+    run_end = ordered[0]
+    for curr in ordered[1:]:
+        if curr == run_end + timedelta(days=1):
+            run_end = curr
+        else:
+            gaps.append(
+                DateGap(
+                    gap_start=run_start,
+                    gap_end=run_end,
+                    missing_days=(run_end - run_start).days + 1,
+                )
+            )
+            run_start = curr
+            run_end = curr
+    gaps.append(
+        DateGap(
+            gap_start=run_start,
+            gap_end=run_end,
+            missing_days=(run_end - run_start).days + 1,
+        )
+    )
+    return tuple(gaps)
+
+
+def compute_missing_calendar_months(
+    df: pd.DataFrame | None,
+    *,
+    window_start: date | None = None,
+    window_end: date | None = None,
+    expand_to_12_months: bool = False,
+) -> tuple[str, ...]:
+    """Return sorted unique ``YYYY-MM`` calendar months lacking any finite observed reading."""
+    present_months: set[tuple[int, int]] = set()
+    df_start: date | None = None
+    df_end: date | None = None
+    if df is not None and len(df) > 0:
+        df_start = df.index.min().date()
+        df_end = df.index.max().date()
+        valid_mask = np.isfinite(df["observed"].to_numpy(dtype=float))
+        for ts in df.index[valid_mask]:
+            present_months.add((int(ts.year), int(ts.month)))
+
+    span_start = window_start if window_start is not None else df_start
+    span_end = window_end if window_end is not None else df_end
+    if span_start is None or span_end is None:
+        return ()
+    if df_start is not None and df_start < span_start:
+        span_start = df_start
+    if df_end is not None and df_end > span_end:
+        span_end = df_end
+
+    start_ym = (span_start.year, span_start.month)
+    end_ym = (span_end.year, span_end.month)
+    if expand_to_12_months:
+        twelfth_ym = _add_months(start_ym[0], start_ym[1], 11)
+        if twelfth_ym > end_ym:
+            end_ym = twelfth_ym
+
+    expected_months = _iter_year_months(start_ym, end_ym)
+    return tuple(f"{y:04d}-{m:02d}" for y, m in expected_months if (y, m) not in present_months)
+
+
+def build_remediation_guidance(
+    *,
+    is_billing: bool,
+    observed_days: int,
+    min_required_days: int,
+    observed_billing_periods: int | None,
+    min_required_billing_periods: int | None,
+    missing_calendar_months: tuple[str, ...],
+    date_gaps: tuple[DateGap, ...],
+) -> str:
+    """Build plain-English remediation instructions for insufficient baseline data."""
+    parts: list[str] = []
+    if (
+        is_billing
+        and observed_billing_periods is not None
+        and min_required_billing_periods is not None
+    ):
+        shortfall = max(0, min_required_billing_periods - observed_billing_periods)
+        bill_msg = (
+            f"Observed {observed_billing_periods} of {min_required_billing_periods} "
+            "required monthly billing periods"
+        )
+        if shortfall > 0:
+            bill_msg += f" (add at least {shortfall} more monthly utility bill(s))."
+        else:
+            bill_msg += "."
+        parts.append(bill_msg)
+    else:
+        shortfall = max(0, min_required_days - observed_days)
+        parts.append(
+            f"Observed {observed_days} of {min_required_days} required valid daily readings"
+            + (f" (add at least {shortfall} more valid day(s))." if shortfall > 0 else ".")
+        )
+
+    if missing_calendar_months:
+        months_str = ", ".join(missing_calendar_months)
+        parts.append(f"Missing calendar month(s): {months_str}.")
+
+    if date_gaps:
+        top_gaps = sorted(date_gaps, key=lambda g: g.missing_days, reverse=True)[:5]
+        gap_strs = [
+            f"{g.gap_start.isoformat()} to {g.gap_end.isoformat()} ({g.missing_days} day(s))"
+            for g in top_gaps
+        ]
+        parts.append("Largest missing date gap(s): " + "; ".join(gap_strs) + ".")
+
+    parts.append(
+        "Upload the missing pre-retrofit utility readings to qualify for an audit-grade "
+        "CalTRACK/opendsm baseline. No counterfactual or savings estimates can be emitted "
+        "until sufficiency passes."
+    )
+    return " ".join(parts)
+
+
+def format_sufficiency_error(report: DataSufficiencyReport) -> str:
+    """Format a failed ``DataSufficiencyReport`` into an actionable error message."""
+    chunks: list[str] = ["; ".join(report.reasons)]
+    if report.remediation_guidance:
+        chunks.append(report.remediation_guidance)
+    return " ".join(chunks)
+
+
 def build_sufficiency_report(
     data_obj: Any,
     *,
     total_intervals: int,
     missing_intervals: int,
+    is_billing: bool = False,
+    window_start: date | None = None,
+    window_end: date | None = None,
 ) -> DataSufficiencyReport:
-    """Construct a frozen ``DataSufficiencyReport`` from an ``opendsm`` data object."""
+    """Construct a frozen ``DataSufficiencyReport`` with V2 actionable gap diagnostics."""
     min_days = int(getattr(data_obj.settings.sufficiency, "min_baseline_length", 329))
     min_days = max(1, min_days)
     df = data_obj.df
-    observed_days = int(len(df)) if df is not None else 0
 
     missing_count = max(0, missing_intervals)
     missing_pct = (missing_count / total_intervals) * 100.0 if total_intervals > 0 else 0.0
     missing_pct = min(100.0, max(0.0, missing_pct))
 
+    if is_billing:
+        observed_days = int(len(df)) if df is not None else 0
+        observed_billing_periods: int | None = max(0, total_intervals - missing_count)
+        min_required_billing_periods: int | None = DEFAULT_MIN_BILLING_PERIODS
+    else:
+        observed_days = max(0, total_intervals - missing_count)
+        observed_billing_periods = None
+        min_required_billing_periods = None
+
     disqualifications = list(getattr(data_obj, "disqualification", []) or [])
     warnings = list(getattr(data_obj, "warnings", []) or [])
+    passed = not disqualifications
 
-    if disqualifications:
+    date_gaps: tuple[DateGap, ...] = ()
+    if not is_billing and df is not None and len(df) > 0:
+        missing_mask = ~np.isfinite(df["observed"].to_numpy(dtype=float))
+        missing_dates = [ts.date() for ts in df.index[missing_mask]]
+        date_gaps = compute_date_gaps(missing_dates)
+
+    # For billing windows, check calendar months with no bill reading; for failed baselines,
+    # expand to the full 12-month cycle starting at the first observed month so missing
+    # tail months (e.g. Syracuse summer 2022-07) are explicitly named.
+    missing_calendar_months = compute_missing_calendar_months(
+        df,
+        window_start=window_start,
+        window_end=window_end,
+        expand_to_12_months=not passed,
+    )
+
+    if not passed:
         reasons = tuple(format_eemeter_warning(w) for w in disqualifications)
+        guidance = build_remediation_guidance(
+            is_billing=is_billing,
+            observed_days=observed_days,
+            min_required_days=min_days,
+            observed_billing_periods=observed_billing_periods,
+            min_required_billing_periods=min_required_billing_periods,
+            missing_calendar_months=missing_calendar_months,
+            date_gaps=date_gaps,
+        )
         return DataSufficiencyReport(
             status=DataSufficiencyStatus.FAIL,
             passed=False,
@@ -267,6 +456,11 @@ def build_sufficiency_report(
             missing_interval_count=missing_count,
             missing_interval_pct=missing_pct,
             reasons=reasons,
+            missing_calendar_months=missing_calendar_months,
+            date_gaps=date_gaps,
+            observed_billing_periods=observed_billing_periods,
+            min_required_billing_periods=min_required_billing_periods,
+            remediation_guidance=guidance,
         )
 
     warning_reasons = tuple(format_eemeter_warning(w) for w in warnings)
@@ -279,6 +473,10 @@ def build_sufficiency_report(
         missing_interval_count=missing_count,
         missing_interval_pct=missing_pct,
         reasons=warning_reasons,
+        missing_calendar_months=missing_calendar_months,
+        date_gaps=date_gaps,
+        observed_billing_periods=observed_billing_periods,
+        min_required_billing_periods=min_required_billing_periods,
     )
 
 

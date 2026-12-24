@@ -22,6 +22,7 @@ from contracts import (
     BaselineModelArtifact,
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    DataSufficiencyStatus,
     EvaluateFitInput,
     EvaluateFitOutput,
     FitBaselineInput,
@@ -41,9 +42,12 @@ from modules.mv_engine._data_prep import (
     extract_model_parameters,
     fahrenheit_to_celsius,
     format_eemeter_warning,
+    format_sufficiency_error,
     resolve_timezone,
 )
 from modules.mv_engine._opendsm_compat import OpenDSMRuntime, load_opendsm_runtime
+from modules.mv_engine.emissions import resolve_emission_factor
+from modules.mv_engine.tariffs import calculate_tariff_savings
 
 DEFAULT_CONFIDENCE_LEVEL = 0.90
 DEFAULT_T_TAIL = 2
@@ -163,16 +167,20 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
             baseline_data = runtime.BillingBaselineData(df, is_electricity_data=is_electricity)
             model_cls = runtime.BillingModel
 
+        is_billing = request.model_type == ModelType.CALTRACK_BILLING
         sufficiency = build_sufficiency_report(
             baseline_data,
             total_intervals=total_intervals,
             missing_intervals=missing_intervals,
+            is_billing=is_billing,
+            window_start=request.baseline_start,
+            window_end=request.baseline_end,
         )
         if not sufficiency.passed:
             return FitBaselineOutput(
                 status=ToolStatus.INSUFFICIENT_DATA,
                 baseline_model=None,
-                error_message="; ".join(sufficiency.reasons),
+                error_message=format_sufficiency_error(sufficiency),
             )
 
         model = model_cls().fit(baseline_data, ignore_disqualification=False)
@@ -381,6 +389,22 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
             error_message=err_msg,
         )
 
+    # Section 8 hard fail-closed guardrail: never emit counterfactual, savings,
+    # cost, or CO2 figures from a partial or disqualified baseline artifact.
+    if (
+        not artifact.training_sufficiency.passed
+        or artifact.training_sufficiency.status == DataSufficiencyStatus.FAIL
+    ):
+        return CalculateSavingsOutput(
+            status=ToolStatus.INSUFFICIENT_DATA,
+            savings=None,
+            error_message=(
+                f"Baseline model '{artifact.baseline_model_id}' failed training sufficiency "
+                "(fail-closed guardrail). "
+                + format_sufficiency_error(artifact.training_sufficiency)
+            ),
+        )
+
     if request.post_meter_series.granularity != artifact.granularity:
         return CalculateSavingsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -474,17 +498,6 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
                 error_message="Counterfactual energy sum is zero; cannot compute percentages.",
             )
 
-        savings_pct = (avoided / counterfactual) * 100.0
-        uncertainty_pct = (total_unc / abs(counterfactual)) * 100.0
-        statistically_significant = abs(avoided) > total_unc
-
-        cost_saved = avoided * request.rate_per_kwh if request.rate_per_kwh is not None else None
-        co2_saved_kg = (
-            avoided * request.co2_factor_kg_per_kwh
-            if request.co2_factor_kg_per_kwh is not None
-            else None
-        )
-
         monthly_rows = _build_monthly_comparison(pred_df)
         valid_idx = pred_df[
             np.isfinite(pred_df["observed"]) & np.isfinite(pred_df["predicted"])
@@ -493,6 +506,35 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
         reporting_end = valid_idx.max().date()
         if reporting_end <= reporting_start:
             reporting_end = monthly_rows[-1].period_end
+
+        savings_pct = (avoided / counterfactual) * 100.0
+        uncertainty_pct = (total_unc / abs(counterfactual)) * 100.0
+        statistically_significant = abs(avoided) > total_unc
+
+        energy_cost_saved: float | None = None
+        demand_cost_saved: float | None = None
+        cost_saved: float | None = None
+        tariff_id: str | None = None
+        if request.tariff_schedule is not None:
+            energy_cost_saved, demand_cost_saved, cost_saved = calculate_tariff_savings(
+                tariff=request.tariff_schedule,
+                monthly_comparison=monthly_rows,
+                baseline_peak_kw=request.baseline_peak_kw,
+                reporting_peak_kw=request.reporting_peak_kw,
+            )
+            tariff_id = request.tariff_schedule.tariff_id
+        else:
+            cost_saved = (
+                avoided * request.rate_per_kwh if request.rate_per_kwh is not None else None
+            )
+
+        effective_co2_factor, emission_meta = resolve_emission_factor(
+            region_code=request.emission_region_code,
+            user_override_kg_per_kwh=request.co2_factor_kg_per_kwh,
+        )
+        co2_saved_kg = (
+            avoided * effective_co2_factor if effective_co2_factor is not None else None
+        )
 
         result = SavingsResult(
             baseline_model_id=artifact.baseline_model_id,
@@ -507,9 +549,13 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
             confidence_level=DEFAULT_CONFIDENCE_LEVEL,
             statistically_significant=statistically_significant,
             rate_per_kwh=request.rate_per_kwh,
-            co2_factor_kg_per_kwh=request.co2_factor_kg_per_kwh,
+            co2_factor_kg_per_kwh=effective_co2_factor,
             cost_saved=cost_saved,
             co2_saved_kg=co2_saved_kg,
+            energy_cost_saved=energy_cost_saved,
+            demand_cost_saved=demand_cost_saved,
+            tariff_id=tariff_id,
+            emission_factor_metadata=emission_meta,
             monthly_comparison=monthly_rows,
         )
         return CalculateSavingsOutput(status=ToolStatus.OK, savings=result)
