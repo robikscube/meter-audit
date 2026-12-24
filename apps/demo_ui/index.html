@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>meter-audit — Automated M&amp;V 2.0 Verifier</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --muted: #94a3b8; --text: #f1f5f9;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45;
+    }
+    header {
+      padding: 18px 24px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .badge { font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; background: #0ea5e922; color: var(--accent); border: 1px solid #38bdf844; }
+    main { max-width: 1120px; margin: 0 auto; padding: 20px 24px 48px; display: grid; gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+    .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .kpi .label { font-size: 0.75rem; color: var(--muted); }
+    .kpi .val { font-size: 1.25rem; font-weight: 700; margin-top: 4px; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    select, input, button {
+      width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.9rem;
+    }
+    button { background: var(--accent); color: #082f49; font-weight: 700; border: none; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .pill.pass { background: #22c55e22; color: var(--ok); }
+    .pill.fail { background: #ef444422; color: var(--err); }
+    .pill.warn { background: #f59e0b22; color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 8px; }
+    th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th:first-child, td:first-child { text-align: left; }
+    pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 0.78rem; }
+    svg { width: 100%; height: auto; background: #0f172a; border-radius: 8px; border: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .error { color: #fca5a5; background: #7f1d1d44; border: 1px solid #ef444466; padding: 10px 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>meter-audit — Automated M&amp;V 2.0 Verifier</h1>
+      <div class="muted">Every number below traces verbatim to deterministic OpenDSM MCP tool JSON outputs.</div>
+    </div>
+    <span class="badge">V1 Pilot MVP · 5 MCP Tools</span>
+  </header>
+  <main>
+    <section class="card">
+      <div class="grid-2">
+        <div>
+          <label for="preset">Pre-loaded Real Dataset (Syracuse / BDG2 / RMV2.0)</label>
+          <select id="preset"></select>
+          <div id="preset-desc" class="muted" style="margin-top:6px;"></div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label for="rate">Flat Rate ($/kWh, optional)</label>
+            <input id="rate" type="number" step="0.01" min="0" value="0.15" />
+          </div>
+          <div>
+            <label for="co2">CO₂ Factor (kg/kWh, optional)</label>
+            <input id="co2" type="number" step="0.01" min="0" value="0.40" />
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:14px; max-width:240px;">
+        <button id="run-preset">Run MCP Verification</button>
+      </div>
+    </section>
+
+    <details class="card">
+      <summary style="cursor:pointer; font-weight:600;">Or upload custom Pre / Post CSV or Excel files</summary>
+      <form id="upload-form" style="margin-top:14px;" class="grid-2">
+        <div><label>Pre-Retrofit CSV/XLSX</label><input name="pre_file" type="file" accept=".csv,.xlsx,.xls" required /></div>
+        <div><label>Post-Retrofit CSV/XLSX</label><input name="post_file" type="file" accept=".csv,.xlsx,.xls" required /></div>
+        <div><label>Latitude</label><input name="latitude" type="number" step="any" placeholder="43.0392" required /></div>
+        <div><label>Longitude</label><input name="longitude" type="number" step="any" placeholder="-76.1351" required /></div>
+        <div><label>Model Type</label>
+          <select name="model_type">
+            <option value="caltrack_daily">caltrack_daily</option>
+            <option value="caltrack_billing">caltrack_billing</option>
+          </select>
+        </div>
+        <div style="display:flex; align-items:end;"><button type="submit">Verify Uploaded Files</button></div>
+      </form>
+    </details>
+
+    <div id="status-box" style="display:none;"></div>
+
+    <section id="results" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 id="res-title" style="margin:0; font-size:1.1rem;"></h2>
+        <span id="g14-pill" class="pill"></span>
+      </div>
+      <div id="kpis" class="kpis"></div>
+      <h3 style="font-size:0.95rem; margin:18px 0 8px;">Actual vs. Counterfactual Baseline</h3>
+      <svg id="chart" viewBox="0 0 820 260" aria-label="Actual vs counterfactual baseline chart"></svg>
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;">Monthly Comparison Table</h3>
+      <div style="overflow-x:auto;"><table id="monthly-table"><thead><tr>
+        <th>Period</th><th>Counterfactual (kWh)</th><th>Actual (kWh)</th><th>Avoided (kWh)</th>
+      </tr></thead><tbody></tbody></table></div>
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;">MCP Tool Execution Trace</h3>
+      <div id="trace"></div>
+      <details style="margin-top:16px;">
+        <summary style="cursor:pointer; font-size:0.86rem; color:var(--accent);">View Verbatim MCP JSON Payload</summary>
+        <pre id="raw-json"></pre>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const fmt = (n, d = 2) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+    let presets = [];
+
+    async function loadPresets() {
+      const resp = await fetch('/api/datasets');
+      const data = await resp.json();
+      presets = data.datasets || [];
+      const sel = document.getElementById('preset');
+      sel.innerHTML = '';
+      if (!presets.length) {
+        const opt = document.createElement('option');
+        opt.textContent = 'No prepared datasets yet (run fetch scripts)';
+        opt.value = '';
+        sel.appendChild(opt);
+        document.getElementById('run-preset').disabled = true;
+        return;
+      }
+      presets.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.dataset_id;
+        opt.textContent = p.label + (p.ready ? '' : ' (missing files)');
+        sel.appendChild(opt);
+      });
+      const updateDesc = () => {
+        const cur = presets.find(x => x.dataset_id === sel.value);
+        document.getElementById('preset-desc').textContent = cur ? cur.description : '';
+      };
+      sel.onchange = updateDesc;
+      updateDesc();
+    }
+
+    function renderChart(rows) {
+      const svg = document.getElementById('chart');
+      if (!rows.length) { svg.innerHTML = ''; return; }
+      const W = 820, H = 260, padL = 62, padR = 20, padT = 20, padB = 46;
+      const maxV = Math.max(...rows.flatMap(r => [r.counterfactual_kwh, r.actual_kwh]), 1) * 1.12;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const bw = Math.max(4, (plotW / rows.length) * 0.36);
+      const y = v => padT + plotH - (v / maxV) * plotH;
+      let parts = [`<line x1="${padL}" y1="${padT+plotH}" x2="${W-padR}" y2="${padT+plotH}" stroke="#475569"/>`];
+      parts.push(`<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" stroke="#475569"/>`);
+      for (let i = 0; i <= 4; i++) {
+        const gv = (maxV / 4) * i;
+        const gy = y(gv);
+        parts.push(`<line x1="${padL}" y1="${gy}" x2="${W-padR}" y2="${gy}" stroke="#1e293b"/>`);
+        parts.push(`<text x="${padL-6}" y="${gy+4}" fill="#94a3b8" font-size="10" text-anchor="end">${Math.round(gv).toLocaleString()}</text>`);
+      }
+      rows.forEach((r, idx) => {
+        const cx = padL + (idx + 0.5) * (plotW / rows.length);
+        const h1 = Math.max(0, padT + plotH - y(r.counterfactual_kwh));
+        const h2 = Math.max(0, padT + plotH - y(r.actual_kwh));
+        parts.push(`<rect x="${cx-bw-1}" y="${y(r.counterfactual_kwh)}" width="${bw}" height="${h1}" fill="#38bdf8" rx="2"/>`);
+        parts.push(`<rect x="${cx+1}" y="${y(r.actual_kwh)}" width="${bw}" height="${h2}" fill="#22c55e" rx="2"/>`);
+        parts.push(`<text x="${cx}" y="${H-26}" fill="#94a3b8" font-size="9" text-anchor="middle">${r.period_start.slice(0,7)}</text>`);
+      });
+      parts.push(`<rect x="${padL}" y="${H-14}" width="10" height="10" fill="#38bdf8" rx="2"/><text x="${padL+14}" y="${H-5}" fill="#cbd5e1" font-size="11">Counterfactual Baseline (kWh)</text>`);
+      parts.push(`<rect x="${padL+200}" y="${H-14}" width="10" height="10" fill="#22c55e" rx="2"/><text x="${padL+214}" y="${H-5}" fill="#cbd5e1" font-size="11">Actual Consumption (kWh)</text>`);
+      svg.innerHTML = parts.join('');
+    }
+
+    function renderResult(data) {
+      const box = document.getElementById('status-box');
+      const sec = document.getElementById('results');
+      if (!data.ok) {
+        box.style.display = 'block';
+        box.className = 'error';
+        box.textContent = data.error_message || 'Verification failed.';
+        sec.style.display = 'none';
+        return;
+      }
+      box.style.display = 'none';
+      sec.style.display = 'block';
+      document.getElementById('res-title').textContent = data.label + ' · weather: ' + data.weather_source;
+      const fit = data.goodness_of_fit, sav = data.savings;
+      const pill = document.getElementById('g14-pill');
+      pill.textContent = fit.passes_ashrae_g14 ? 'ASHRAE G14 PASS' : 'ASHRAE G14 FAIL';
+      pill.className = 'pill ' + (fit.passes_ashrae_g14 ? 'pass' : 'fail');
+
+      const items = [
+        ['Avoided Energy', `${fmt(sav.avoided_kwh)} ${sav.unit}`],
+        ['Savings %', `${fmt(sav.savings_pct)}%`],
+        ['Uncertainty (±)', `${fmt(sav.uncertainty_pct)}%`],
+        ['Counterfactual', `${fmt(sav.counterfactual_kwh)} ${sav.unit}`],
+        ['Actual', `${fmt(sav.actual_kwh)} ${sav.unit}`],
+        ['Cost Saved', sav.cost_saved !== null ? `$${fmt(sav.cost_saved)}` : '—'],
+        ['CO₂ Saved', sav.co2_saved_kg !== null ? `${fmt(sav.co2_saved_kg)} kg` : '—'],
+        ['CV(RMSE) / NMBE / R²', `${fmt(fit.cv_rmse)}% / ${fmt(fit.nmbe)}% / ${fmt(fit.r_squared, 3)}`],
+      ];
+      document.getElementById('kpis').innerHTML = items.map(([k, v]) => `<div class="kpi"><div class="label">${k}</div><div class="val">${v}</div></div>`).join('');
+      renderChart(sav.monthly_comparison || []);
+      document.querySelector('#monthly-table tbody').innerHTML = (sav.monthly_comparison || []).map(r =>
+        `<tr><td>${r.period_start} → ${r.period_end}</td><td>${fmt(r.counterfactual_kwh)}</td><td>${fmt(r.actual_kwh)}</td><td>${fmt(r.avoided_kwh)}</td></tr>`
+      ).join('');
+      document.getElementById('trace').innerHTML = (data.tool_trace || []).map(t =>
+        `<div style="font-size:0.82rem; margin:4px 0;"><span class="pill ${t.status === 'ok' ? 'pass' : 'warn'}">${t.status}</span> <strong>${t.tool}</strong> — <span class="muted">${t.detail}</span></div>`
+      ).join('');
+      document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
+    }
+
+    document.getElementById('run-preset').onclick = async () => {
+      const btn = document.getElementById('run-preset');
+      btn.disabled = true;
+      try {
+        const resp = await fetch('/api/run/preset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dataset_id: document.getElementById('preset').value,
+            rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
+            co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
+          }),
+        });
+        renderResult(await resp.json());
+      } finally { btn.disabled = false; }
+    };
+
+    document.getElementById('upload-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      if (document.getElementById('rate').value) fd.append('rate_per_kwh', document.getElementById('rate').value);
+      if (document.getElementById('co2').value) fd.append('co2_factor_kg_per_kwh', document.getElementById('co2').value);
+      const resp = await fetch('/api/run/upload', { method: 'POST', body: fd });
+      renderResult(await resp.json());
+    };
+
+    loadPresets();
+  </script>
+</body>
+</html>
