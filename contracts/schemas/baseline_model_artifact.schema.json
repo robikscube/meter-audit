@@ -1,0 +1,211 @@
+{
+  "$defs": {
+    "DataSufficiencyReport": {
+      "additionalProperties": false,
+      "description": "Deterministic data-sufficiency verdict for a meter series.",
+      "properties": {
+        "min_required_days": {
+          "gt": 0,
+          "title": "Min Required Days",
+          "type": "integer"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "missing_interval_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Interval Pct",
+          "type": "number"
+        },
+        "observed_days": {
+          "ge": 0,
+          "title": "Observed Days",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "reasons": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/DataSufficiencyStatus"
+        }
+      },
+      "required": [
+        "status",
+        "passed",
+        "min_required_days",
+        "observed_days",
+        "missing_interval_count",
+        "missing_interval_pct"
+      ],
+      "title": "DataSufficiencyReport",
+      "type": "object"
+    },
+    "DataSufficiencyStatus": {
+      "description": "Data sufficiency evaluation outcome.",
+      "enum": [
+        "pass",
+        "fail",
+        "warning"
+      ],
+      "title": "DataSufficiencyStatus",
+      "type": "string"
+    },
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "ModelType": {
+      "description": "Supported V1 OpenDSM CalTRACK baseline model families.",
+      "enum": [
+        "caltrack_billing",
+        "caltrack_daily"
+      ],
+      "title": "ModelType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Serialized OpenDSM baseline model artifact returned by `fit_baseline`.",
+  "properties": {
+    "baseline_end": {
+      "format": "date",
+      "title": "Baseline End",
+      "type": "string"
+    },
+    "baseline_model_id": {
+      "minLength": 1,
+      "title": "Baseline Model Id",
+      "type": "string"
+    },
+    "baseline_start": {
+      "format": "date",
+      "title": "Baseline Start",
+      "type": "string"
+    },
+    "fitted_at": {
+      "format": "date-time",
+      "title": "Fitted At",
+      "type": "string"
+    },
+    "fuel_type": {
+      "$ref": "#/$defs/FuelType"
+    },
+    "granularity": {
+      "$ref": "#/$defs/Granularity"
+    },
+    "model_type": {
+      "$ref": "#/$defs/ModelType"
+    },
+    "opendsm_version": {
+      "minLength": 1,
+      "title": "Opendsm Version",
+      "type": "string"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Parameters",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "1.0.0",
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "selected_model_name": {
+      "minLength": 1,
+      "title": "Selected Model Name",
+      "type": "string"
+    },
+    "serialized_model_json": {
+      "minLength": 1,
+      "title": "Serialized Model Json",
+      "type": "string"
+    },
+    "site_id": {
+      "minLength": 1,
+      "title": "Site Id",
+      "type": "string"
+    },
+    "training_sufficiency": {
+      "$ref": "#/$defs/DataSufficiencyReport"
+    },
+    "unit": {
+      "$ref": "#/$defs/EnergyUnit"
+    }
+  },
+  "required": [
+    "baseline_model_id",
+    "site_id",
+    "model_type",
+    "granularity",
+    "fuel_type",
+    "unit",
+    "baseline_start",
+    "baseline_end",
+    "opendsm_version",
+    "selected_model_name",
+    "parameters",
+    "serialized_model_json",
+    "training_sufficiency",
+    "fitted_at"
+  ],
+  "title": "BaselineModelArtifact",
+  "type": "object"
+}

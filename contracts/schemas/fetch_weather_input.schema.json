@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "LocationQuery": {
+      "additionalProperties": false,
+      "description": "Geographic lookup input: either (latitude, longitude) or postal_code.",
+      "properties": {
+        "country_code": {
+          "default": "US",
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Country Code",
+          "type": "string"
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 90.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latitude"
+        },
+        "longitude": {
+          "anyOf": [
+            {
+              "ge": -180.0,
+              "le": 180.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Longitude"
+        },
+        "postal_code": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postal Code"
+        }
+      },
+      "title": "LocationQuery",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for MCP tool `fetch_weather`.",
+  "properties": {
+    "end_date": {
+      "format": "date",
+      "title": "End Date",
+      "type": "string"
+    },
+    "granularity": {
+      "$ref": "#/$defs/Granularity"
+    },
+    "location": {
+      "$ref": "#/$defs/LocationQuery"
+    },
+    "start_date": {
+      "format": "date",
+      "title": "Start Date",
+      "type": "string"
+    }
+  },
+  "required": [
+    "location",
+    "start_date",
+    "end_date",
+    "granularity"
+  ],
+  "title": "FetchWeatherInput",
+  "type": "object"
+}

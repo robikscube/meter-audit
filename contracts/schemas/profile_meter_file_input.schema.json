@@ -1,0 +1,31 @@
+{
+  "additionalProperties": false,
+  "description": "Input contract for MCP tool `profile_meter_file`.",
+  "properties": {
+    "column_hints": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Column Hints"
+    },
+    "file_path": {
+      "minLength": 1,
+      "title": "File Path",
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_path"
+  ],
+  "title": "ProfileMeterFileInput",
+  "type": "object"
+}

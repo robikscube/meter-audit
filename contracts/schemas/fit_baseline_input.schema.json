@@ -1,0 +1,428 @@
+{
+  "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "MeterPoint": {
+      "additionalProperties": false,
+      "description": "Single meter reading interval.",
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Timestamp"
+        },
+        "is_estimated": {
+          "default": false,
+          "title": "Is Estimated",
+          "type": "boolean"
+        },
+        "is_outlier": {
+          "default": false,
+          "title": "Is Outlier",
+          "type": "boolean"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "timestamp",
+        "value"
+      ],
+      "title": "MeterPoint",
+      "type": "object"
+    },
+    "MeterSeries": {
+      "additionalProperties": false,
+      "description": "Normalized, timezone-aware meter consumption time series.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MeterPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "series_id": {
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "series_id",
+        "site_id",
+        "fuel_type",
+        "granularity",
+        "unit",
+        "points"
+      ],
+      "title": "MeterSeries",
+      "type": "object"
+    },
+    "ModelType": {
+      "description": "Supported V1 OpenDSM CalTRACK baseline model families.",
+      "enum": [
+        "caltrack_billing",
+        "caltrack_daily"
+      ],
+      "title": "ModelType",
+      "type": "string"
+    },
+    "TransformationRecord": {
+      "additionalProperties": false,
+      "description": "Immutable audit-trail entry documenting an ingestion normalization step.",
+      "properties": {
+        "affected_rows": {
+          "default": 0,
+          "ge": 0,
+          "title": "Affected Rows",
+          "type": "integer"
+        },
+        "conversion_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversion Factor"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "step": {
+          "minLength": 1,
+          "title": "Step",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        }
+      },
+      "required": [
+        "step",
+        "description"
+      ],
+      "title": "TransformationRecord",
+      "type": "object"
+    },
+    "WeatherPoint": {
+      "additionalProperties": false,
+      "description": "Single outdoor air temperature observation in degrees Celsius.\n\nTemperature bounds [-90, 70] \u00b0C automatically reject fill sentinels such as NASA POWER -999.",
+      "properties": {
+        "temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Temperature C"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "temperature_c"
+      ],
+      "title": "WeatherPoint",
+      "type": "object"
+    },
+    "WeatherSeries": {
+      "additionalProperties": false,
+      "description": "Aligned historical outdoor air temperature series in degrees Celsius.",
+      "properties": {
+        "end_date": {
+          "format": "date",
+          "title": "End Date",
+          "type": "string"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "missing_temperature_count": {
+          "ge": 0,
+          "title": "Missing Temperature Count",
+          "type": "integer"
+        },
+        "missing_temperature_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Temperature Pct",
+          "type": "number"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/WeatherPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "start_date": {
+          "format": "date",
+          "title": "Start Date",
+          "type": "string"
+        },
+        "station": {
+          "$ref": "#/$defs/WeatherStationMetadata"
+        },
+        "unit": {
+          "const": "degC",
+          "default": "degC",
+          "title": "Unit",
+          "type": "string"
+        },
+        "weather_series_id": {
+          "minLength": 1,
+          "title": "Weather Series Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "weather_series_id",
+        "granularity",
+        "station",
+        "start_date",
+        "end_date",
+        "points",
+        "missing_temperature_count",
+        "missing_temperature_pct"
+      ],
+      "title": "WeatherSeries",
+      "type": "object"
+    },
+    "WeatherStationMetadata": {
+      "additionalProperties": false,
+      "description": "Provenance metadata for the weather data provider or station.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
+        "elevation_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elevation M"
+        },
+        "latitude": {
+          "ge": -90.0,
+          "le": 90.0,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "ge": -180.0,
+          "le": 180.0,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "provider": {
+          "enum": [
+            "nasa_power",
+            "eeweather_noaa"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "station_id": {
+          "minLength": 1,
+          "title": "Station Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "station_id",
+        "latitude",
+        "longitude",
+        "attribution"
+      ],
+      "title": "WeatherStationMetadata",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for MCP tool `fit_baseline`.",
+  "properties": {
+    "baseline_end": {
+      "format": "date",
+      "title": "Baseline End",
+      "type": "string"
+    },
+    "baseline_start": {
+      "format": "date",
+      "title": "Baseline Start",
+      "type": "string"
+    },
+    "meter_series": {
+      "$ref": "#/$defs/MeterSeries"
+    },
+    "model_type": {
+      "$ref": "#/$defs/ModelType"
+    },
+    "weather_series": {
+      "$ref": "#/$defs/WeatherSeries"
+    }
+  },
+  "required": [
+    "meter_series",
+    "weather_series",
+    "baseline_start",
+    "baseline_end",
+    "model_type"
+  ],
+  "title": "FitBaselineInput",
+  "type": "object"
+}

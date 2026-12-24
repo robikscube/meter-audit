@@ -1,0 +1,200 @@
+{
+  "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "MonthlyComparisonRow": {
+      "additionalProperties": false,
+      "description": "Single reporting-period comparison row: actual vs. counterfactual baseline.",
+      "properties": {
+        "actual_kwh": {
+          "title": "Actual Kwh",
+          "type": "number"
+        },
+        "avg_temperature_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Temperature C"
+        },
+        "avoided_kwh": {
+          "title": "Avoided Kwh",
+          "type": "number"
+        },
+        "counterfactual_kwh": {
+          "title": "Counterfactual Kwh",
+          "type": "number"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "counterfactual_kwh",
+        "actual_kwh",
+        "avoided_kwh"
+      ],
+      "title": "MonthlyComparisonRow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Deterministic savings and uncertainty output returned by `calculate_savings`.",
+  "properties": {
+    "actual_kwh": {
+      "title": "Actual Kwh",
+      "type": "number"
+    },
+    "avoided_kwh": {
+      "title": "Avoided Kwh",
+      "type": "number"
+    },
+    "baseline_model_id": {
+      "minLength": 1,
+      "title": "Baseline Model Id",
+      "type": "string"
+    },
+    "co2_factor_kg_per_kwh": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Co2 Factor Kg Per Kwh"
+    },
+    "co2_saved_kg": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Co2 Saved Kg"
+    },
+    "confidence_level": {
+      "default": 0.9,
+      "gt": 0.0,
+      "lt": 1.0,
+      "title": "Confidence Level",
+      "type": "number"
+    },
+    "cost_saved": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Saved"
+    },
+    "counterfactual_kwh": {
+      "title": "Counterfactual Kwh",
+      "type": "number"
+    },
+    "monthly_comparison": {
+      "items": {
+        "$ref": "#/$defs/MonthlyComparisonRow"
+      },
+      "minItems": 1,
+      "title": "Monthly Comparison",
+      "type": "array"
+    },
+    "rate_per_kwh": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rate Per Kwh"
+    },
+    "reporting_end": {
+      "format": "date",
+      "title": "Reporting End",
+      "type": "string"
+    },
+    "reporting_start": {
+      "format": "date",
+      "title": "Reporting Start",
+      "type": "string"
+    },
+    "savings_pct": {
+      "title": "Savings Pct",
+      "type": "number"
+    },
+    "schema_version": {
+      "const": "1.0.0",
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "statistically_significant": {
+      "title": "Statistically Significant",
+      "type": "boolean"
+    },
+    "uncertainty_pct": {
+      "ge": 0.0,
+      "title": "Uncertainty Pct",
+      "type": "number"
+    },
+    "unit": {
+      "$ref": "#/$defs/EnergyUnit"
+    }
+  },
+  "required": [
+    "baseline_model_id",
+    "reporting_start",
+    "reporting_end",
+    "unit",
+    "counterfactual_kwh",
+    "actual_kwh",
+    "avoided_kwh",
+    "savings_pct",
+    "uncertainty_pct",
+    "statistically_significant",
+    "monthly_comparison"
+  ],
+  "title": "SavingsResult",
+  "type": "object"
+}

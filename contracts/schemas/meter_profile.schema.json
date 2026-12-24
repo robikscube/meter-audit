@@ -1,0 +1,386 @@
+{
+  "$defs": {
+    "DataSufficiencyReport": {
+      "additionalProperties": false,
+      "description": "Deterministic data-sufficiency verdict for a meter series.",
+      "properties": {
+        "min_required_days": {
+          "gt": 0,
+          "title": "Min Required Days",
+          "type": "integer"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "missing_interval_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Interval Pct",
+          "type": "number"
+        },
+        "observed_days": {
+          "ge": 0,
+          "title": "Observed Days",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "reasons": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/DataSufficiencyStatus"
+        }
+      },
+      "required": [
+        "status",
+        "passed",
+        "min_required_days",
+        "observed_days",
+        "missing_interval_count",
+        "missing_interval_pct"
+      ],
+      "title": "DataSufficiencyReport",
+      "type": "object"
+    },
+    "DataSufficiencyStatus": {
+      "description": "Data sufficiency evaluation outcome.",
+      "enum": [
+        "pass",
+        "fail",
+        "warning"
+      ],
+      "title": "DataSufficiencyStatus",
+      "type": "string"
+    },
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "MeterPoint": {
+      "additionalProperties": false,
+      "description": "Single meter reading interval.",
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Timestamp"
+        },
+        "is_estimated": {
+          "default": false,
+          "title": "Is Estimated",
+          "type": "boolean"
+        },
+        "is_outlier": {
+          "default": false,
+          "title": "Is Outlier",
+          "type": "boolean"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "timestamp",
+        "value"
+      ],
+      "title": "MeterPoint",
+      "type": "object"
+    },
+    "MeterSeries": {
+      "additionalProperties": false,
+      "description": "Normalized, timezone-aware meter consumption time series.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MeterPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "series_id": {
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "series_id",
+        "site_id",
+        "fuel_type",
+        "granularity",
+        "unit",
+        "points"
+      ],
+      "title": "MeterSeries",
+      "type": "object"
+    },
+    "TransformationRecord": {
+      "additionalProperties": false,
+      "description": "Immutable audit-trail entry documenting an ingestion normalization step.",
+      "properties": {
+        "affected_rows": {
+          "default": 0,
+          "ge": 0,
+          "title": "Affected Rows",
+          "type": "integer"
+        },
+        "conversion_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversion Factor"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "step": {
+          "minLength": 1,
+          "title": "Step",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        }
+      },
+      "required": [
+        "step",
+        "description"
+      ],
+      "title": "TransformationRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Structured inspection summary produced by `profile_meter_file`.",
+  "properties": {
+    "audit_trail": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TransformationRecord"
+      },
+      "title": "Audit Trail",
+      "type": "array"
+    },
+    "date_end": {
+      "format": "date",
+      "title": "Date End",
+      "type": "string"
+    },
+    "date_start": {
+      "format": "date",
+      "title": "Date Start",
+      "type": "string"
+    },
+    "detected_columns": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Detected Columns",
+      "type": "array"
+    },
+    "detected_unit": {
+      "$ref": "#/$defs/EnergyUnit"
+    },
+    "file_path": {
+      "minLength": 1,
+      "title": "File Path",
+      "type": "string"
+    },
+    "granularity": {
+      "$ref": "#/$defs/Granularity"
+    },
+    "mapped_timestamp_column": {
+      "minLength": 1,
+      "title": "Mapped Timestamp Column",
+      "type": "string"
+    },
+    "mapped_value_column": {
+      "minLength": 1,
+      "title": "Mapped Value Column",
+      "type": "string"
+    },
+    "missing_interval_count": {
+      "ge": 0,
+      "title": "Missing Interval Count",
+      "type": "integer"
+    },
+    "normalized_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeterSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "outlier_timestamps": {
+      "default": [],
+      "items": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "title": "Outlier Timestamps",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0.0",
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sufficiency": {
+      "$ref": "#/$defs/DataSufficiencyReport"
+    },
+    "total_intervals": {
+      "gt": 0,
+      "title": "Total Intervals",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "file_path",
+    "detected_columns",
+    "mapped_timestamp_column",
+    "mapped_value_column",
+    "detected_unit",
+    "granularity",
+    "date_start",
+    "date_end",
+    "total_intervals",
+    "missing_interval_count",
+    "sufficiency"
+  ],
+  "title": "MeterProfile",
+  "type": "object"
+}

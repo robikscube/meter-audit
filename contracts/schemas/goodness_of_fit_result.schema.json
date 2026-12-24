@@ -1,0 +1,123 @@
+{
+  "$defs": {
+    "AshraeG14Thresholds": {
+      "additionalProperties": false,
+      "description": "ASHRAE Guideline 14 reliability thresholds expressed in percent.",
+      "properties": {
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "max_abs_nmbe": {
+          "gt": 0.0,
+          "title": "Max Abs Nmbe",
+          "type": "number"
+        },
+        "max_cv_rmse": {
+          "gt": 0.0,
+          "title": "Max Cv Rmse",
+          "type": "number"
+        },
+        "metric_unit": {
+          "const": "percent",
+          "default": "percent",
+          "title": "Metric Unit",
+          "type": "string"
+        },
+        "min_r_squared": {
+          "anyOf": [
+            {
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min R Squared"
+        }
+      },
+      "required": [
+        "granularity",
+        "max_cv_rmse",
+        "max_abs_nmbe"
+      ],
+      "title": "AshraeG14Thresholds",
+      "type": "object"
+    },
+    "Granularity": {
+      "description": "Supported V1 meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Deterministic ASHRAE Guideline 14 evaluation returned by `evaluate_fit`.",
+  "properties": {
+    "baseline_model_id": {
+      "minLength": 1,
+      "title": "Baseline Model Id",
+      "type": "string"
+    },
+    "cv_rmse": {
+      "ge": 0.0,
+      "title": "Cv Rmse",
+      "type": "number"
+    },
+    "diagnostic_flags": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Diagnostic Flags",
+      "type": "array"
+    },
+    "granularity": {
+      "$ref": "#/$defs/Granularity"
+    },
+    "n_observations": {
+      "gt": 0,
+      "title": "N Observations",
+      "type": "integer"
+    },
+    "nmbe": {
+      "title": "Nmbe",
+      "type": "number"
+    },
+    "passes_ashrae_g14": {
+      "title": "Passes Ashrae G14",
+      "type": "boolean"
+    },
+    "r_squared": {
+      "le": 1.0,
+      "title": "R Squared",
+      "type": "number"
+    },
+    "schema_version": {
+      "const": "1.0.0",
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "thresholds": {
+      "$ref": "#/$defs/AshraeG14Thresholds"
+    }
+  },
+  "required": [
+    "baseline_model_id",
+    "granularity",
+    "cv_rmse",
+    "nmbe",
+    "r_squared",
+    "n_observations",
+    "thresholds",
+    "passes_ashrae_g14"
+  ],
+  "title": "GoodnessOfFitResult",
+  "type": "object"
+}

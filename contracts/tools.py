@@ -1,0 +1,230 @@
+"""Exact input/output contracts for the 5 V1 MCP tools."""
+
+from __future__ import annotations
+
+from pydantic import model_validator
+
+from contracts.base import (
+    SCHEMA_VERSION,
+    ContractModel,
+    Granularity,
+    NonNegativeFloat,
+    SchemaVersion,
+    StrictDate,
+    StrictNonEmptyStr,
+    ToolStatus,
+)
+from contracts.meter import MeterProfile, MeterSeries
+from contracts.mv import (
+    MODEL_TYPE_GRANULARITY,
+    BaselineModelArtifact,
+    GoodnessOfFitResult,
+    ModelType,
+    SavingsResult,
+)
+from contracts.weather import LocationQuery, WeatherSeries
+
+
+def _validate_tool_output(
+    *,
+    status: ToolStatus,
+    has_payload: bool,
+    error_message: str | None,
+    payload_field: str,
+) -> None:
+    if status == ToolStatus.OK:
+        if not has_payload:
+            raise ValueError(f"{payload_field} must be populated when status is 'ok'.")
+        if error_message is not None:
+            raise ValueError("error_message must be None when status is 'ok'.")
+    elif status in {ToolStatus.ERROR, ToolStatus.VALIDATION_ERROR} and error_message is None:
+        raise ValueError(f"error_message is required when status is '{status}'.")
+
+
+class ProfileMeterFileInput(ContractModel):
+    """Input contract for MCP tool `profile_meter_file`."""
+
+    file_path: StrictNonEmptyStr
+    column_hints: dict[str, str] | None = None
+
+
+class ProfileMeterFileOutput(ContractModel):
+    """Output contract for MCP tool `profile_meter_file`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    profile: MeterProfile | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> ProfileMeterFileOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.profile is not None,
+            error_message=self.error_message,
+            payload_field="profile",
+        )
+        return self
+
+
+class FetchWeatherInput(ContractModel):
+    """Input contract for MCP tool `fetch_weather`."""
+
+    location: LocationQuery
+    start_date: StrictDate
+    end_date: StrictDate
+    granularity: Granularity
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> FetchWeatherInput:
+        if self.end_date <= self.start_date:
+            raise ValueError("end_date must be strictly greater than start_date.")
+        return self
+
+
+class FetchWeatherOutput(ContractModel):
+    """Output contract for MCP tool `fetch_weather`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    weather_series: WeatherSeries | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> FetchWeatherOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.weather_series is not None,
+            error_message=self.error_message,
+            payload_field="weather_series",
+        )
+        return self
+
+
+class FitBaselineInput(ContractModel):
+    """Input contract for MCP tool `fit_baseline`."""
+
+    meter_series: MeterSeries
+    weather_series: WeatherSeries
+    baseline_start: StrictDate
+    baseline_end: StrictDate
+    model_type: ModelType
+
+    @model_validator(mode="after")
+    def _validate_inputs(self) -> FitBaselineInput:
+        if self.baseline_end <= self.baseline_start:
+            raise ValueError("baseline_end must be strictly greater than baseline_start.")
+        if self.meter_series.granularity != self.weather_series.granularity:
+            raise ValueError(
+                f"meter_series granularity ({self.meter_series.granularity}) must match "
+                f"weather_series granularity ({self.weather_series.granularity})."
+            )
+        expected_granularity = MODEL_TYPE_GRANULARITY[self.model_type]
+        if self.meter_series.granularity != expected_granularity:
+            raise ValueError(
+                f"model_type '{self.model_type}' requires granularity "
+                f"'{expected_granularity}', got '{self.meter_series.granularity}'."
+            )
+        return self
+
+
+class FitBaselineOutput(ContractModel):
+    """Output contract for MCP tool `fit_baseline`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    baseline_model: BaselineModelArtifact | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> FitBaselineOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.baseline_model is not None,
+            error_message=self.error_message,
+            payload_field="baseline_model",
+        )
+        return self
+
+
+class EvaluateFitInput(ContractModel):
+    """Input contract for MCP tool `evaluate_fit`."""
+
+    baseline_model_id: StrictNonEmptyStr
+    baseline_model: BaselineModelArtifact | None = None
+    baseline_model_path: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_model_id(self) -> EvaluateFitInput:
+        if (
+            self.baseline_model is not None
+            and self.baseline_model.baseline_model_id != self.baseline_model_id
+        ):
+            raise ValueError("baseline_model.baseline_model_id must match baseline_model_id.")
+        return self
+
+
+class EvaluateFitOutput(ContractModel):
+    """Output contract for MCP tool `evaluate_fit`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    fit_result: GoodnessOfFitResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> EvaluateFitOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.fit_result is not None,
+            error_message=self.error_message,
+            payload_field="fit_result",
+        )
+        return self
+
+
+class CalculateSavingsInput(ContractModel):
+    """Input contract for MCP tool `calculate_savings`."""
+
+    baseline_model_id: StrictNonEmptyStr
+    post_meter_series: MeterSeries
+    post_weather_series: WeatherSeries
+    baseline_model: BaselineModelArtifact | None = None
+    baseline_model_path: StrictNonEmptyStr | None = None
+    rate_per_kwh: NonNegativeFloat | None = None
+    co2_factor_kg_per_kwh: NonNegativeFloat | None = None
+
+    @model_validator(mode="after")
+    def _validate_inputs(self) -> CalculateSavingsInput:
+        if self.post_meter_series.granularity != self.post_weather_series.granularity:
+            raise ValueError(
+                f"post_meter_series granularity ({self.post_meter_series.granularity}) must match "
+                f"post_weather_series granularity ({self.post_weather_series.granularity})."
+            )
+        if self.baseline_model is not None:
+            if self.baseline_model.baseline_model_id != self.baseline_model_id:
+                raise ValueError("baseline_model.baseline_model_id must match baseline_model_id.")
+            if self.baseline_model.granularity != self.post_meter_series.granularity:
+                raise ValueError(
+                    "baseline_model granularity must match post_meter_series granularity."
+                )
+        return self
+
+
+class CalculateSavingsOutput(ContractModel):
+    """Output contract for MCP tool `calculate_savings`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    savings: SavingsResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> CalculateSavingsOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.savings is not None,
+            error_message=self.error_message,
+            payload_field="savings",
+        )
+        return self
