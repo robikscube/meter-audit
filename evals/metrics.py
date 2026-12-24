@@ -107,9 +107,9 @@ def _welch_greater_pvalue(group_a: list[float], group_b: list[float]) -> float |
         return 0.0 if mean_a > mean_b else 1.0
     t_stat = (mean_a - mean_b) / math.sqrt(denom)
     num_df = denom * denom
-    den_df = ((var_a / len(group_a)) ** 2) / (len(group_a) - 1) + (
-        (var_b / len(group_b)) ** 2
-    ) / (len(group_b) - 1)
+    den_df = ((var_a / len(group_a)) ** 2) / (len(group_a) - 1) + ((var_b / len(group_b)) ** 2) / (
+        len(group_b) - 1
+    )
     df = num_df / den_df if den_df > 0 else float(len(group_a) + len(group_b) - 2)
     if _scipy_stats is not None:
         return float(_scipy_stats.t.sf(t_stat, df=df))
@@ -170,7 +170,8 @@ def evaluate_syracuse_eval1(
     p_retro = _one_sample_greater_zero_pvalue(retro_pcts)
     if p_retro is not None and p_retro >= alpha:
         failures.append(
-            f"Retrofitted cohort mean savings ({mean_retro:.4f}%) not significant (p={p_retro:.6f} >= {alpha})."
+            f"Retrofitted cohort mean savings ({mean_retro:.4f}%) not significant "
+            f"(p={p_retro:.6f} >= {alpha})."
         )
 
     ctrl_bound = max(mean_ctrl_unc, control_tolerance_pct)
@@ -235,7 +236,8 @@ def evaluate_bdg2_eval2(
     for run in building_runs:
         if not run.profile_ok:
             failures.append(
-                f"{run.building_id}: ingestion/profiling failed ({run.error_message or 'unknown error'})."
+                f"{run.building_id}: ingestion/profiling failed "
+                f"({run.error_message or 'unknown error'})."
             )
             continue
         if run.savings is None:
@@ -294,12 +296,14 @@ def evaluate_parity_eval3(
         max_delta = max(max_delta, delta)
         if delta > tol:
             failures.append(
-                f"Parity mismatch on {field_name}: mcp={actual}, ref={expected}, delta={delta:.3e} > tol={tol:.1e}."
+                f"Parity mismatch on {field_name}: mcp={actual}, ref={expected}, "
+                f"delta={delta:.3e} > tol={tol:.1e}."
             )
 
     if mcp_fit.passes_ashrae_g14 != ref_fit.passes_ashrae_g14:
         failures.append(
-            f"Parity mismatch on passes_ashrae_g14: mcp={mcp_fit.passes_ashrae_g14}, ref={ref_fit.passes_ashrae_g14}."
+            f"Parity mismatch on passes_ashrae_g14: "
+            f"mcp={mcp_fit.passes_ashrae_g14}, ref={ref_fit.passes_ashrae_g14}."
         )
 
     passed = len(failures) == 0

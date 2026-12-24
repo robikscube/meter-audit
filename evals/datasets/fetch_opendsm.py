@@ -212,8 +212,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=list(OPENDSM_DEFAULT_TREATMENT_IDS),
         help="OpenDSM meter IDs to extract into daily baseline/reporting CSVs.",
     )
-    parser.add_argument("--prep-only", action="store_true", help="Skip downloading; inspect/prep existing raw files.")
-    parser.add_argument("--dry-run", action="store_true", help="Print endpoints and paths without downloading.")
+    parser.add_argument(
+        "--prep-only",
+        action="store_true",
+        help="Skip downloading; inspect/prep existing raw files.",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print endpoints and paths without downloading."
+    )
     parser.add_argument("--overwrite", action="store_true", help="Re-download existing raw files.")
     return parser.parse_args(argv)
 

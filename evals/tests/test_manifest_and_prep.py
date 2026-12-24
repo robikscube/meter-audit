@@ -55,7 +55,7 @@ def test_bdg2_manifest_uses_lfs_media_and_correct_zenodo_record() -> None:
 
 
 def test_prep_opendsm_treatment_meters_converts_f_to_c_and_shifts_reporting(tmp_path: Path) -> None:
-    import pandas as pd
+    import pandas as pd  # type: ignore[import-untyped]
 
     idx = pd.date_range("2018-01-01", periods=48, freq="h", tz="UTC")
     df = pd.DataFrame(
@@ -74,8 +74,12 @@ def test_prep_opendsm_treatment_meters_converts_f_to_c_and_shifts_reporting(tmp_
     records = prep_opendsm_treatment_meters(pq_path, out_dir, meter_ids=(110596,))
     assert len(records) == 1
     assert records[0]["meter_id"] == 110596
-    base_rows = list(csv.DictReader((out_dir / "daily_opendsm_110596_baseline.csv").open(encoding="utf-8")))
-    rep_rows = list(csv.DictReader((out_dir / "daily_opendsm_110596_reporting.csv").open(encoding="utf-8")))
+    base_rows = list(
+        csv.DictReader((out_dir / "daily_opendsm_110596_baseline.csv").open(encoding="utf-8"))
+    )
+    rep_rows = list(
+        csv.DictReader((out_dir / "daily_opendsm_110596_reporting.csv").open(encoding="utf-8"))
+    )
     assert [r["date"] for r in base_rows] == ["2018-01-01", "2018-01-02"]
     assert [r["date"] for r in rep_rows] == ["2019-01-01", "2019-01-02"]
     assert float(base_rows[0]["kwh"]) == pytest.approx(240.0)
@@ -87,9 +91,7 @@ def test_prep_opendsm_treatment_meters_converts_f_to_c_and_shifts_reporting(tmp_
 def test_git_lfs_pointer_detection_rejects_stub(tmp_path: Path) -> None:
     stub = tmp_path / "electricity.csv"
     stub.write_text(
-        "version https://git-lfs.github.com/spec/v1\n"
-        "oid sha256:0123456789abcdef\n"
-        "size 123456\n",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef\nsize 123456\n",
         encoding="utf-8",
     )
     assert is_git_lfs_pointer(stub) is True
@@ -163,7 +165,7 @@ def test_prep_bdg2_buildings_preserves_raw_and_splits_years(tmp_path: Path) -> N
     )
 
     out = tmp_path / "cache"
-    manifest = prep_bdg2_buildings(raw, out, ("Panther_education_Rosalie",))
+    manifest: dict[str, object] = prep_bdg2_buildings(raw, out, ("Panther_education_Rosalie",))
     assert (out / "manifest.json").exists()
     loaded = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert loaded["buildings"][0]["quality_stats"] == {
@@ -172,14 +174,22 @@ def test_prep_bdg2_buildings_preserves_raw_and_splits_years(tmp_path: Path) -> N
         "zero_hours": 1,
         "missing_weather_hours": 0,
     }
-    assert manifest["buildings"][0]["metadata"]["site_id"] == "Panther"
+    buildings = manifest["buildings"]
+    assert isinstance(buildings, list)
+    assert buildings[0]["metadata"]["site_id"] == "Panther"
 
     # Raw hourly extract must preserve exact blank and zero cells.
-    raw_rows = list(csv.DictReader((out / "raw_hourly_Panther_education_Rosalie.csv").open(encoding="utf-8")))
+    raw_rows = list(
+        csv.DictReader((out / "raw_hourly_Panther_education_Rosalie.csv").open(encoding="utf-8"))
+    )
     assert [r["meter_reading_kwh"] for r in raw_rows] == ["10.5", "", "0.0"]
 
-    d2016 = list(csv.DictReader((out / "daily_Panther_education_Rosalie_2016.csv").open(encoding="utf-8")))
-    d2017 = list(csv.DictReader((out / "daily_Panther_education_Rosalie_2017.csv").open(encoding="utf-8")))
+    d2016 = list(
+        csv.DictReader((out / "daily_Panther_education_Rosalie_2016.csv").open(encoding="utf-8"))
+    )
+    d2017 = list(
+        csv.DictReader((out / "daily_Panther_education_Rosalie_2017.csv").open(encoding="utf-8"))
+    )
     assert float(d2016[0]["kwh"]) == pytest.approx(10.5)
     assert float(d2016[0]["outdoor_temp_c"]) == pytest.approx(21.0)
     assert float(d2017[0]["kwh"]) == pytest.approx(0.0)
@@ -200,8 +210,11 @@ def test_prep_rmv2_building_parses_short_year_format(tmp_path: Path) -> None:
 
     out = tmp_path / "cache"
     result = prep_rmv2_building(pre, post, 1, out)
-    assert result["pre"]["total_rows"] == 2
-    assert result["post"]["total_rows"] == 1
+    pre_meta = result["pre"]
+    post_meta = result["post"]
+    assert isinstance(pre_meta, dict) and isinstance(post_meta, dict)
+    assert pre_meta["total_rows"] == 2
+    assert post_meta["total_rows"] == 1
     pre_daily = list(csv.DictReader((out / "daily_rmv2_1_pre.csv").open(encoding="utf-8")))
     assert pre_daily[0]["date"] == "2006-01-01"
     assert float(pre_daily[0]["kwh"]) == pytest.approx(250.0)

@@ -6,6 +6,7 @@ import argparse
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -86,7 +87,7 @@ def _run_syracuse(
 
     # Part 1a: Syracuse Figshare 27155988 academic-year fail-closed insufficiency check.
     syr_manifest = json.loads(syr_manifest_path.read_text(encoding="utf-8"))
-    by_unit: dict[str, dict[str, dict[str, object]]] = {}
+    by_unit: dict[str, dict[str, dict[str, Any]]] = {}
     for rec in syr_manifest.get("records", []):
         by_unit.setdefault(rec["unit_id"], {})[rec["period"]] = rec
 
@@ -101,7 +102,9 @@ def _run_syracuse(
         try:
             adapter.profile_meter_file(pre_daily, column_hints={"usage": channel})
             pre_weather = adapter.fetch_weather("43.0392,-76.1351", pre_start, pre_end, "daily")
-            model = adapter.fit_baseline(pre_daily, pre_weather, pre_start, pre_end, "caltrack_daily")
+            model = adapter.fit_baseline(
+                pre_daily, pre_weather, pre_start, pre_end, "caltrack_daily"
+            )
             if not model.data_sufficiency_passed:
                 insuff_checks.append(
                     SyracuseInsufficiencyCheck(
@@ -148,7 +151,8 @@ def _run_syracuse(
         post_periods = int(post_info["periods"])
         if pre_periods < 365 or post_periods < 365:
             eval_errors.append(
-                f"opendsm_{meter_id}: expected >=365 days, got pre={pre_periods}, post={post_periods}."
+                f"opendsm_{meter_id}: expected >=365 days, "
+                f"got pre={pre_periods}, post={post_periods}."
             )
             continue
         pre_csv = Path(str(pre_info["path"]))
@@ -159,12 +163,18 @@ def _run_syracuse(
         post_end = str(post_info["end"])
         try:
             adapter.profile_meter_file(pre_csv)
-            pre_weather = adapter.fetch_weather(f"csv_weather:{pre_csv}", pre_start, pre_end, "daily")
+            pre_weather = adapter.fetch_weather(
+                f"csv_weather:{pre_csv}", pre_start, pre_end, "daily"
+            )
             model = adapter.fit_baseline(pre_csv, pre_weather, pre_start, pre_end, "caltrack_daily")
             fit = adapter.evaluate_fit(model.baseline_model_id)
-            post_weather = adapter.fetch_weather(f"csv_weather:{post_csv}", post_start, post_end, "daily")
+            post_weather = adapter.fetch_weather(
+                f"csv_weather:{post_csv}", post_start, post_end, "daily"
+            )
             savings = adapter.calculate_savings(model.baseline_model_id, post_csv, post_weather)
-            report = adapter.generate_report(fit, savings, metadata={"meter_id": f"opendsm_{meter_id}"})
+            report = adapter.generate_report(
+                fit, savings, metadata={"meter_id": f"opendsm_{meter_id}"}
+            )
             report_queue.append(
                 (
                     f"opendsm_{meter_id}",
@@ -186,7 +196,9 @@ def _run_syracuse(
         except (OSError, ValueError, RuntimeError) as exc:
             eval_errors.append(f"opendsm_{meter_id}: {exc}")
 
-    ctrl_runs: list[UnitEvalRun] = list(shared_control_runs) if shared_control_runs is not None else []
+    ctrl_runs: list[UnitEvalRun] = (
+        list(shared_control_runs) if shared_control_runs is not None else []
+    )
     if shared_control_runs is None:
         _, standalone_ctrl = _run_bdg2_with_controls(adapter, cache_dir, report_queue)
         ctrl_runs = standalone_ctrl
@@ -250,7 +262,9 @@ def _run_bdg2_with_controls(
                 )
                 continue
             w2016 = adapter.fetch_weather(loc, "2016-01-01", "2016-12-31", "daily")
-            model = adapter.fit_baseline(daily_2016, w2016, "2016-01-01", "2016-12-31", "caltrack_daily")
+            model = adapter.fit_baseline(
+                daily_2016, w2016, "2016-01-01", "2016-12-31", "caltrack_daily"
+            )
             fit = adapter.evaluate_fit(model.baseline_model_id)
             w2017 = adapter.fetch_weather(loc, "2017-01-01", "2017-12-31", "daily")
             savings = adapter.calculate_savings(model.baseline_model_id, daily_2017, w2017)
@@ -416,9 +430,7 @@ def _run_grounding(
     total_claims = 0
     matched_claims = 0
     for label, fit, savings, content, extra_values in report_queue:
-        res = audit_report_grounding(
-            content, fit, savings, extra_grounded_values=extra_values
-        )
+        res = audit_report_grounding(content, fit, savings, extra_grounded_values=extra_values)
         audits.append(res)
         total_claims += res.total_claims
         matched_claims += res.matched_claims
@@ -427,7 +439,8 @@ def _run_grounding(
 
     passed = len(failures) == 0
     summary = (
-        f"PASS: {len(audits)} report(s) audited; {matched_claims}/{total_claims} numeric claims grounded verbatim."
+        f"PASS: {len(audits)} report(s) audited; "
+        f"{matched_claims}/{total_claims} numeric claims grounded verbatim."
         if passed
         else f"FAIL: {len(failures)}/{len(audits)} report(s) contained ungrounded numeric claims."
     )
@@ -489,7 +502,9 @@ def run_eval_suite(
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run V1 Pilot MVP real-data eval suite (Evals 1–4).")
+    parser = argparse.ArgumentParser(
+        description="Run V1 Pilot MVP real-data eval suite (Evals 1–4)."
+    )
     parser.add_argument(
         "--eval",
         dest="selected",

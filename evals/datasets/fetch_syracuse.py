@@ -264,13 +264,33 @@ def fetch_and_prep_syracuse(
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fetch and prepare Syracuse Dormitory Retrofit dataset.")
-    parser.add_argument("--units", nargs="+", default=list(SYRACUSE_DEFAULT_UNITS), help="Unit IDs (e.g. 341_1 341_2).")
-    parser.add_argument("--all", action="store_true", help="Fetch and prep all 8 units (341_1..341_8).")
-    parser.add_argument("--prep-only", action="store_true", help="Skip downloading; aggregate existing raw CSVs.")
-    parser.add_argument("--dry-run", action="store_true", help="Print pinned endpoints and paths without downloading.")
+    parser = argparse.ArgumentParser(
+        description="Fetch and prepare Syracuse Dormitory Retrofit dataset."
+    )
+    parser.add_argument(
+        "--units",
+        nargs="+",
+        default=list(SYRACUSE_DEFAULT_UNITS),
+        help="Unit IDs (e.g. 341_1 341_2).",
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="Fetch and prep all 8 units (341_1..341_8)."
+    )
+    parser.add_argument(
+        "--prep-only", action="store_true", help="Skip downloading; aggregate existing raw CSVs."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print pinned endpoints and paths without downloading.",
+    )
     parser.add_argument("--overwrite", action="store_true", help="Re-download existing raw files.")
-    parser.add_argument("--external-controls-dir", type=Path, default=None, help="Optional folder of external control CSVs.")
+    parser.add_argument(
+        "--external-controls-dir",
+        type=Path,
+        default=None,
+        help="Optional folder of external control CSVs.",
+    )
     return parser.parse_args(argv)
 
 

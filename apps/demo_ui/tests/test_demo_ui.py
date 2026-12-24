@@ -95,3 +95,29 @@ def test_unknown_preset_returns_404(tmp_path: Path) -> None:
         resp = client.post("/api/run/preset", json={"dataset_id": "does_not_exist"})
         assert resp.status_code == 404
         assert resp.json()["ok"] is False
+
+
+def test_discover_opendsm_presets(tmp_path: Path) -> None:
+    odsm_dir = tmp_path / "opendsm"
+    odsm_dir.mkdir(parents=True)
+    pre_csv = odsm_dir / "daily_opendsm_110596_baseline.csv"
+    post_csv = odsm_dir / "daily_opendsm_110596_reporting.csv"
+    pre_csv.write_text("date,kwh,outdoor_temp_c\n2018-01-01,100,0\n", encoding="utf-8")
+    post_csv.write_text("date,kwh,outdoor_temp_c\n2019-01-01,80,0\n", encoding="utf-8")
+    manifest = {
+        "dataset": "opendsm",
+        "treatment_meters": [
+            {
+                "meter_id": 110596,
+                "baseline": {"path": str(pre_csv), "start": "2018-01-01", "end": "2018-12-31"},
+                "reporting": {"path": str(post_csv), "start": "2019-01-01", "end": "2019-12-31"},
+            }
+        ],
+    }
+    (odsm_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    presets = discover_presets(tmp_path)
+    assert len(presets) == 1
+    assert presets[0].dataset_id == "opendsm_110596"
+    assert presets[0].group == "opendsm"
+    assert presets[0].ready is True

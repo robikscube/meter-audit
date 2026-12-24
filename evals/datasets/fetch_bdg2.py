@@ -18,6 +18,7 @@ import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from evals.datasets.manifest import (
     BDG2_DEFAULT_BUILDINGS,
@@ -78,14 +79,18 @@ def _load_site_weather(weather_csv: Path, site_ids: set[str]) -> dict[tuple[str,
             if temp is None:
                 continue
             try:
-                ts_key = parse_flexible_timestamp(row.get("timestamp", "")).strftime("%Y-%m-%d %H:%M:%S")
+                ts_key = parse_flexible_timestamp(row.get("timestamp", "")).strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                )
             except ValueError:
                 continue
             weather[(site, ts_key)] = temp
     return weather
 
 
-def _write_period_csv(path: Path, key_name: str, buckets: dict[str, _AggBucket]) -> dict[str, object]:
+def _write_period_csv(
+    path: Path, key_name: str, buckets: dict[str, _AggBucket]
+) -> dict[str, object]:
     path.parent.mkdir(parents=True, exist_ok=True)
     keys = sorted(buckets.keys())
     with path.open("w", newline="", encoding="utf-8") as fh:
@@ -139,13 +144,15 @@ def prep_bdg2_buildings(
     weather = _load_site_weather(weather_csv, site_ids)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    hourly_writers: dict[str, csv.writer] = {}
+    hourly_writers: dict[str, Any] = {}
     hourly_handles = []
     daily_by_year: dict[str, dict[str, dict[str, _AggBucket]]] = {
-        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)} for bid in building_ids
+        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)}
+        for bid in building_ids
     }
     monthly_by_year: dict[str, dict[str, dict[str, _AggBucket]]] = {
-        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)} for bid in building_ids
+        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)}
+        for bid in building_ids
     }
     stats: dict[str, dict[str, int]] = {
         bid: {"total_rows": 0, "missing_hours": 0, "zero_hours": 0, "missing_weather_hours": 0}
@@ -182,7 +189,9 @@ def prep_bdg2_buildings(
                 for bid in building_ids:
                     raw_val = row.get(bid, "")
                     temp = weather.get((meta[bid]["site_id"], ts_key))
-                    hourly_writers[bid].writerow([raw_ts, raw_val, "" if temp is None else f"{temp:.4f}"])
+                    hourly_writers[bid].writerow(
+                        [raw_ts, raw_val, "" if temp is None else f"{temp:.4f}"]
+                    )
 
                     val = parse_optional_float(raw_val)
                     st = stats[bid]
@@ -195,7 +204,10 @@ def prep_bdg2_buildings(
                         st["missing_weather_hours"] += 1
 
                     if year in ("2016", "2017"):
-                        for b in (daily_by_year[bid][year][day_key], monthly_by_year[bid][year][month_key]):
+                        for b in (
+                            daily_by_year[bid][year][day_key],
+                            monthly_by_year[bid][year][month_key],
+                        ):
                             b.total_hours += 1
                             if val is None:
                                 b.missing_hours += 1
@@ -218,10 +230,18 @@ def prep_bdg2_buildings(
                 "metadata": meta[bid],
                 "quality_stats": stats[bid],
                 "raw_hourly_csv": str(out_dir / f"raw_hourly_{bid}.csv"),
-                "daily_2016": _write_period_csv(out_dir / f"daily_{bid}_2016.csv", "date", daily_by_year[bid]["2016"]),
-                "daily_2017": _write_period_csv(out_dir / f"daily_{bid}_2017.csv", "date", daily_by_year[bid]["2017"]),
-                "monthly_2016": _write_period_csv(out_dir / f"monthly_{bid}_2016.csv", "month", monthly_by_year[bid]["2016"]),
-                "monthly_2017": _write_period_csv(out_dir / f"monthly_{bid}_2017.csv", "month", monthly_by_year[bid]["2017"]),
+                "daily_2016": _write_period_csv(
+                    out_dir / f"daily_{bid}_2016.csv", "date", daily_by_year[bid]["2016"]
+                ),
+                "daily_2017": _write_period_csv(
+                    out_dir / f"daily_{bid}_2017.csv", "date", daily_by_year[bid]["2017"]
+                ),
+                "monthly_2016": _write_period_csv(
+                    out_dir / f"monthly_{bid}_2016.csv", "month", monthly_by_year[bid]["2016"]
+                ),
+                "monthly_2017": _write_period_csv(
+                    out_dir / f"monthly_{bid}_2017.csv", "month", monthly_by_year[bid]["2017"]
+                ),
             }
         )
 
@@ -245,7 +265,9 @@ def _extract_zenodo_files(archive_path: Path, target_raw: Path) -> None:
         for suffix, out_name in targets.items():
             match = next((n for n in names if n.endswith(suffix)), None)
             if match is None:
-                raise FileNotFoundError(f"Expected member ending in {suffix!r} not found in {archive_path}")
+                raise FileNotFoundError(
+                    f"Expected member ending in {suffix!r} not found in {archive_path}"
+                )
             dest = target_raw / out_name
             with zf.open(match) as src, dest.open("wb") as dst:
                 while chunk := src.read(1024 * 1024):
@@ -314,16 +336,26 @@ def fetch_and_prep_bdg2(
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fetch and prepare BDG2 raw commercial meter data.")
+    parser = argparse.ArgumentParser(
+        description="Fetch and prepare BDG2 raw commercial meter data."
+    )
     parser.add_argument(
         "--buildings",
         nargs="+",
         default=None,
         help="BDG2 building_id values (defaults to 3 verified US commercial buildings).",
     )
-    parser.add_argument("--use-zenodo", action="store_true", help="Fetch full Zenodo v1.0 zip instead of media.githubusercontent.com.")
-    parser.add_argument("--prep-only", action="store_true", help="Skip downloading; process existing raw CSVs.")
-    parser.add_argument("--dry-run", action="store_true", help="Print endpoints and paths without downloading.")
+    parser.add_argument(
+        "--use-zenodo",
+        action="store_true",
+        help="Fetch full Zenodo v1.0 zip instead of media.githubusercontent.com.",
+    )
+    parser.add_argument(
+        "--prep-only", action="store_true", help="Skip downloading; process existing raw CSVs."
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print endpoints and paths without downloading."
+    )
     parser.add_argument("--overwrite", action="store_true", help="Re-download existing raw files.")
     return parser.parse_args(argv)
 

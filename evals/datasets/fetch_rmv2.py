@@ -52,10 +52,17 @@ def _write_agg(path: Path, key_name: str, buckets: dict[str, _HourBucket]) -> di
                     "missing_hours": b.missing_hours,
                 }
             )
-    return {"path": str(path), "periods": len(keys), "start": keys[0] if keys else None, "end": keys[-1] if keys else None}
+    return {
+        "path": str(path),
+        "periods": len(keys),
+        "start": keys[0] if keys else None,
+        "end": keys[-1] if keys else None,
+    }
 
 
-def _prep_single_csv(raw_csv: Path, building_num: int, period: str, out_dir: Path) -> dict[str, object]:
+def _prep_single_csv(
+    raw_csv: Path, building_num: int, period: str, out_dir: Path
+) -> dict[str, object]:
     daily: dict[str, _HourBucket] = defaultdict(_HourBucket)
     monthly: dict[str, _HourBucket] = defaultdict(_HourBucket)
     total_rows = 0
@@ -96,11 +103,15 @@ def _prep_single_csv(raw_csv: Path, building_num: int, period: str, out_dir: Pat
         "total_rows": total_rows,
         "bad_timestamps": bad_rows,
         "daily": _write_agg(out_dir / f"daily_rmv2_{building_num}_{period}.csv", "date", daily),
-        "monthly": _write_agg(out_dir / f"monthly_rmv2_{building_num}_{period}.csv", "month", monthly),
+        "monthly": _write_agg(
+            out_dir / f"monthly_rmv2_{building_num}_{period}.csv", "month", monthly
+        ),
     }
 
 
-def prep_rmv2_building(pre_csv: Path, post_csv: Path, building_num: int, out_dir: Path) -> dict[str, object]:
+def prep_rmv2_building(
+    pre_csv: Path, post_csv: Path, building_num: int, out_dir: Path
+) -> dict[str, object]:
     """Aggregate one RMV2.0 pre/post building pair into daily and monthly CSVs."""
     return {
         "building_num": building_num,
@@ -128,10 +139,28 @@ def fetch_and_prep_rmv2(
         specs.append((bnum, pre_spec, post_spec))
 
     if dry_run:
-        files = [{"name": RMV2_HOLIDAYS_FILE.name, "url": RMV2_HOLIDAYS_FILE.url, "dest": str(target_raw / RMV2_HOLIDAYS_FILE.relative_path)}]
+        files = [
+            {
+                "name": RMV2_HOLIDAYS_FILE.name,
+                "url": RMV2_HOLIDAYS_FILE.url,
+                "dest": str(target_raw / RMV2_HOLIDAYS_FILE.relative_path),
+            }
+        ]
         for _, pre_spec, post_spec in specs:
-            files.append({"name": pre_spec.name, "url": pre_spec.url, "dest": str(target_raw / pre_spec.relative_path)})
-            files.append({"name": post_spec.name, "url": post_spec.url, "dest": str(target_raw / post_spec.relative_path)})
+            files.append(
+                {
+                    "name": pre_spec.name,
+                    "url": pre_spec.url,
+                    "dest": str(target_raw / pre_spec.relative_path),
+                }
+            )
+            files.append(
+                {
+                    "name": post_spec.name,
+                    "url": post_spec.url,
+                    "dest": str(target_raw / post_spec.relative_path),
+                }
+            )
         return {"dataset": "rmv2", "dry_run": True, "buildings": list(buildings), "files": files}
 
     if not prep_only:
@@ -157,7 +186,9 @@ def fetch_and_prep_rmv2(
 
     manifest: dict[str, object] = {
         "dataset": "rmv2",
-        "license_note": "LBNL/UC Regents BSD-style with no-endorsement clause (reference fixture only).",
+        "license_note": (
+            "LBNL/UC Regents BSD-style with no-endorsement clause (reference fixture only)."
+        ),
         "holidays_csv": str(target_raw / RMV2_HOLIDAYS_FILE.relative_path),
         "records": records,
     }
@@ -168,10 +199,20 @@ def fetch_and_prep_rmv2(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Fetch and prepare LBNL RMV2.0 sample data.")
-    parser.add_argument("--buildings", nargs="+", type=int, default=list(RMV2_DEFAULT_BUILDINGS), help="Building numbers (1, 2, 3).")
+    parser.add_argument(
+        "--buildings",
+        nargs="+",
+        type=int,
+        default=list(RMV2_DEFAULT_BUILDINGS),
+        help="Building numbers (1, 2, 3).",
+    )
     parser.add_argument("--all", action="store_true", help="Fetch all 3 sample buildings.")
-    parser.add_argument("--prep-only", action="store_true", help="Skip downloading; aggregate existing raw CSVs.")
-    parser.add_argument("--dry-run", action="store_true", help="Print endpoints and paths without downloading.")
+    parser.add_argument(
+        "--prep-only", action="store_true", help="Skip downloading; aggregate existing raw CSVs."
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print endpoints and paths without downloading."
+    )
     parser.add_argument("--overwrite", action="store_true", help="Re-download existing raw files.")
     return parser.parse_args(argv)
 
