@@ -12,6 +12,7 @@ from contracts.base import (
     AwareDatetime,
     ConfidenceLevelFloat,
     ContractModel,
+    DemandBillingUnit,
     EnergyUnit,
     FiniteFloat,
     FuelType,
@@ -30,18 +31,29 @@ from contracts.tariffs import GridEmissionFactor
 
 NreMethod = Literal["pelt_l2", "pelt_l1", "pelt_rbf"]
 NreSeverity = Literal["low", "moderate", "high"]
+ManualNraCategory = Literal[
+    "occupancy_change",
+    "schedule_change",
+    "equipment_addition",
+    "equipment_removal",
+    "floor_area_change",
+    "weather_anomaly",
+    "other",
+]
 
 
 class ModelType(StrEnum):
-    """Supported V1 OpenDSM CalTRACK baseline model families."""
+    """Supported OpenDSM baseline model families."""
 
     CALTRACK_BILLING = "caltrack_billing"
     CALTRACK_DAILY = "caltrack_daily"
+    HOURLY_NON_SOLAR = "hourly_non_solar"
 
 
 MODEL_TYPE_GRANULARITY: Final[dict[ModelType, Granularity]] = {
     ModelType.CALTRACK_BILLING: Granularity.MONTHLY,
     ModelType.CALTRACK_DAILY: Granularity.DAILY,
+    ModelType.HOURLY_NON_SOLAR: Granularity.HOURLY,
 }
 
 
@@ -56,10 +68,43 @@ class AshraeG14Thresholds(ContractModel):
 
     @classmethod
     def for_granularity(cls, granularity: Granularity) -> Self:
-        """Return standard ASHRAE Guideline 14 thresholds for monthly or daily models."""
+        """Return standard ASHRAE Guideline 14 thresholds for monthly, daily, or hourly models."""
         if granularity == Granularity.MONTHLY:
             return cls(granularity=granularity, max_cv_rmse=15.0, max_abs_nmbe=5.0)
+        if granularity == Granularity.HOURLY:
+            return cls(granularity=granularity, max_cv_rmse=30.0, max_abs_nmbe=10.0)
         return cls(granularity=granularity, max_cv_rmse=25.0, max_abs_nmbe=10.0)
+
+
+class SlopeBreakDiagnostic(ContractModel):
+    """Cold-climate heat-pump slope-break diagnostic (e.g. backup resistance switchover)."""
+
+    detected: StrictBool
+    threshold_temp_c: FiniteFloat = -15.0
+    cold_observation_count: NonNegativeInt
+    warm_slope_kwh_per_c: FiniteFloat | None = None
+    cold_slope_kwh_per_c: FiniteFloat | None = None
+    slope_ratio: FiniteFloat | None = None
+    breakpoint_temp_c: FiniteFloat | None = None
+    diagnostic_note: StrictNonEmptyStr
+
+
+class ManualNraEntry(ContractModel):
+    """Auditable manual Non-Routine Adjustment (NRA) site-event log entry."""
+
+    entry_id: StrictNonEmptyStr
+    event_date: StrictDate
+    end_date: StrictDate | None = None
+    category: ManualNraCategory
+    description: StrictNonEmptyStr
+    reported_by: StrictNonEmptyStr | None = None
+    estimated_impact_note: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> ManualNraEntry:
+        if self.end_date is not None and self.end_date < self.event_date:
+            raise ValueError("end_date must be greater than or equal to event_date.")
+        return self
 
 
 class BaselineModelArtifact(ContractModel):
@@ -169,11 +214,16 @@ class SavingsResult(ContractModel):
     rate_per_kwh: NonNegativeFloat | None = None
     co2_factor_kg_per_kwh: NonNegativeFloat | None = None
     cost_saved: FiniteFloat | None = None
+    currency: Literal["USD", "CAD"] | None = None
     co2_saved_kg: FiniteFloat | None = None
     energy_cost_saved: FiniteFloat | None = None
     demand_cost_saved: FiniteFloat | None = None
+    carbon_levy_saved: FiniteFloat | None = None
+    demand_billing_unit: DemandBillingUnit | None = None
     tariff_id: StrictNonEmptyStr | None = None
     emission_factor_metadata: GridEmissionFactor | None = None
+    slope_break_diagnostic: SlopeBreakDiagnostic | None = None
+    manual_nra_entries: tuple[ManualNraEntry, ...] = ()
     monthly_comparison: tuple[MonthlyComparisonRow, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -201,11 +251,14 @@ class SavingsResult(ContractModel):
             and self.energy_cost_saved is not None
             and self.demand_cost_saved is not None
         ):
-            expected_total = self.energy_cost_saved + self.demand_cost_saved
+            expected_total = (
+                self.energy_cost_saved + self.demand_cost_saved + (self.carbon_levy_saved or 0.0)
+            )
             if abs(expected_total - self.cost_saved) > 1e-2:
                 raise ValueError(
                     f"cost_saved ({self.cost_saved}) must equal "
-                    f"energy_cost_saved + demand_cost_saved ({expected_total:.4f})."
+                    "energy_cost_saved + demand_cost_saved + (carbon_levy_saved or 0.0) "
+                    f"({expected_total:.4f})."
                 )
         if (
             self.emission_factor_metadata is not None
@@ -226,6 +279,77 @@ class SavingsResult(ContractModel):
                 raise ValueError(
                     f"co2_saved_kg ({self.co2_saved_kg}) does not match "
                     f"avoided_kwh * co2_factor_kg_per_kwh ({expected_co2:.4f})."
+                )
+        return self
+
+
+class DualFuelAccountResult(ContractModel):
+    """Combined electricity + natural gas net site M&V savings result."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    site_id: StrictNonEmptyStr
+    reporting_start: StrictDate
+    reporting_end: StrictDate
+    electricity_savings: SavingsResult
+    gas_savings: SavingsResult
+    net_counterfactual_kwh: FiniteFloat
+    net_actual_kwh: FiniteFloat
+    net_avoided_kwh: FiniteFloat
+    net_savings_pct: FiniteFloat
+    currency: Literal["USD", "CAD"] = "USD"
+    net_cost_saved: FiniteFloat | None = None
+    net_co2_saved_kg: FiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def _validate_dual_fuel(self) -> DualFuelAccountResult:
+        if self.reporting_end <= self.reporting_start:
+            raise ValueError("reporting_end must be strictly greater than reporting_start.")
+        expected_cf = (
+            self.electricity_savings.counterfactual_kwh + self.gas_savings.counterfactual_kwh
+        )
+        if abs(expected_cf - self.net_counterfactual_kwh) > 1e-4:
+            raise ValueError(
+                f"net_counterfactual_kwh ({self.net_counterfactual_kwh}) must equal "
+                f"electricity + gas counterfactual_kwh ({expected_cf:.6f})."
+            )
+        expected_act = self.electricity_savings.actual_kwh + self.gas_savings.actual_kwh
+        if abs(expected_act - self.net_actual_kwh) > 1e-4:
+            raise ValueError(
+                f"net_actual_kwh ({self.net_actual_kwh}) must equal "
+                f"electricity + gas actual_kwh ({expected_act:.6f})."
+            )
+        expected_avoided = self.net_counterfactual_kwh - self.net_actual_kwh
+        if abs(expected_avoided - self.net_avoided_kwh) > 1e-4:
+            raise ValueError(
+                f"net_avoided_kwh ({self.net_avoided_kwh}) must equal "
+                f"net_counterfactual_kwh - net_actual_kwh ({expected_avoided:.6f})."
+            )
+        if self.net_cost_saved is not None:
+            if self.electricity_savings.cost_saved is None or self.gas_savings.cost_saved is None:
+                raise ValueError(
+                    "Both electricity_savings.cost_saved and gas_savings.cost_saved must be "
+                    "set when net_cost_saved is provided."
+                )
+            expected_cost = self.electricity_savings.cost_saved + self.gas_savings.cost_saved
+            if abs(expected_cost - self.net_cost_saved) > 1e-2:
+                raise ValueError(
+                    f"net_cost_saved ({self.net_cost_saved}) must equal "
+                    f"electricity + gas cost_saved ({expected_cost:.4f})."
+                )
+        if self.net_co2_saved_kg is not None:
+            if (
+                self.electricity_savings.co2_saved_kg is None
+                or self.gas_savings.co2_saved_kg is None
+            ):
+                raise ValueError(
+                    "Both electricity_savings.co2_saved_kg and gas_savings.co2_saved_kg must be "
+                    "set when net_co2_saved_kg is provided."
+                )
+            expected_co2 = self.electricity_savings.co2_saved_kg + self.gas_savings.co2_saved_kg
+            if abs(expected_co2 - self.net_co2_saved_kg) > 1e-2:
+                raise ValueError(
+                    f"net_co2_saved_kg ({self.net_co2_saved_kg}) must equal "
+                    f"electricity + gas co2_saved_kg ({expected_co2:.4f})."
                 )
         return self
 

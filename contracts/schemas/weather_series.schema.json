@@ -1,10 +1,11 @@
 {
   "$defs": {
     "Granularity": {
-      "description": "Supported V1 meter and weather interval granularities.",
+      "description": "Supported meter and weather interval granularities.",
       "enum": [
         "monthly",
-        "daily"
+        "daily",
+        "hourly"
       ],
       "title": "Granularity",
       "type": "string"
@@ -136,6 +137,19 @@
       "title": "End Date",
       "type": "string"
     },
+    "expected_interval_count": {
+      "anyOf": [
+        {
+          "gt": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Interval Count"
+    },
     "granularity": {
       "$ref": "#/$defs/Granularity"
     },
@@ -164,10 +178,11 @@
       "type": "array"
     },
     "schema_version": {
-      "default": "2.0.0",
+      "default": "2.1.0",
       "enum": [
         "1.0.0",
-        "2.0.0"
+        "2.0.0",
+        "2.1.0"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -179,6 +194,12 @@
     },
     "station": {
       "$ref": "#/$defs/WeatherStationMetadata"
+    },
+    "timezone": {
+      "default": "UTC",
+      "minLength": 1,
+      "title": "Timezone",
+      "type": "string"
     },
     "unit": {
       "const": "degC",

@@ -1,0 +1,585 @@
+{
+  "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "GridEmissionFactor": {
+      "additionalProperties": false,
+      "description": "Versioned regional grid greenhouse-gas emission factor with audit provenance.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "country_code": {
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Country Code",
+          "type": "string"
+        },
+        "edition": {
+          "minLength": 1,
+          "title": "Edition",
+          "type": "string"
+        },
+        "effective_year": {
+          "gt": 0,
+          "title": "Effective Year",
+          "type": "integer"
+        },
+        "factor_basis": {
+          "default": "average",
+          "enum": [
+            "average",
+            "marginal"
+          ],
+          "title": "Factor Basis",
+          "type": "string"
+        },
+        "kg_co2e_per_kwh": {
+          "ge": 0.0,
+          "title": "Kg Co2E Per Kwh",
+          "type": "number"
+        },
+        "region_code": {
+          "minLength": 1,
+          "title": "Region Code",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "epa_egrid",
+            "eccc_nir",
+            "user_override"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "edition",
+        "region_code",
+        "country_code",
+        "effective_year",
+        "kg_co2e_per_kwh",
+        "attribution"
+      ],
+      "title": "GridEmissionFactor",
+      "type": "object"
+    },
+    "ManualNraEntry": {
+      "additionalProperties": false,
+      "description": "Auditable manual Non-Routine Adjustment (NRA) site-event log entry.",
+      "properties": {
+        "category": {
+          "enum": [
+            "occupancy_change",
+            "schedule_change",
+            "equipment_addition",
+            "equipment_removal",
+            "floor_area_change",
+            "weather_anomaly",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Date"
+        },
+        "entry_id": {
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "estimated_impact_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Impact Note"
+        },
+        "event_date": {
+          "format": "date",
+          "title": "Event Date",
+          "type": "string"
+        },
+        "reported_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported By"
+        }
+      },
+      "required": [
+        "entry_id",
+        "event_date",
+        "category",
+        "description"
+      ],
+      "title": "ManualNraEntry",
+      "type": "object"
+    },
+    "MonthlyComparisonRow": {
+      "additionalProperties": false,
+      "description": "Single reporting-period comparison row: actual vs. counterfactual baseline.",
+      "properties": {
+        "actual_kwh": {
+          "title": "Actual Kwh",
+          "type": "number"
+        },
+        "avg_temperature_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Temperature C"
+        },
+        "avoided_kwh": {
+          "title": "Avoided Kwh",
+          "type": "number"
+        },
+        "counterfactual_kwh": {
+          "title": "Counterfactual Kwh",
+          "type": "number"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "counterfactual_kwh",
+        "actual_kwh",
+        "avoided_kwh"
+      ],
+      "title": "MonthlyComparisonRow",
+      "type": "object"
+    },
+    "SavingsResult": {
+      "additionalProperties": false,
+      "description": "Deterministic savings and uncertainty output returned by `calculate_savings`.",
+      "properties": {
+        "actual_kwh": {
+          "title": "Actual Kwh",
+          "type": "number"
+        },
+        "avoided_kwh": {
+          "title": "Avoided Kwh",
+          "type": "number"
+        },
+        "baseline_model_id": {
+          "minLength": 1,
+          "title": "Baseline Model Id",
+          "type": "string"
+        },
+        "carbon_levy_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Carbon Levy Saved"
+        },
+        "co2_factor_kg_per_kwh": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Co2 Factor Kg Per Kwh"
+        },
+        "co2_saved_kg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Co2 Saved Kg"
+        },
+        "confidence_level": {
+          "default": 0.9,
+          "gt": 0.0,
+          "lt": 1.0,
+          "title": "Confidence Level",
+          "type": "number"
+        },
+        "cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Saved"
+        },
+        "counterfactual_kwh": {
+          "title": "Counterfactual Kwh",
+          "type": "number"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "enum": [
+                "USD",
+                "CAD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "demand_billing_unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "kw",
+                "kva"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Billing Unit"
+        },
+        "demand_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Cost Saved"
+        },
+        "emission_factor_metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridEmissionFactor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "energy_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Cost Saved"
+        },
+        "manual_nra_entries": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ManualNraEntry"
+          },
+          "title": "Manual Nra Entries",
+          "type": "array"
+        },
+        "monthly_comparison": {
+          "items": {
+            "$ref": "#/$defs/MonthlyComparisonRow"
+          },
+          "minItems": 1,
+          "title": "Monthly Comparison",
+          "type": "array"
+        },
+        "rate_per_kwh": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate Per Kwh"
+        },
+        "reporting_end": {
+          "format": "date",
+          "title": "Reporting End",
+          "type": "string"
+        },
+        "reporting_start": {
+          "format": "date",
+          "title": "Reporting Start",
+          "type": "string"
+        },
+        "savings_pct": {
+          "title": "Savings Pct",
+          "type": "number"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "slope_break_diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlopeBreakDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "statistically_significant": {
+          "title": "Statistically Significant",
+          "type": "boolean"
+        },
+        "tariff_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tariff Id"
+        },
+        "uncertainty_pct": {
+          "ge": 0.0,
+          "title": "Uncertainty Pct",
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "baseline_model_id",
+        "reporting_start",
+        "reporting_end",
+        "unit",
+        "counterfactual_kwh",
+        "actual_kwh",
+        "avoided_kwh",
+        "savings_pct",
+        "uncertainty_pct",
+        "statistically_significant",
+        "monthly_comparison"
+      ],
+      "title": "SavingsResult",
+      "type": "object"
+    },
+    "SlopeBreakDiagnostic": {
+      "additionalProperties": false,
+      "description": "Cold-climate heat-pump slope-break diagnostic (e.g. backup resistance switchover).",
+      "properties": {
+        "breakpoint_temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Breakpoint Temp C"
+        },
+        "cold_observation_count": {
+          "ge": 0,
+          "title": "Cold Observation Count",
+          "type": "integer"
+        },
+        "cold_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cold Slope Kwh Per C"
+        },
+        "detected": {
+          "title": "Detected",
+          "type": "boolean"
+        },
+        "diagnostic_note": {
+          "minLength": 1,
+          "title": "Diagnostic Note",
+          "type": "string"
+        },
+        "slope_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slope Ratio"
+        },
+        "threshold_temp_c": {
+          "default": -15.0,
+          "title": "Threshold Temp C",
+          "type": "number"
+        },
+        "warm_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warm Slope Kwh Per C"
+        }
+      },
+      "required": [
+        "detected",
+        "cold_observation_count",
+        "diagnostic_note"
+      ],
+      "title": "SlopeBreakDiagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for V2.1 MCP tool `calculate_dual_fuel_savings`.",
+  "properties": {
+    "currency": {
+      "default": "USD",
+      "enum": [
+        "USD",
+        "CAD"
+      ],
+      "title": "Currency",
+      "type": "string"
+    },
+    "electricity_savings": {
+      "$ref": "#/$defs/SavingsResult"
+    },
+    "gas_savings": {
+      "$ref": "#/$defs/SavingsResult"
+    },
+    "site_id": {
+      "minLength": 1,
+      "title": "Site Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "site_id",
+    "electricity_savings",
+    "gas_savings"
+  ],
+  "title": "CalculateDualFuelSavingsInput",
+  "type": "object"
+}

@@ -11,22 +11,74 @@ from contracts.base import (
     AwareDatetime,
     ContractModel,
     FiniteFloat,
+    LocaleCode,
     NonNegativeFloat,
+    NonNegativeInt,
     SchemaVersion,
+    Sha256Hex,
     StrictNonEmptyStr,
     TemperatureC,
     YearMonthStr,
     validate_strictly_increasing_timestamps,
 )
-from contracts.meter import DateGap, MeterProfile
-from contracts.mv import GoodnessOfFitResult, SavingsResult
+from contracts.meter import DateGap, MeterProfile, ZeroDropoutClassification, ZeroDropoutSpan
+from contracts.mv import (
+    DualFuelAccountResult,
+    GoodnessOfFitResult,
+    ManualNraEntry,
+    SavingsResult,
+    SlopeBreakDiagnostic,
+)
+
+
+class ReportBrandingConfig(ContractModel):
+    """Optional white-label branding configuration for executive reports."""
+
+    firm_name: StrictNonEmptyStr
+    logo_ref: StrictNonEmptyStr | None = None
+    auditor_name: StrictNonEmptyStr | None = None
+    auditor_contact: StrictNonEmptyStr | None = None
+    accent_color_hex: StrictNonEmptyStr | None = None
+
+
+class ComplianceChecklistItem(ContractModel):
+    """Single ISO 50015 / IPMVP Option C / ASHRAE G14 audit checklist verification item."""
+
+    standard: Literal["ISO_50015", "IPMVP_Option_C", "ASHRAE_G14"]
+    requirement_id: StrictNonEmptyStr
+    requirement_label: StrictNonEmptyStr
+    status: Literal["pass", "fail", "warning", "not_applicable"]
+    evidence: StrictNonEmptyStr
+
+
+class AuditEvidenceFileHash(ContractModel):
+    """SHA-256 digest record for one artifact inside an immutable audit evidence bundle."""
+
+    artifact_role: StrictNonEmptyStr
+    relative_path: StrictNonEmptyStr
+    sha256: Sha256Hex
+    size_bytes: NonNegativeInt
+
+
+class AuditEvidenceManifest(ContractModel):
+    """Immutable SHA-256 manifest guaranteeing reproducible M&V evidence verification."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    bundle_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    generated_at: AwareDatetime
+    opendsm_version: StrictNonEmptyStr
+    baseline_model_id: StrictNonEmptyStr
+    locale: LocaleCode = "en"
+    entries: tuple[AuditEvidenceFileHash, ...] = Field(min_length=1)
+    manifest_sha256: Sha256Hex | None = None
 
 
 class GroundedMetricClaim(ContractModel):
     """Links a single numeric claim in the narrative back to deterministic M&V JSON."""
 
     claim_id: StrictNonEmptyStr
-    source_tool: Literal["evaluate_fit", "calculate_savings"]
+    source_tool: Literal["evaluate_fit", "calculate_savings", "calculate_dual_fuel_savings"]
     source_field: StrictNonEmptyStr
     expected_value: FiniteFloat
     rendered_text: StrictNonEmptyStr
@@ -48,6 +100,7 @@ class ExploratoryDataPoint(ContractModel):
     timestamp: AwareDatetime
     observed_value: NonNegativeFloat | None
     temperature_c: TemperatureC | None = None
+    zero_classification: ZeroDropoutClassification | None = None
 
 
 class ExploratoryTrendPayload(ContractModel):
@@ -71,6 +124,7 @@ class ExploratoryTrendPayload(ContractModel):
     raw_points: tuple[ExploratoryDataPoint, ...] = Field(min_length=1)
     missing_month_bands: tuple[YearMonthStr, ...] = ()
     date_gaps: tuple[DateGap, ...] = ()
+    zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = ()
     remediation_summary: StrictNonEmptyStr
     chart: ChartArtifact | None = None
 
@@ -115,9 +169,15 @@ class ExecutiveReportPayload(ContractModel):
     report_id: StrictNonEmptyStr
     site_id: StrictNonEmptyStr
     generated_at: AwareDatetime
+    locale: LocaleCode = "en"
+    branding: ReportBrandingConfig | None = None
     meter_profile: MeterProfile
     goodness_of_fit: GoodnessOfFitResult
     savings: SavingsResult
+    dual_fuel_summary: DualFuelAccountResult | None = None
+    manual_nra_entries: tuple[ManualNraEntry, ...] = ()
+    slope_break_diagnostic: SlopeBreakDiagnostic | None = None
+    compliance_checklist: tuple[ComplianceChecklistItem, ...] = ()
     charts: tuple[ChartArtifact, ...] = ()
     markdown_report: StrictNonEmptyStr
     html_report: StrictNonEmptyStr

@@ -30,6 +30,19 @@
           "title": "Min Required Days",
           "type": "integer"
         },
+        "min_required_hours": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Hours"
+        },
         "missing_calendar_months": {
           "default": [],
           "items": {
@@ -69,6 +82,19 @@
           "title": "Observed Days",
           "type": "integer"
         },
+        "observed_hours": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Hours"
+        },
         "passed": {
           "title": "Passed",
           "type": "boolean"
@@ -97,6 +123,14 @@
         },
         "status": {
           "$ref": "#/$defs/DataSufficiencyStatus"
+        },
+        "zero_dropout_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ZeroDropoutSpan"
+          },
+          "title": "Zero Dropout Spans",
+          "type": "array"
         }
       },
       "required": [
@@ -138,6 +172,17 @@
           "gt": 0,
           "title": "Missing Days",
           "type": "integer"
+        },
+        "reason": {
+          "default": "explicit_missing",
+          "enum": [
+            "explicit_missing",
+            "zero_electricity_to_null",
+            "meter_dropout_zero_filled",
+            "suspected_meter_dropout"
+          ],
+          "title": "Reason",
+          "type": "string"
         }
       },
       "required": [
@@ -172,22 +217,73 @@
       "type": "string"
     },
     "Granularity": {
-      "description": "Supported V1 meter and weather interval granularities.",
+      "description": "Supported meter and weather interval granularities.",
       "enum": [
         "monthly",
-        "daily"
+        "daily",
+        "hourly"
       ],
       "title": "Granularity",
       "type": "string"
     },
     "ModelType": {
-      "description": "Supported V1 OpenDSM CalTRACK baseline model families.",
+      "description": "Supported OpenDSM baseline model families.",
       "enum": [
         "caltrack_billing",
-        "caltrack_daily"
+        "caltrack_daily",
+        "hourly_non_solar"
       ],
       "title": "ModelType",
       "type": "string"
+    },
+    "ZeroDropoutSpan": {
+      "additionalProperties": false,
+      "description": "Contiguous zero-consumption span with deterministic dropout classification.",
+      "properties": {
+        "classification": {
+          "enum": [
+            "meter_dropout_zero_filled",
+            "suspected_meter_dropout",
+            "valid_seasonal_zero"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "converted_to_null": {
+          "title": "Converted To Null",
+          "type": "boolean"
+        },
+        "evidence": {
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        },
+        "span_end": {
+          "format": "date",
+          "title": "Span End",
+          "type": "string"
+        },
+        "span_start": {
+          "format": "date",
+          "title": "Span Start",
+          "type": "string"
+        },
+        "zero_days": {
+          "gt": 0,
+          "title": "Zero Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "span_start",
+        "span_end",
+        "zero_days",
+        "classification",
+        "converted_to_null",
+        "evidence"
+      ],
+      "title": "ZeroDropoutSpan",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -248,10 +344,11 @@
       "type": "object"
     },
     "schema_version": {
-      "default": "2.0.0",
+      "default": "2.1.0",
       "enum": [
         "1.0.0",
-        "2.0.0"
+        "2.0.0",
+        "2.1.0"
       ],
       "title": "Schema Version",
       "type": "string"

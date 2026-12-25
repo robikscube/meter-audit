@@ -39,6 +39,15 @@
           "title": "Effective Year",
           "type": "integer"
         },
+        "factor_basis": {
+          "default": "average",
+          "enum": [
+            "average",
+            "marginal"
+          ],
+          "title": "Factor Basis",
+          "type": "string"
+        },
         "kg_co2e_per_kwh": {
           "ge": 0.0,
           "title": "Kg Co2E Per Kwh",
@@ -50,10 +59,11 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.0.0",
+          "default": "2.1.0",
           "enum": [
             "1.0.0",
-            "2.0.0"
+            "2.0.0",
+            "2.1.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -78,6 +88,87 @@
         "attribution"
       ],
       "title": "GridEmissionFactor",
+      "type": "object"
+    },
+    "ManualNraEntry": {
+      "additionalProperties": false,
+      "description": "Auditable manual Non-Routine Adjustment (NRA) site-event log entry.",
+      "properties": {
+        "category": {
+          "enum": [
+            "occupancy_change",
+            "schedule_change",
+            "equipment_addition",
+            "equipment_removal",
+            "floor_area_change",
+            "weather_anomaly",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Date"
+        },
+        "entry_id": {
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "estimated_impact_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Impact Note"
+        },
+        "event_date": {
+          "format": "date",
+          "title": "Event Date",
+          "type": "string"
+        },
+        "reported_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported By"
+        }
+      },
+      "required": [
+        "entry_id",
+        "event_date",
+        "category",
+        "description"
+      ],
+      "title": "ManualNraEntry",
       "type": "object"
     },
     "MonthlyComparisonRow": {
@@ -146,6 +237,18 @@
           "title": "Baseline Model Id",
           "type": "string"
         },
+        "carbon_levy_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Carbon Levy Saved"
+        },
         "co2_factor_kg_per_kwh": {
           "anyOf": [
             {
@@ -194,6 +297,38 @@
           "title": "Counterfactual Kwh",
           "type": "number"
         },
+        "currency": {
+          "anyOf": [
+            {
+              "enum": [
+                "USD",
+                "CAD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "demand_billing_unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "kw",
+                "kva"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Billing Unit"
+        },
         "demand_cost_saved": {
           "anyOf": [
             {
@@ -228,6 +363,14 @@
           ],
           "default": null,
           "title": "Energy Cost Saved"
+        },
+        "manual_nra_entries": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ManualNraEntry"
+          },
+          "title": "Manual Nra Entries",
+          "type": "array"
         },
         "monthly_comparison": {
           "items": {
@@ -265,13 +408,25 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.0.0",
+          "default": "2.1.0",
           "enum": [
             "1.0.0",
-            "2.0.0"
+            "2.0.0",
+            "2.1.0"
           ],
           "title": "Schema Version",
           "type": "string"
+        },
+        "slope_break_diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlopeBreakDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "statistically_significant": {
           "title": "Statistically Significant",
@@ -315,6 +470,86 @@
       "title": "SavingsResult",
       "type": "object"
     },
+    "SlopeBreakDiagnostic": {
+      "additionalProperties": false,
+      "description": "Cold-climate heat-pump slope-break diagnostic (e.g. backup resistance switchover).",
+      "properties": {
+        "breakpoint_temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Breakpoint Temp C"
+        },
+        "cold_observation_count": {
+          "ge": 0,
+          "title": "Cold Observation Count",
+          "type": "integer"
+        },
+        "cold_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cold Slope Kwh Per C"
+        },
+        "detected": {
+          "title": "Detected",
+          "type": "boolean"
+        },
+        "diagnostic_note": {
+          "minLength": 1,
+          "title": "Diagnostic Note",
+          "type": "string"
+        },
+        "slope_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slope Ratio"
+        },
+        "threshold_temp_c": {
+          "default": -15.0,
+          "title": "Threshold Temp C",
+          "type": "number"
+        },
+        "warm_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warm Slope Kwh Per C"
+        }
+      },
+      "required": [
+        "detected",
+        "cold_observation_count",
+        "diagnostic_note"
+      ],
+      "title": "SlopeBreakDiagnostic",
+      "type": "object"
+    },
     "ToolStatus": {
       "description": "Standard status envelope returned by all V1 MCP tools.",
       "enum": [
@@ -355,10 +590,11 @@
       "default": null
     },
     "schema_version": {
-      "default": "2.0.0",
+      "default": "2.1.0",
       "enum": [
         "1.0.0",
-        "2.0.0"
+        "2.0.0",
+        "2.1.0"
       ],
       "title": "Schema Version",
       "type": "string"

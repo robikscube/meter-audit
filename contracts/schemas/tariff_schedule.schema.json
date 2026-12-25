@@ -1,9 +1,29 @@
 {
   "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
     "TouPeriodRate": {
       "additionalProperties": false,
       "description": "Single Time-of-Use (TOU) energy and optional demand charge rate period.",
       "properties": {
+        "demand_rate_per_kva": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Demand Rate Per Kva",
+          "type": "number"
+        },
         "demand_rate_per_kw": {
           "default": 0.0,
           "ge": 0.0,
@@ -88,6 +108,37 @@
   "additionalProperties": false,
   "description": "URDB-aligned electricity tariff with TOU rates and demand charges.",
   "properties": {
+    "carbon_levy_per_unit": {
+      "default": 0.0,
+      "ge": 0.0,
+      "title": "Carbon Levy Per Unit",
+      "type": "number"
+    },
+    "carbon_levy_unit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EnergyUnit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "country_code": {
+      "anyOf": [
+        {
+          "maxLength": 2,
+          "minLength": 2,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Country Code"
+    },
     "currency": {
       "default": "USD",
       "enum": [
@@ -97,10 +148,25 @@
       "title": "Currency",
       "type": "string"
     },
+    "demand_unit": {
+      "default": "kw",
+      "enum": [
+        "kw",
+        "kva"
+      ],
+      "title": "Demand Unit",
+      "type": "string"
+    },
     "fixed_monthly_charge": {
       "default": 0.0,
       "ge": 0.0,
       "title": "Fixed Monthly Charge",
+      "type": "number"
+    },
+    "flat_demand_rate_per_kva": {
+      "default": 0.0,
+      "ge": 0.0,
+      "title": "Flat Demand Rate Per Kva",
       "type": "number"
     },
     "flat_demand_rate_per_kw": {
@@ -114,11 +180,52 @@
       "title": "Name",
       "type": "string"
     },
+    "power_factor_default": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "le": 1.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Power Factor Default"
+    },
+    "province_or_state": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Province Or State"
+    },
+    "rate_class": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rate Class"
+    },
     "schema_version": {
-      "default": "2.0.0",
+      "default": "2.1.0",
       "enum": [
         "1.0.0",
-        "2.0.0"
+        "2.0.0",
+        "2.1.0"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -127,7 +234,8 @@
       "default": "custom",
       "enum": [
         "custom",
-        "openei_urdb"
+        "openei_urdb",
+        "canadian_provincial_template"
       ],
       "title": "Source",
       "type": "string"

@@ -13,6 +13,9 @@ from contracts.base import (
     SCHEMA_VERSION,
     ContractModel,
     CountryCode,
+    DemandBillingUnit,
+    EmissionFactorBasis,
+    EnergyUnit,
     NonNegativeFloat,
     PositiveInt,
     SchemaVersion,
@@ -31,6 +34,7 @@ class TouPeriodRate(ContractModel):
     period_name: TouPeriodName
     rate_per_kwh: NonNegativeFloat
     demand_rate_per_kw: NonNegativeFloat = 0.0
+    demand_rate_per_kva: NonNegativeFloat = 0.0
     energy_share_weight: UnitIntervalFloat | None = None
     months: tuple[StrictInt, ...] = DEFAULT_MONTHS
     weekday_hours: tuple[StrictInt, ...] = ()
@@ -65,10 +69,18 @@ class TariffSchedule(ContractModel):
     name: StrictNonEmptyStr
     currency: Literal["USD", "CAD"] = "USD"
     utility_name: StrictNonEmptyStr | None = None
-    source: Literal["custom", "openei_urdb"] = "custom"
+    province_or_state: StrictNonEmptyStr | None = None
+    country_code: CountryCode | None = None
+    rate_class: StrictNonEmptyStr | None = None
+    source: Literal["custom", "openei_urdb", "canadian_provincial_template"] = "custom"
     urdb_label: StrictNonEmptyStr | None = None
     fixed_monthly_charge: NonNegativeFloat = 0.0
+    demand_unit: DemandBillingUnit = "kw"
     flat_demand_rate_per_kw: NonNegativeFloat = 0.0
+    flat_demand_rate_per_kva: NonNegativeFloat = 0.0
+    carbon_levy_per_unit: NonNegativeFloat = 0.0
+    carbon_levy_unit: EnergyUnit | None = None
+    power_factor_default: UnitIntervalFloat | None = None
     tou_periods: tuple[TouPeriodRate, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -105,6 +117,7 @@ class GridEmissionFactor(ContractModel):
     country_code: CountryCode
     effective_year: PositiveInt
     kg_co2e_per_kwh: NonNegativeFloat
+    factor_basis: EmissionFactorBasis = "average"
     attribution: StrictNonEmptyStr
 
     @model_validator(mode="after")

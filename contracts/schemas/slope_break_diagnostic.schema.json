@@ -1,0 +1,80 @@
+{
+  "additionalProperties": false,
+  "description": "Cold-climate heat-pump slope-break diagnostic (e.g. backup resistance switchover).",
+  "properties": {
+    "breakpoint_temp_c": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Breakpoint Temp C"
+    },
+    "cold_observation_count": {
+      "ge": 0,
+      "title": "Cold Observation Count",
+      "type": "integer"
+    },
+    "cold_slope_kwh_per_c": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cold Slope Kwh Per C"
+    },
+    "detected": {
+      "title": "Detected",
+      "type": "boolean"
+    },
+    "diagnostic_note": {
+      "minLength": 1,
+      "title": "Diagnostic Note",
+      "type": "string"
+    },
+    "slope_ratio": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Slope Ratio"
+    },
+    "threshold_temp_c": {
+      "default": -15.0,
+      "title": "Threshold Temp C",
+      "type": "number"
+    },
+    "warm_slope_kwh_per_c": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Warm Slope Kwh Per C"
+    }
+  },
+  "required": [
+    "detected",
+    "cold_observation_count",
+    "diagnostic_note"
+  ],
+  "title": "SlopeBreakDiagnostic",
+  "type": "object"
+}

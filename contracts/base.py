@@ -13,8 +13,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-SCHEMA_VERSION: Final[Literal["2.0.0"]] = "2.0.0"
-SchemaVersion = Literal["1.0.0", "2.0.0"]
+SCHEMA_VERSION: Final[Literal["2.1.0"]] = "2.1.0"
+SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0"]
 
 
 def _validate_finite_float(value: object) -> float:
@@ -93,6 +93,15 @@ def _validate_year_month(value: object) -> str:
     return raw
 
 
+def _validate_sha256_hex(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Expected a 64-character lowercase hexadecimal SHA-256 string.")
+    digest = value.strip()
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise ValueError("Expected a 64-character lowercase hexadecimal SHA-256 string.")
+    return digest
+
+
 FiniteFloat = Annotated[float, BeforeValidator(_validate_finite_float)]
 NonNegativeFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(ge=0.0)]
 PositiveFloat = Annotated[float, BeforeValidator(_validate_finite_float), Field(gt=0.0)]
@@ -119,16 +128,27 @@ CountryCode = Annotated[
 YearMonthStr = Annotated[
     str, BeforeValidator(_validate_year_month), Field(min_length=7, max_length=7)
 ]
+Sha256Hex = Annotated[
+    str,
+    BeforeValidator(_validate_sha256_hex),
+    Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"),
+]
+
+LocaleCode = Literal["en", "fr"]
+MeterScope = Literal["whole_building", "submeter"]
+EmissionFactorBasis = Literal["average", "marginal"]
+DemandBillingUnit = Literal["kw", "kva"]
 
 AwareDatetime = Annotated[datetime, BeforeValidator(_validate_aware_datetime)]
 StrictDate = Annotated[date, BeforeValidator(_validate_strict_date)]
 
 
 class Granularity(StrEnum):
-    """Supported V1 meter and weather interval granularities."""
+    """Supported meter and weather interval granularities."""
 
     MONTHLY = "monthly"
     DAILY = "daily"
+    HOURLY = "hourly"
 
 
 class FuelType(StrEnum):

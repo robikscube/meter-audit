@@ -6,11 +6,15 @@ from datetime import UTC, date, datetime
 
 from contracts import (
     AshraeG14Thresholds,
+    AuditEvidenceFileHash,
+    AuditEvidenceManifest,
     BaselineModelArtifact,
     ChartArtifact,
+    ComplianceChecklistItem,
     DataSufficiencyReport,
     DataSufficiencyStatus,
     DateGap,
+    DualFuelAccountResult,
     EnergyUnit,
     ExecutiveReportPayload,
     ExploratoryDataPoint,
@@ -21,6 +25,7 @@ from contracts import (
     GridEmissionFactor,
     GroundedMetricClaim,
     LocationQuery,
+    ManualNraEntry,
     MeterPoint,
     MeterProfile,
     MeterSeries,
@@ -28,13 +33,16 @@ from contracts import (
     MonthlyComparisonRow,
     NreChangePoint,
     NreDetectionResult,
+    ReportBrandingConfig,
     SavingsResult,
+    SlopeBreakDiagnostic,
     TariffSchedule,
     TouPeriodRate,
     TransformationRecord,
     WeatherPoint,
     WeatherSeries,
     WeatherStationMetadata,
+    ZeroDropoutSpan,
 )
 
 
@@ -413,4 +421,148 @@ def make_grid_emission_factor() -> GridEmissionFactor:
         effective_year=2024,
         kg_co2e_per_kwh=0.030,
         attribution="Environment and Climate Change Canada National Inventory Report (2024)",
+    )
+
+
+def make_zero_dropout_span() -> ZeroDropoutSpan:
+    return ZeroDropoutSpan(
+        span_start=date(2022, 4, 6),
+        span_end=date(2022, 6, 1),
+        zero_days=57,
+        classification="meter_dropout_zero_filled",
+        converted_to_null=True,
+        evidence="Exact 0.0 kWh across hvac_kwh, overall_kwh, and refrigerator_kwh.",
+    )
+
+
+def make_slope_break_diagnostic() -> SlopeBreakDiagnostic:
+    return SlopeBreakDiagnostic(
+        detected=True,
+        threshold_temp_c=-15.0,
+        cold_observation_count=18,
+        warm_slope_kwh_per_c=-4.2,
+        cold_slope_kwh_per_c=-9.8,
+        slope_ratio=2.33,
+        breakpoint_temp_c=-16.0,
+        diagnostic_note="Backup electric resistance heating inflection detected below -15.0 C.",
+    )
+
+
+def make_manual_nra_entry() -> ManualNraEntry:
+    return ManualNraEntry(
+        entry_id="nra-001",
+        event_date=date(2024, 2, 10),
+        end_date=date(2024, 2, 20),
+        category="occupancy_change",
+        description="East wing unoccupied during lobby HVAC replacement.",
+        reported_by="Facility Manager",
+        estimated_impact_note="Expected temporary baseload reduction.",
+    )
+
+
+def make_dual_fuel_account_result() -> DualFuelAccountResult:
+    elec = make_savings_result(baseline_model_id="elec-model-001").model_copy(
+        update={
+            "currency": "CAD",
+            "counterfactual_kwh": 3000.0,
+            "actual_kwh": 3400.0,
+            "avoided_kwh": -400.0,
+            "savings_pct": -13.33,
+            "rate_per_kwh": 0.12,
+            "cost_saved": -48.0,
+            "co2_factor_kg_per_kwh": 0.03,
+            "co2_saved_kg": -12.0,
+        }
+    )
+    gas = SavingsResult(
+        baseline_model_id="gas-model-001",
+        reporting_start=date(2024, 1, 1),
+        reporting_end=date(2024, 3, 1),
+        unit=EnergyUnit.KWH,
+        counterfactual_kwh=8000.0,
+        actual_kwh=3000.0,
+        avoided_kwh=5000.0,
+        savings_pct=62.5,
+        uncertainty_pct=6.1,
+        confidence_level=0.90,
+        statistically_significant=True,
+        rate_per_kwh=0.05,
+        co2_factor_kg_per_kwh=0.18,
+        cost_saved=250.0,
+        currency="CAD",
+        co2_saved_kg=900.0,
+        monthly_comparison=(
+            MonthlyComparisonRow(
+                period_start=date(2024, 1, 1),
+                period_end=date(2024, 2, 1),
+                counterfactual_kwh=4500.0,
+                actual_kwh=1700.0,
+                avoided_kwh=2800.0,
+                avg_temperature_c=-3.2,
+            ),
+            MonthlyComparisonRow(
+                period_start=date(2024, 2, 1),
+                period_end=date(2024, 3, 1),
+                counterfactual_kwh=3500.0,
+                actual_kwh=1300.0,
+                avoided_kwh=2200.0,
+                avg_temperature_c=-1.5,
+            ),
+        ),
+    )
+    return DualFuelAccountResult(
+        site_id="site-on-01",
+        reporting_start=date(2024, 1, 1),
+        reporting_end=date(2024, 3, 1),
+        electricity_savings=elec,
+        gas_savings=gas,
+        net_counterfactual_kwh=11000.0,
+        net_actual_kwh=6400.0,
+        net_avoided_kwh=4600.0,
+        net_savings_pct=41.82,
+        currency="CAD",
+        net_cost_saved=202.0,
+        net_co2_saved_kg=888.0,
+    )
+
+
+def make_report_branding_config() -> ReportBrandingConfig:
+    return ReportBrandingConfig(
+        firm_name="Northwind Energy Audits Inc.",
+        logo_ref="assets/logo.png",
+        auditor_name="Alex Mercer, CEM",
+        auditor_contact="alex@northwind.example",
+        accent_color_hex="#0B5CAD",
+    )
+
+
+def make_compliance_checklist_item() -> ComplianceChecklistItem:
+    return ComplianceChecklistItem(
+        standard="ISO_50015",
+        requirement_id="ISO-50015-4.3",
+        requirement_label="Baseline and reporting period data quality documented",
+        status="pass",
+        evidence="DataSufficiencyReport passed with 0 missing intervals.",
+    )
+
+
+def make_audit_evidence_manifest() -> AuditEvidenceManifest:
+    sample_hash = "a" * 64
+    manifest_hash = "b" * 64
+    return AuditEvidenceManifest(
+        bundle_id="bundle-001",
+        site_id="site-syr-01",
+        generated_at=datetime(2025, 3, 1, 12, 0, tzinfo=UTC),
+        opendsm_version="1.2.7",
+        baseline_model_id="model-001",
+        locale="en",
+        entries=(
+            AuditEvidenceFileHash(
+                artifact_role="baseline_model_artifact",
+                relative_path="baseline_model.json",
+                sha256=sample_hash,
+                size_bytes=2048,
+            ),
+        ),
+        manifest_sha256=manifest_hash,
     )

@@ -1,17 +1,26 @@
-"""Exact input/output contracts for the 5 V1 MCP tools."""
+"""Exact input/output contracts for meter-audit MCP tools."""
 
 from __future__ import annotations
 
-from pydantic import model_validator
+from typing import Literal
+
+from pydantic import StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
     ContractModel,
+    CountryCode,
+    EmissionFactorBasis,
+    FuelType,
     Granularity,
+    LocaleCode,
+    MeterScope,
     NonNegativeFloat,
+    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     SchemaVersion,
+    Sha256Hex,
     StrictDate,
     StrictNonEmptyStr,
     ToolStatus,
@@ -20,12 +29,15 @@ from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
     MODEL_TYPE_GRANULARITY,
     BaselineModelArtifact,
+    DualFuelAccountResult,
     GoodnessOfFitResult,
+    ManualNraEntry,
     ModelType,
     NreDetectionResult,
     NreMethod,
     SavingsResult,
 )
+from contracts.reporting import AuditEvidenceManifest, ExecutiveReportPayload
 from contracts.tariffs import TariffSchedule
 from contracts.weather import LocationQuery, WeatherSeries
 
@@ -49,8 +61,29 @@ def _validate_tool_output(
 class ProfileMeterFileInput(ContractModel):
     """Input contract for MCP tool `profile_meter_file`."""
 
-    file_path: StrictNonEmptyStr
+    file_path: StrictNonEmptyStr | None = None
+    inline_content_base64: StrictNonEmptyStr | None = None
+    filename: StrictNonEmptyStr | None = None
     column_hints: dict[str, str] | None = None
+    fuel_type: FuelType | None = None
+    meter_scope: MeterScope = "whole_building"
+    country_code: CountryCode | None = None
+    region_code: StrictNonEmptyStr | None = None
+    weather_series: WeatherSeries | None = None
+    companion_value_columns: tuple[StrictNonEmptyStr, ...] | None = None
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> ProfileMeterFileInput:
+        has_path = self.file_path is not None
+        has_inline_bytes = self.inline_content_base64 is not None
+        has_filename = self.filename is not None
+        if has_path and (has_inline_bytes or has_filename):
+            raise ValueError(
+                "Provide either file_path OR (inline_content_base64 and filename), not both."
+            )
+        if not has_path and not (has_inline_bytes and has_filename):
+            raise ValueError("Provide either file_path OR both inline_content_base64 and filename.")
+        return self
 
 
 class ProfileMeterFileOutput(ContractModel):
@@ -202,6 +235,11 @@ class CalculateSavingsInput(ContractModel):
     emission_region_code: StrictNonEmptyStr | None = None
     baseline_peak_kw: NonNegativeFloat | None = None
     reporting_peak_kw: NonNegativeFloat | None = None
+    baseline_peak_kva: NonNegativeFloat | None = None
+    reporting_peak_kva: NonNegativeFloat | None = None
+    emission_factor_basis: EmissionFactorBasis = "average"
+    manual_nra_entries: tuple[ManualNraEntry, ...] = ()
+    check_cold_climate_slope_break: StrictBool = False
 
     @model_validator(mode="after")
     def _validate_inputs(self) -> CalculateSavingsInput:
@@ -293,5 +331,98 @@ class DetectNreOutput(ContractModel):
             has_payload=self.nre_result is not None,
             error_message=self.error_message,
             payload_field="nre_result",
+        )
+        return self
+
+
+class CalculateDualFuelSavingsInput(ContractModel):
+    """Input contract for V2.1 MCP tool `calculate_dual_fuel_savings`."""
+
+    site_id: StrictNonEmptyStr
+    electricity_savings: SavingsResult
+    gas_savings: SavingsResult
+    currency: Literal["USD", "CAD"] = "USD"
+
+
+class CalculateDualFuelSavingsOutput(ContractModel):
+    """Output contract for V2.1 MCP tool `calculate_dual_fuel_savings`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    dual_fuel_result: DualFuelAccountResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> CalculateDualFuelSavingsOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.dual_fuel_result is not None,
+            error_message=self.error_message,
+            payload_field="dual_fuel_result",
+        )
+        return self
+
+
+class ExportRetscreenHandoffInput(ContractModel):
+    """Input contract for V2.1 MCP tool `export_retscreen_handoff`."""
+
+    report_payload: ExecutiveReportPayload
+    output_dir: StrictNonEmptyStr
+    format: Literal["csv", "xlsx"] = "csv"
+    locale: LocaleCode = "en"
+
+
+class ExportRetscreenHandoffOutput(ContractModel):
+    """Output contract for V2.1 MCP tool `export_retscreen_handoff`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    output_path: StrictNonEmptyStr | None = None
+    row_count: NonNegativeInt | None = None
+    sha256: Sha256Hex | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> ExportRetscreenHandoffOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.output_path is not None,
+            error_message=self.error_message,
+            payload_field="output_path",
+        )
+        return self
+
+
+class BuildAuditEvidenceBundleInput(ContractModel):
+    """Input contract for V2.1 MCP tool `build_audit_evidence_bundle`."""
+
+    bundle_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    output_dir: StrictNonEmptyStr
+    baseline_model: BaselineModelArtifact
+    goodness_of_fit: GoodnessOfFitResult
+    savings: SavingsResult
+    meter_profile: MeterProfile | None = None
+    weather_series: WeatherSeries | None = None
+    report_payload: ExecutiveReportPayload | None = None
+    locale: LocaleCode = "en"
+
+
+class BuildAuditEvidenceBundleOutput(ContractModel):
+    """Output contract for V2.1 MCP tool `build_audit_evidence_bundle`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    manifest: AuditEvidenceManifest | None = None
+    bundle_path: StrictNonEmptyStr | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> BuildAuditEvidenceBundleOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.manifest is not None,
+            error_message=self.error_message,
+            payload_field="manifest",
         )
         return self

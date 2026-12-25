@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "ToolStatus": {
+      "description": "Standard status envelope returned by all V1 MCP tools.",
+      "enum": [
+        "ok",
+        "insufficient_data",
+        "validation_error",
+        "error"
+      ],
+      "title": "ToolStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Output contract for V2.1 MCP tool `export_retscreen_handoff`.",
+  "properties": {
+    "error_message": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Message"
+    },
+    "output_path": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Path"
+    },
+    "row_count": {
+      "anyOf": [
+        {
+          "ge": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Count"
+    },
+    "schema_version": {
+      "default": "2.1.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0",
+        "2.1.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sha256": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sha256"
+    },
+    "status": {
+      "$ref": "#/$defs/ToolStatus"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "ExportRetscreenHandoffOutput",
+  "type": "object"
+}

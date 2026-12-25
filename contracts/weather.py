@@ -18,6 +18,7 @@ from contracts.base import (
     NonNegativeFloat,
     NonNegativeInt,
     PercentageFloat,
+    PositiveInt,
     SchemaVersion,
     StrictDate,
     StrictNonEmptyStr,
@@ -86,6 +87,8 @@ class WeatherSeries(ContractModel):
     station: WeatherStationMetadata
     start_date: StrictDate
     end_date: StrictDate
+    timezone: StrictNonEmptyStr = "UTC"
+    expected_interval_count: PositiveInt | None = None
     points: tuple[WeatherPoint, ...] = Field(min_length=1)
     missing_temperature_count: NonNegativeInt
     missing_temperature_pct: PercentageFloat

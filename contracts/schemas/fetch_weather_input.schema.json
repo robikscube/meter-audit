@@ -1,10 +1,11 @@
 {
   "$defs": {
     "Granularity": {
-      "description": "Supported V1 meter and weather interval granularities.",
+      "description": "Supported meter and weather interval granularities.",
       "enum": [
         "monthly",
-        "daily"
+        "daily",
+        "hourly"
       ],
       "title": "Granularity",
       "type": "string"

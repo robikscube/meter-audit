@@ -1,0 +1,49 @@
+{
+  "additionalProperties": false,
+  "description": "Single ISO 50015 / IPMVP Option C / ASHRAE G14 audit checklist verification item.",
+  "properties": {
+    "evidence": {
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "requirement_id": {
+      "minLength": 1,
+      "title": "Requirement Id",
+      "type": "string"
+    },
+    "requirement_label": {
+      "minLength": 1,
+      "title": "Requirement Label",
+      "type": "string"
+    },
+    "standard": {
+      "enum": [
+        "ISO_50015",
+        "IPMVP_Option_C",
+        "ASHRAE_G14"
+      ],
+      "title": "Standard",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail",
+        "warning",
+        "not_applicable"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "standard",
+    "requirement_id",
+    "requirement_label",
+    "status",
+    "evidence"
+  ],
+  "title": "ComplianceChecklistItem",
+  "type": "object"
+}

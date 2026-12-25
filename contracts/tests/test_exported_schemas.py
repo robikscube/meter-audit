@@ -9,12 +9,18 @@ import jsonschema  # type: ignore[import-untyped]
 import pytest
 
 from contracts import (
+    BuildAuditEvidenceBundleInput,
+    BuildAuditEvidenceBundleOutput,
+    CalculateDualFuelSavingsInput,
+    CalculateDualFuelSavingsOutput,
     CalculateSavingsInput,
     CalculateSavingsOutput,
     DetectNreInput,
     DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
+    ExportRetscreenHandoffInput,
+    ExportRetscreenHandoffOutput,
     FetchWeatherInput,
     FetchWeatherOutput,
     FitBaselineInput,
@@ -27,16 +33,22 @@ from contracts import (
 )
 from contracts.export_schemas import SCHEMA_DIR, SCHEMA_MODELS, render_schema_json
 from contracts.tests.factories import (
+    make_audit_evidence_manifest,
     make_baseline_artifact,
+    make_compliance_checklist_item,
+    make_dual_fuel_account_result,
     make_executive_report,
     make_exploratory_trend_payload,
     make_goodness_of_fit,
     make_grid_emission_factor,
     make_location_query,
+    make_manual_nra_entry,
     make_meter_profile,
     make_meter_series,
     make_nre_detection_result,
+    make_report_branding_config,
     make_savings_result,
+    make_slope_break_diagnostic,
     make_tariff_schedule,
     make_weather_series,
 )
@@ -96,6 +108,51 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
     ),
     "tariff_schedule": make_tariff_schedule(),
     "grid_emission_factor": make_grid_emission_factor(),
+    "slope_break_diagnostic": make_slope_break_diagnostic(),
+    "manual_nra_entry": make_manual_nra_entry(),
+    "dual_fuel_account_result": make_dual_fuel_account_result(),
+    "report_branding_config": make_report_branding_config(),
+    "compliance_checklist_item": make_compliance_checklist_item(),
+    "audit_evidence_manifest": make_audit_evidence_manifest(),
+    "calculate_dual_fuel_savings_input": CalculateDualFuelSavingsInput(
+        site_id="site-on-01",
+        electricity_savings=make_dual_fuel_account_result().electricity_savings,
+        gas_savings=make_dual_fuel_account_result().gas_savings,
+        currency="CAD",
+    ),
+    "calculate_dual_fuel_savings_output": CalculateDualFuelSavingsOutput(
+        status=ToolStatus.OK,
+        dual_fuel_result=make_dual_fuel_account_result(),
+    ),
+    "export_retscreen_handoff_input": ExportRetscreenHandoffInput(
+        report_payload=make_executive_report(),
+        output_dir="exports/retscreen",
+        format="csv",
+        locale="en",
+    ),
+    "export_retscreen_handoff_output": ExportRetscreenHandoffOutput(
+        status=ToolStatus.OK,
+        output_path="exports/retscreen/summary.csv",
+        row_count=12,
+        sha256="c" * 64,
+    ),
+    "build_audit_evidence_bundle_input": BuildAuditEvidenceBundleInput(
+        bundle_id="bundle-001",
+        site_id="site-syr-01",
+        output_dir="exports/bundle-001",
+        baseline_model=make_baseline_artifact(),
+        goodness_of_fit=make_goodness_of_fit(),
+        savings=make_savings_result(),
+        meter_profile=make_meter_profile(),
+        weather_series=make_weather_series(),
+        report_payload=make_executive_report(),
+        locale="en",
+    ),
+    "build_audit_evidence_bundle_output": BuildAuditEvidenceBundleOutput(
+        status=ToolStatus.OK,
+        manifest=make_audit_evidence_manifest(),
+        bundle_path="exports/bundle-001",
+    ),
 }
 
 
@@ -103,7 +160,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 23
+    assert len(SCHEMA_MODELS) == 35
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

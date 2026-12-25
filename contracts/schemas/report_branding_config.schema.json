@@ -1,0 +1,68 @@
+{
+  "additionalProperties": false,
+  "description": "Optional white-label branding configuration for executive reports.",
+  "properties": {
+    "accent_color_hex": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Accent Color Hex"
+    },
+    "auditor_contact": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Auditor Contact"
+    },
+    "auditor_name": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Auditor Name"
+    },
+    "firm_name": {
+      "minLength": 1,
+      "title": "Firm Name",
+      "type": "string"
+    },
+    "logo_ref": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Logo Ref"
+    }
+  },
+  "required": [
+    "firm_name"
+  ],
+  "title": "ReportBrandingConfig",
+  "type": "object"
+}

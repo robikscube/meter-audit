@@ -11,19 +11,34 @@ from pydantic import BaseModel
 from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
     BaselineModelArtifact,
+    DualFuelAccountResult,
     GoodnessOfFitResult,
+    ManualNraEntry,
     NreDetectionResult,
     SavingsResult,
+    SlopeBreakDiagnostic,
 )
-from contracts.reporting import ExecutiveReportPayload, ExploratoryTrendPayload
+from contracts.reporting import (
+    AuditEvidenceManifest,
+    ComplianceChecklistItem,
+    ExecutiveReportPayload,
+    ExploratoryTrendPayload,
+    ReportBrandingConfig,
+)
 from contracts.tariffs import GridEmissionFactor, TariffSchedule
 from contracts.tools import (
+    BuildAuditEvidenceBundleInput,
+    BuildAuditEvidenceBundleOutput,
+    CalculateDualFuelSavingsInput,
+    CalculateDualFuelSavingsOutput,
     CalculateSavingsInput,
     CalculateSavingsOutput,
     DetectNreInput,
     DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
+    ExportRetscreenHandoffInput,
+    ExportRetscreenHandoffOutput,
     FetchWeatherInput,
     FetchWeatherOutput,
     FitBaselineInput,
@@ -59,6 +74,18 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "detect_nre_output": DetectNreOutput,
     "tariff_schedule": TariffSchedule,
     "grid_emission_factor": GridEmissionFactor,
+    "slope_break_diagnostic": SlopeBreakDiagnostic,
+    "manual_nra_entry": ManualNraEntry,
+    "dual_fuel_account_result": DualFuelAccountResult,
+    "report_branding_config": ReportBrandingConfig,
+    "compliance_checklist_item": ComplianceChecklistItem,
+    "audit_evidence_manifest": AuditEvidenceManifest,
+    "calculate_dual_fuel_savings_input": CalculateDualFuelSavingsInput,
+    "calculate_dual_fuel_savings_output": CalculateDualFuelSavingsOutput,
+    "export_retscreen_handoff_input": ExportRetscreenHandoffInput,
+    "export_retscreen_handoff_output": ExportRetscreenHandoffOutput,
+    "build_audit_evidence_bundle_input": BuildAuditEvidenceBundleInput,
+    "build_audit_evidence_bundle_output": BuildAuditEvidenceBundleOutput,
 }
 
 

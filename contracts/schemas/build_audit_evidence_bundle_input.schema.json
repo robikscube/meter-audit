@@ -1,0 +1,2231 @@
+{
+  "$defs": {
+    "AshraeG14Thresholds": {
+      "additionalProperties": false,
+      "description": "ASHRAE Guideline 14 reliability thresholds expressed in percent.",
+      "properties": {
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "max_abs_nmbe": {
+          "gt": 0.0,
+          "title": "Max Abs Nmbe",
+          "type": "number"
+        },
+        "max_cv_rmse": {
+          "gt": 0.0,
+          "title": "Max Cv Rmse",
+          "type": "number"
+        },
+        "metric_unit": {
+          "const": "percent",
+          "default": "percent",
+          "title": "Metric Unit",
+          "type": "string"
+        },
+        "min_r_squared": {
+          "anyOf": [
+            {
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min R Squared"
+        }
+      },
+      "required": [
+        "granularity",
+        "max_cv_rmse",
+        "max_abs_nmbe"
+      ],
+      "title": "AshraeG14Thresholds",
+      "type": "object"
+    },
+    "BaselineModelArtifact": {
+      "additionalProperties": false,
+      "description": "Serialized OpenDSM baseline model artifact returned by `fit_baseline`.",
+      "properties": {
+        "baseline_end": {
+          "format": "date",
+          "title": "Baseline End",
+          "type": "string"
+        },
+        "baseline_model_id": {
+          "minLength": 1,
+          "title": "Baseline Model Id",
+          "type": "string"
+        },
+        "baseline_start": {
+          "format": "date",
+          "title": "Baseline Start",
+          "type": "string"
+        },
+        "fitted_at": {
+          "format": "date-time",
+          "title": "Fitted At",
+          "type": "string"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "model_type": {
+          "$ref": "#/$defs/ModelType"
+        },
+        "opendsm_version": {
+          "minLength": 1,
+          "title": "Opendsm Version",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "selected_model_name": {
+          "minLength": 1,
+          "title": "Selected Model Name",
+          "type": "string"
+        },
+        "serialized_model_json": {
+          "minLength": 1,
+          "title": "Serialized Model Json",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "training_sufficiency": {
+          "$ref": "#/$defs/DataSufficiencyReport"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "baseline_model_id",
+        "site_id",
+        "model_type",
+        "granularity",
+        "fuel_type",
+        "unit",
+        "baseline_start",
+        "baseline_end",
+        "opendsm_version",
+        "selected_model_name",
+        "parameters",
+        "serialized_model_json",
+        "training_sufficiency",
+        "fitted_at"
+      ],
+      "title": "BaselineModelArtifact",
+      "type": "object"
+    },
+    "ChartArtifact": {
+      "additionalProperties": false,
+      "description": "Deterministic chart asset referenced by the executive or exploratory report.",
+      "properties": {
+        "caption": {
+          "minLength": 1,
+          "title": "Caption",
+          "type": "string"
+        },
+        "chart_type": {
+          "enum": [
+            "actual_vs_counterfactual",
+            "exploratory_raw_trend",
+            "nre_residuals"
+          ],
+          "title": "Chart Type",
+          "type": "string"
+        },
+        "file_path": {
+          "minLength": 1,
+          "title": "File Path",
+          "type": "string"
+        },
+        "mime_type": {
+          "enum": [
+            "image/png",
+            "image/svg+xml"
+          ],
+          "title": "Mime Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chart_type",
+        "file_path",
+        "mime_type",
+        "caption"
+      ],
+      "title": "ChartArtifact",
+      "type": "object"
+    },
+    "ComplianceChecklistItem": {
+      "additionalProperties": false,
+      "description": "Single ISO 50015 / IPMVP Option C / ASHRAE G14 audit checklist verification item.",
+      "properties": {
+        "evidence": {
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        },
+        "requirement_id": {
+          "minLength": 1,
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "requirement_label": {
+          "minLength": 1,
+          "title": "Requirement Label",
+          "type": "string"
+        },
+        "standard": {
+          "enum": [
+            "ISO_50015",
+            "IPMVP_Option_C",
+            "ASHRAE_G14"
+          ],
+          "title": "Standard",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail",
+            "warning",
+            "not_applicable"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "standard",
+        "requirement_id",
+        "requirement_label",
+        "status",
+        "evidence"
+      ],
+      "title": "ComplianceChecklistItem",
+      "type": "object"
+    },
+    "DataSufficiencyReport": {
+      "additionalProperties": false,
+      "description": "Deterministic data-sufficiency verdict for a meter series.",
+      "properties": {
+        "date_gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DateGap"
+          },
+          "title": "Date Gaps",
+          "type": "array"
+        },
+        "min_required_billing_periods": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Billing Periods"
+        },
+        "min_required_days": {
+          "gt": 0,
+          "title": "Min Required Days",
+          "type": "integer"
+        },
+        "min_required_hours": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Required Hours"
+        },
+        "missing_calendar_months": {
+          "default": [],
+          "items": {
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "title": "Missing Calendar Months",
+          "type": "array"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "missing_interval_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Interval Pct",
+          "type": "number"
+        },
+        "observed_billing_periods": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Billing Periods"
+        },
+        "observed_days": {
+          "ge": 0,
+          "title": "Observed Days",
+          "type": "integer"
+        },
+        "observed_hours": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Hours"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "reasons": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "remediation_guidance": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation Guidance"
+        },
+        "status": {
+          "$ref": "#/$defs/DataSufficiencyStatus"
+        },
+        "zero_dropout_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ZeroDropoutSpan"
+          },
+          "title": "Zero Dropout Spans",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "passed",
+        "min_required_days",
+        "observed_days",
+        "missing_interval_count",
+        "missing_interval_pct"
+      ],
+      "title": "DataSufficiencyReport",
+      "type": "object"
+    },
+    "DataSufficiencyStatus": {
+      "description": "Data sufficiency evaluation outcome.",
+      "enum": [
+        "pass",
+        "fail",
+        "warning"
+      ],
+      "title": "DataSufficiencyStatus",
+      "type": "string"
+    },
+    "DateGap": {
+      "additionalProperties": false,
+      "description": "Contiguous missing-data date range within a meter series.",
+      "properties": {
+        "gap_end": {
+          "format": "date",
+          "title": "Gap End",
+          "type": "string"
+        },
+        "gap_start": {
+          "format": "date",
+          "title": "Gap Start",
+          "type": "string"
+        },
+        "missing_days": {
+          "gt": 0,
+          "title": "Missing Days",
+          "type": "integer"
+        },
+        "reason": {
+          "default": "explicit_missing",
+          "enum": [
+            "explicit_missing",
+            "zero_electricity_to_null",
+            "meter_dropout_zero_filled",
+            "suspected_meter_dropout"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "gap_start",
+        "gap_end",
+        "missing_days"
+      ],
+      "title": "DateGap",
+      "type": "object"
+    },
+    "DualFuelAccountResult": {
+      "additionalProperties": false,
+      "description": "Combined electricity + natural gas net site M&V savings result.",
+      "properties": {
+        "currency": {
+          "default": "USD",
+          "enum": [
+            "USD",
+            "CAD"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "electricity_savings": {
+          "$ref": "#/$defs/SavingsResult"
+        },
+        "gas_savings": {
+          "$ref": "#/$defs/SavingsResult"
+        },
+        "net_actual_kwh": {
+          "title": "Net Actual Kwh",
+          "type": "number"
+        },
+        "net_avoided_kwh": {
+          "title": "Net Avoided Kwh",
+          "type": "number"
+        },
+        "net_co2_saved_kg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Co2 Saved Kg"
+        },
+        "net_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Cost Saved"
+        },
+        "net_counterfactual_kwh": {
+          "title": "Net Counterfactual Kwh",
+          "type": "number"
+        },
+        "net_savings_pct": {
+          "title": "Net Savings Pct",
+          "type": "number"
+        },
+        "reporting_end": {
+          "format": "date",
+          "title": "Reporting End",
+          "type": "string"
+        },
+        "reporting_start": {
+          "format": "date",
+          "title": "Reporting Start",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site_id",
+        "reporting_start",
+        "reporting_end",
+        "electricity_savings",
+        "gas_savings",
+        "net_counterfactual_kwh",
+        "net_actual_kwh",
+        "net_avoided_kwh",
+        "net_savings_pct"
+      ],
+      "title": "DualFuelAccountResult",
+      "type": "object"
+    },
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "ExecutiveReportPayload": {
+      "additionalProperties": false,
+      "description": "Complete 1-page executive M&V report payload with grounding verification.",
+      "properties": {
+        "branding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportBrandingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "charts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ChartArtifact"
+          },
+          "title": "Charts",
+          "type": "array"
+        },
+        "compliance_checklist": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ComplianceChecklistItem"
+          },
+          "title": "Compliance Checklist",
+          "type": "array"
+        },
+        "dual_fuel_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DualFuelAccountResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "generated_at": {
+          "format": "date-time",
+          "title": "Generated At",
+          "type": "string"
+        },
+        "goodness_of_fit": {
+          "$ref": "#/$defs/GoodnessOfFitResult"
+        },
+        "grounded_claims": {
+          "items": {
+            "$ref": "#/$defs/GroundedMetricClaim"
+          },
+          "minItems": 1,
+          "title": "Grounded Claims",
+          "type": "array"
+        },
+        "grounding_passed": {
+          "title": "Grounding Passed",
+          "type": "boolean"
+        },
+        "html_report": {
+          "minLength": 1,
+          "title": "Html Report",
+          "type": "string"
+        },
+        "locale": {
+          "default": "en",
+          "enum": [
+            "en",
+            "fr"
+          ],
+          "title": "Locale",
+          "type": "string"
+        },
+        "manual_nra_entries": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ManualNraEntry"
+          },
+          "title": "Manual Nra Entries",
+          "type": "array"
+        },
+        "markdown_report": {
+          "minLength": 1,
+          "title": "Markdown Report",
+          "type": "string"
+        },
+        "meter_profile": {
+          "$ref": "#/$defs/MeterProfile"
+        },
+        "report_id": {
+          "minLength": 1,
+          "title": "Report Id",
+          "type": "string"
+        },
+        "savings": {
+          "$ref": "#/$defs/SavingsResult"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "slope_break_diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlopeBreakDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "report_id",
+        "site_id",
+        "generated_at",
+        "meter_profile",
+        "goodness_of_fit",
+        "savings",
+        "markdown_report",
+        "html_report",
+        "grounded_claims",
+        "grounding_passed"
+      ],
+      "title": "ExecutiveReportPayload",
+      "type": "object"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "GoodnessOfFitResult": {
+      "additionalProperties": false,
+      "description": "Deterministic ASHRAE Guideline 14 evaluation returned by `evaluate_fit`.",
+      "properties": {
+        "baseline_model_id": {
+          "minLength": 1,
+          "title": "Baseline Model Id",
+          "type": "string"
+        },
+        "cv_rmse": {
+          "ge": 0.0,
+          "title": "Cv Rmse",
+          "type": "number"
+        },
+        "diagnostic_flags": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Diagnostic Flags",
+          "type": "array"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "n_observations": {
+          "gt": 0,
+          "title": "N Observations",
+          "type": "integer"
+        },
+        "nmbe": {
+          "title": "Nmbe",
+          "type": "number"
+        },
+        "passes_ashrae_g14": {
+          "title": "Passes Ashrae G14",
+          "type": "boolean"
+        },
+        "r_squared": {
+          "le": 1.0,
+          "title": "R Squared",
+          "type": "number"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "thresholds": {
+          "$ref": "#/$defs/AshraeG14Thresholds"
+        }
+      },
+      "required": [
+        "baseline_model_id",
+        "granularity",
+        "cv_rmse",
+        "nmbe",
+        "r_squared",
+        "n_observations",
+        "thresholds",
+        "passes_ashrae_g14"
+      ],
+      "title": "GoodnessOfFitResult",
+      "type": "object"
+    },
+    "Granularity": {
+      "description": "Supported meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily",
+        "hourly"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "GridEmissionFactor": {
+      "additionalProperties": false,
+      "description": "Versioned regional grid greenhouse-gas emission factor with audit provenance.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "country_code": {
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Country Code",
+          "type": "string"
+        },
+        "edition": {
+          "minLength": 1,
+          "title": "Edition",
+          "type": "string"
+        },
+        "effective_year": {
+          "gt": 0,
+          "title": "Effective Year",
+          "type": "integer"
+        },
+        "factor_basis": {
+          "default": "average",
+          "enum": [
+            "average",
+            "marginal"
+          ],
+          "title": "Factor Basis",
+          "type": "string"
+        },
+        "kg_co2e_per_kwh": {
+          "ge": 0.0,
+          "title": "Kg Co2E Per Kwh",
+          "type": "number"
+        },
+        "region_code": {
+          "minLength": 1,
+          "title": "Region Code",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "epa_egrid",
+            "eccc_nir",
+            "user_override"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "edition",
+        "region_code",
+        "country_code",
+        "effective_year",
+        "kg_co2e_per_kwh",
+        "attribution"
+      ],
+      "title": "GridEmissionFactor",
+      "type": "object"
+    },
+    "GroundedMetricClaim": {
+      "additionalProperties": false,
+      "description": "Links a single numeric claim in the narrative back to deterministic M&V JSON.",
+      "properties": {
+        "claim_id": {
+          "minLength": 1,
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "expected_value": {
+          "title": "Expected Value",
+          "type": "number"
+        },
+        "rendered_text": {
+          "minLength": 1,
+          "title": "Rendered Text",
+          "type": "string"
+        },
+        "source_field": {
+          "minLength": 1,
+          "title": "Source Field",
+          "type": "string"
+        },
+        "source_tool": {
+          "enum": [
+            "evaluate_fit",
+            "calculate_savings",
+            "calculate_dual_fuel_savings"
+          ],
+          "title": "Source Tool",
+          "type": "string"
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "claim_id",
+        "source_tool",
+        "source_field",
+        "expected_value",
+        "rendered_text",
+        "verified"
+      ],
+      "title": "GroundedMetricClaim",
+      "type": "object"
+    },
+    "ManualNraEntry": {
+      "additionalProperties": false,
+      "description": "Auditable manual Non-Routine Adjustment (NRA) site-event log entry.",
+      "properties": {
+        "category": {
+          "enum": [
+            "occupancy_change",
+            "schedule_change",
+            "equipment_addition",
+            "equipment_removal",
+            "floor_area_change",
+            "weather_anomaly",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Date"
+        },
+        "entry_id": {
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "estimated_impact_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Impact Note"
+        },
+        "event_date": {
+          "format": "date",
+          "title": "Event Date",
+          "type": "string"
+        },
+        "reported_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported By"
+        }
+      },
+      "required": [
+        "entry_id",
+        "event_date",
+        "category",
+        "description"
+      ],
+      "title": "ManualNraEntry",
+      "type": "object"
+    },
+    "MeterPoint": {
+      "additionalProperties": false,
+      "description": "Single meter reading interval.",
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Timestamp"
+        },
+        "is_estimated": {
+          "default": false,
+          "title": "Is Estimated",
+          "type": "boolean"
+        },
+        "is_outlier": {
+          "default": false,
+          "title": "Is Outlier",
+          "type": "boolean"
+        },
+        "peak_kva": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kva"
+        },
+        "peak_kw": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kw"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "timestamp",
+        "value"
+      ],
+      "title": "MeterPoint",
+      "type": "object"
+    },
+    "MeterProfile": {
+      "additionalProperties": false,
+      "description": "Structured inspection summary produced by `profile_meter_file`.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "date_end": {
+          "format": "date",
+          "title": "Date End",
+          "type": "string"
+        },
+        "date_start": {
+          "format": "date",
+          "title": "Date Start",
+          "type": "string"
+        },
+        "detected_columns": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Detected Columns",
+          "type": "array"
+        },
+        "detected_peak_kva": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detected Peak Kva"
+        },
+        "detected_peak_kw": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detected Peak Kw"
+        },
+        "detected_unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        },
+        "file_path": {
+          "minLength": 1,
+          "title": "File Path",
+          "type": "string"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "mapped_timestamp_column": {
+          "minLength": 1,
+          "title": "Mapped Timestamp Column",
+          "type": "string"
+        },
+        "mapped_value_column": {
+          "minLength": 1,
+          "title": "Mapped Value Column",
+          "type": "string"
+        },
+        "meter_scope": {
+          "default": "whole_building",
+          "enum": [
+            "whole_building",
+            "submeter"
+          ],
+          "title": "Meter Scope",
+          "type": "string"
+        },
+        "missing_interval_count": {
+          "ge": 0,
+          "title": "Missing Interval Count",
+          "type": "integer"
+        },
+        "normalized_series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeterSeries"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outlier_timestamps": {
+          "default": [],
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Outlier Timestamps",
+          "type": "array"
+        },
+        "peak_kva_column": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kva Column"
+        },
+        "peak_kw_column": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kw Column"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "sufficiency": {
+          "$ref": "#/$defs/DataSufficiencyReport"
+        },
+        "total_intervals": {
+          "gt": 0,
+          "title": "Total Intervals",
+          "type": "integer"
+        },
+        "zero_dropout_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ZeroDropoutSpan"
+          },
+          "title": "Zero Dropout Spans",
+          "type": "array"
+        }
+      },
+      "required": [
+        "file_path",
+        "detected_columns",
+        "mapped_timestamp_column",
+        "mapped_value_column",
+        "detected_unit",
+        "granularity",
+        "date_start",
+        "date_end",
+        "total_intervals",
+        "missing_interval_count",
+        "sufficiency"
+      ],
+      "title": "MeterProfile",
+      "type": "object"
+    },
+    "MeterSeries": {
+      "additionalProperties": false,
+      "description": "Normalized, timezone-aware meter consumption time series.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "hhv_factor_kwh_per_unit": {
+          "anyOf": [
+            {
+              "gt": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hhv Factor Kwh Per Unit"
+        },
+        "hhv_region": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hhv Region"
+        },
+        "meter_scope": {
+          "default": "whole_building",
+          "enum": [
+            "whole_building",
+            "submeter"
+          ],
+          "title": "Meter Scope",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MeterPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "series_id": {
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "source_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnergyUnit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "series_id",
+        "site_id",
+        "fuel_type",
+        "granularity",
+        "unit",
+        "points"
+      ],
+      "title": "MeterSeries",
+      "type": "object"
+    },
+    "ModelType": {
+      "description": "Supported OpenDSM baseline model families.",
+      "enum": [
+        "caltrack_billing",
+        "caltrack_daily",
+        "hourly_non_solar"
+      ],
+      "title": "ModelType",
+      "type": "string"
+    },
+    "MonthlyComparisonRow": {
+      "additionalProperties": false,
+      "description": "Single reporting-period comparison row: actual vs. counterfactual baseline.",
+      "properties": {
+        "actual_kwh": {
+          "title": "Actual Kwh",
+          "type": "number"
+        },
+        "avg_temperature_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Temperature C"
+        },
+        "avoided_kwh": {
+          "title": "Avoided Kwh",
+          "type": "number"
+        },
+        "counterfactual_kwh": {
+          "title": "Counterfactual Kwh",
+          "type": "number"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "counterfactual_kwh",
+        "actual_kwh",
+        "avoided_kwh"
+      ],
+      "title": "MonthlyComparisonRow",
+      "type": "object"
+    },
+    "ReportBrandingConfig": {
+      "additionalProperties": false,
+      "description": "Optional white-label branding configuration for executive reports.",
+      "properties": {
+        "accent_color_hex": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accent Color Hex"
+        },
+        "auditor_contact": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Auditor Contact"
+        },
+        "auditor_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Auditor Name"
+        },
+        "firm_name": {
+          "minLength": 1,
+          "title": "Firm Name",
+          "type": "string"
+        },
+        "logo_ref": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Logo Ref"
+        }
+      },
+      "required": [
+        "firm_name"
+      ],
+      "title": "ReportBrandingConfig",
+      "type": "object"
+    },
+    "SavingsResult": {
+      "additionalProperties": false,
+      "description": "Deterministic savings and uncertainty output returned by `calculate_savings`.",
+      "properties": {
+        "actual_kwh": {
+          "title": "Actual Kwh",
+          "type": "number"
+        },
+        "avoided_kwh": {
+          "title": "Avoided Kwh",
+          "type": "number"
+        },
+        "baseline_model_id": {
+          "minLength": 1,
+          "title": "Baseline Model Id",
+          "type": "string"
+        },
+        "carbon_levy_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Carbon Levy Saved"
+        },
+        "co2_factor_kg_per_kwh": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Co2 Factor Kg Per Kwh"
+        },
+        "co2_saved_kg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Co2 Saved Kg"
+        },
+        "confidence_level": {
+          "default": 0.9,
+          "gt": 0.0,
+          "lt": 1.0,
+          "title": "Confidence Level",
+          "type": "number"
+        },
+        "cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Saved"
+        },
+        "counterfactual_kwh": {
+          "title": "Counterfactual Kwh",
+          "type": "number"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "enum": [
+                "USD",
+                "CAD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "demand_billing_unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "kw",
+                "kva"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Billing Unit"
+        },
+        "demand_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Demand Cost Saved"
+        },
+        "emission_factor_metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridEmissionFactor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "energy_cost_saved": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Cost Saved"
+        },
+        "manual_nra_entries": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ManualNraEntry"
+          },
+          "title": "Manual Nra Entries",
+          "type": "array"
+        },
+        "monthly_comparison": {
+          "items": {
+            "$ref": "#/$defs/MonthlyComparisonRow"
+          },
+          "minItems": 1,
+          "title": "Monthly Comparison",
+          "type": "array"
+        },
+        "rate_per_kwh": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate Per Kwh"
+        },
+        "reporting_end": {
+          "format": "date",
+          "title": "Reporting End",
+          "type": "string"
+        },
+        "reporting_start": {
+          "format": "date",
+          "title": "Reporting Start",
+          "type": "string"
+        },
+        "savings_pct": {
+          "title": "Savings Pct",
+          "type": "number"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "slope_break_diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlopeBreakDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "statistically_significant": {
+          "title": "Statistically Significant",
+          "type": "boolean"
+        },
+        "tariff_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tariff Id"
+        },
+        "uncertainty_pct": {
+          "ge": 0.0,
+          "title": "Uncertainty Pct",
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "baseline_model_id",
+        "reporting_start",
+        "reporting_end",
+        "unit",
+        "counterfactual_kwh",
+        "actual_kwh",
+        "avoided_kwh",
+        "savings_pct",
+        "uncertainty_pct",
+        "statistically_significant",
+        "monthly_comparison"
+      ],
+      "title": "SavingsResult",
+      "type": "object"
+    },
+    "SlopeBreakDiagnostic": {
+      "additionalProperties": false,
+      "description": "Cold-climate heat-pump slope-break diagnostic (e.g. backup resistance switchover).",
+      "properties": {
+        "breakpoint_temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Breakpoint Temp C"
+        },
+        "cold_observation_count": {
+          "ge": 0,
+          "title": "Cold Observation Count",
+          "type": "integer"
+        },
+        "cold_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cold Slope Kwh Per C"
+        },
+        "detected": {
+          "title": "Detected",
+          "type": "boolean"
+        },
+        "diagnostic_note": {
+          "minLength": 1,
+          "title": "Diagnostic Note",
+          "type": "string"
+        },
+        "slope_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slope Ratio"
+        },
+        "threshold_temp_c": {
+          "default": -15.0,
+          "title": "Threshold Temp C",
+          "type": "number"
+        },
+        "warm_slope_kwh_per_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warm Slope Kwh Per C"
+        }
+      },
+      "required": [
+        "detected",
+        "cold_observation_count",
+        "diagnostic_note"
+      ],
+      "title": "SlopeBreakDiagnostic",
+      "type": "object"
+    },
+    "TransformationRecord": {
+      "additionalProperties": false,
+      "description": "Immutable audit-trail entry documenting an ingestion normalization step.",
+      "properties": {
+        "affected_rows": {
+          "default": 0,
+          "ge": 0,
+          "title": "Affected Rows",
+          "type": "integer"
+        },
+        "conversion_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversion Factor"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "step": {
+          "minLength": 1,
+          "title": "Step",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        }
+      },
+      "required": [
+        "step",
+        "description"
+      ],
+      "title": "TransformationRecord",
+      "type": "object"
+    },
+    "WeatherPoint": {
+      "additionalProperties": false,
+      "description": "Single outdoor air temperature observation in degrees Celsius.\n\nTemperature bounds [-90, 70] \u00b0C automatically reject fill sentinels such as NASA POWER -999.",
+      "properties": {
+        "temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Temperature C"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "temperature_c"
+      ],
+      "title": "WeatherPoint",
+      "type": "object"
+    },
+    "WeatherSeries": {
+      "additionalProperties": false,
+      "description": "Aligned historical outdoor air temperature series in degrees Celsius.",
+      "properties": {
+        "end_date": {
+          "format": "date",
+          "title": "End Date",
+          "type": "string"
+        },
+        "expected_interval_count": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Interval Count"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "is_tmy": {
+          "default": false,
+          "title": "Is Tmy",
+          "type": "boolean"
+        },
+        "missing_temperature_count": {
+          "ge": 0,
+          "title": "Missing Temperature Count",
+          "type": "integer"
+        },
+        "missing_temperature_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Temperature Pct",
+          "type": "number"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/WeatherPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.1.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "start_date": {
+          "format": "date",
+          "title": "Start Date",
+          "type": "string"
+        },
+        "station": {
+          "$ref": "#/$defs/WeatherStationMetadata"
+        },
+        "timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "const": "degC",
+          "default": "degC",
+          "title": "Unit",
+          "type": "string"
+        },
+        "weather_series_id": {
+          "minLength": 1,
+          "title": "Weather Series Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "weather_series_id",
+        "granularity",
+        "station",
+        "start_date",
+        "end_date",
+        "points",
+        "missing_temperature_count",
+        "missing_temperature_pct"
+      ],
+      "title": "WeatherSeries",
+      "type": "object"
+    },
+    "WeatherStationMetadata": {
+      "additionalProperties": false,
+      "description": "Provenance metadata for the weather data provider or station.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
+        "elevation_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elevation M"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "latitude": {
+          "ge": -90.0,
+          "le": 90.0,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "ge": -180.0,
+          "le": 180.0,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "provider": {
+          "enum": [
+            "nasa_power",
+            "eeweather_noaa",
+            "noaa_ncei",
+            "eccc_geomet",
+            "meteostat",
+            "pvgis_tmy",
+            "tmy3_local"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "station_id": {
+          "minLength": 1,
+          "title": "Station Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "station_id",
+        "latitude",
+        "longitude",
+        "attribution"
+      ],
+      "title": "WeatherStationMetadata",
+      "type": "object"
+    },
+    "ZeroDropoutSpan": {
+      "additionalProperties": false,
+      "description": "Contiguous zero-consumption span with deterministic dropout classification.",
+      "properties": {
+        "classification": {
+          "enum": [
+            "meter_dropout_zero_filled",
+            "suspected_meter_dropout",
+            "valid_seasonal_zero"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "converted_to_null": {
+          "title": "Converted To Null",
+          "type": "boolean"
+        },
+        "evidence": {
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        },
+        "span_end": {
+          "format": "date",
+          "title": "Span End",
+          "type": "string"
+        },
+        "span_start": {
+          "format": "date",
+          "title": "Span Start",
+          "type": "string"
+        },
+        "zero_days": {
+          "gt": 0,
+          "title": "Zero Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "span_start",
+        "span_end",
+        "zero_days",
+        "classification",
+        "converted_to_null",
+        "evidence"
+      ],
+      "title": "ZeroDropoutSpan",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for V2.1 MCP tool `build_audit_evidence_bundle`.",
+  "properties": {
+    "baseline_model": {
+      "$ref": "#/$defs/BaselineModelArtifact"
+    },
+    "bundle_id": {
+      "minLength": 1,
+      "title": "Bundle Id",
+      "type": "string"
+    },
+    "goodness_of_fit": {
+      "$ref": "#/$defs/GoodnessOfFitResult"
+    },
+    "locale": {
+      "default": "en",
+      "enum": [
+        "en",
+        "fr"
+      ],
+      "title": "Locale",
+      "type": "string"
+    },
+    "meter_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeterProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "output_dir": {
+      "minLength": 1,
+      "title": "Output Dir",
+      "type": "string"
+    },
+    "report_payload": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutiveReportPayload"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "savings": {
+      "$ref": "#/$defs/SavingsResult"
+    },
+    "site_id": {
+      "minLength": 1,
+      "title": "Site Id",
+      "type": "string"
+    },
+    "weather_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeatherSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "bundle_id",
+    "site_id",
+    "output_dir",
+    "baseline_model",
+    "goodness_of_fit",
+    "savings"
+  ],
+  "title": "BuildAuditEvidenceBundleInput",
+  "type": "object"
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field, StrictBool, model_validator
 
 from contracts.base import (
@@ -13,9 +15,11 @@ from contracts.base import (
     FiniteFloat,
     FuelType,
     Granularity,
+    MeterScope,
     NonNegativeFloat,
     NonNegativeInt,
     PercentageFloat,
+    PositiveFloat,
     PositiveInt,
     SchemaVersion,
     StrictDate,
@@ -24,6 +28,18 @@ from contracts.base import (
     validate_strictly_increasing_timestamps,
 )
 
+ZeroDropoutClassification = Literal[
+    "meter_dropout_zero_filled",
+    "suspected_meter_dropout",
+    "valid_seasonal_zero",
+]
+DateGapReason = Literal[
+    "explicit_missing",
+    "zero_electricity_to_null",
+    "meter_dropout_zero_filled",
+    "suspected_meter_dropout",
+]
+
 
 class MeterPoint(ContractModel):
     """Single meter reading interval."""
@@ -31,6 +47,8 @@ class MeterPoint(ContractModel):
     timestamp: AwareDatetime
     end_timestamp: AwareDatetime | None = None
     value: NonNegativeFloat | None
+    peak_kw: NonNegativeFloat | None = None
+    peak_kva: NonNegativeFloat | None = None
     is_estimated: StrictBool = False
     is_outlier: StrictBool = False
 
@@ -52,12 +70,35 @@ class TransformationRecord(ContractModel):
     affected_rows: NonNegativeInt = 0
 
 
+class ZeroDropoutSpan(ContractModel):
+    """Contiguous zero-consumption span with deterministic dropout classification."""
+
+    span_start: StrictDate
+    span_end: StrictDate
+    zero_days: PositiveInt
+    classification: ZeroDropoutClassification
+    converted_to_null: StrictBool
+    evidence: StrictNonEmptyStr
+
+    @model_validator(mode="after")
+    def _validate_span(self) -> ZeroDropoutSpan:
+        if self.span_end < self.span_start:
+            raise ValueError("span_end must be greater than or equal to span_start.")
+        span_days = (self.span_end - self.span_start).days + 1
+        if self.zero_days > span_days:
+            raise ValueError(
+                f"zero_days ({self.zero_days}) cannot exceed calendar span ({span_days})."
+            )
+        return self
+
+
 class DateGap(ContractModel):
     """Contiguous missing-data date range within a meter series."""
 
     gap_start: StrictDate
     gap_end: StrictDate
     missing_days: PositiveInt
+    reason: DateGapReason = "explicit_missing"
 
     @model_validator(mode="after")
     def _validate_gap(self) -> DateGap:
@@ -83,8 +124,11 @@ class DataSufficiencyReport(ContractModel):
     reasons: tuple[StrictNonEmptyStr, ...] = ()
     missing_calendar_months: tuple[YearMonthStr, ...] = ()
     date_gaps: tuple[DateGap, ...] = ()
+    zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = ()
     observed_billing_periods: NonNegativeInt | None = None
     min_required_billing_periods: PositiveInt | None = None
+    observed_hours: NonNegativeInt | None = None
+    min_required_hours: PositiveInt | None = None
     remediation_guidance: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
@@ -122,8 +166,12 @@ class MeterSeries(ContractModel):
     series_id: StrictNonEmptyStr
     site_id: StrictNonEmptyStr
     fuel_type: FuelType
+    meter_scope: MeterScope = "whole_building"
     granularity: Granularity
     unit: EnergyUnit
+    source_unit: EnergyUnit | None = None
+    hhv_factor_kwh_per_unit: PositiveFloat | None = None
+    hhv_region: StrictNonEmptyStr | None = None
     source_timezone: StrictNonEmptyStr = "UTC"
     points: tuple[MeterPoint, ...] = Field(min_length=1)
     audit_trail: tuple[TransformationRecord, ...] = ()
@@ -145,6 +193,11 @@ class MeterProfile(ContractModel):
     detected_columns: tuple[StrictNonEmptyStr, ...] = Field(min_length=1)
     mapped_timestamp_column: StrictNonEmptyStr
     mapped_value_column: StrictNonEmptyStr
+    peak_kw_column: StrictNonEmptyStr | None = None
+    peak_kva_column: StrictNonEmptyStr | None = None
+    detected_peak_kw: NonNegativeFloat | None = None
+    detected_peak_kva: NonNegativeFloat | None = None
+    meter_scope: MeterScope = "whole_building"
     detected_unit: EnergyUnit
     granularity: Granularity
     date_start: StrictDate
@@ -152,6 +205,7 @@ class MeterProfile(ContractModel):
     total_intervals: PositiveInt
     missing_interval_count: NonNegativeInt
     outlier_timestamps: tuple[AwareDatetime, ...] = ()
+    zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = ()
     sufficiency: DataSufficiencyReport
     audit_trail: tuple[TransformationRecord, ...] = ()
     normalized_series: MeterSeries | None = None

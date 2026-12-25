@@ -1,0 +1,81 @@
+{
+  "additionalProperties": false,
+  "description": "Auditable manual Non-Routine Adjustment (NRA) site-event log entry.",
+  "properties": {
+    "category": {
+      "enum": [
+        "occupancy_change",
+        "schedule_change",
+        "equipment_addition",
+        "equipment_removal",
+        "floor_area_change",
+        "weather_anomaly",
+        "other"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "description": {
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+    },
+    "end_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "End Date"
+    },
+    "entry_id": {
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "estimated_impact_note": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Estimated Impact Note"
+    },
+    "event_date": {
+      "format": "date",
+      "title": "Event Date",
+      "type": "string"
+    },
+    "reported_by": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reported By"
+    }
+  },
+  "required": [
+    "entry_id",
+    "event_date",
+    "category",
+    "description"
+  ],
+  "title": "ManualNraEntry",
+  "type": "object"
+}
