@@ -29,6 +29,7 @@ from contracts import (
 from modules.mv_engine._data_prep import (
     build_billing_dataframe,
     build_daily_dataframe,
+    build_hourly_dataframe,
     format_eemeter_warning,
     resolve_timezone,
 )
@@ -52,6 +53,8 @@ def _classify_severity(abs_z: float) -> NreSeverity:
 
 
 def _default_min_segment_size(granularity: Granularity) -> int:
+    if granularity == Granularity.HOURLY:
+        return 168
     return 14 if granularity == Granularity.DAILY else 2
 
 
@@ -151,7 +154,16 @@ def detect_nre(request: DetectNreInput) -> DetectNreOutput:
         tz = resolve_timezone(model_tz_name)
         is_electricity = request.post_meter_series.fuel_type == FuelType.ELECTRICITY
 
-        if artifact.model_type == ModelType.CALTRACK_DAILY:
+        if artifact.model_type == ModelType.HOURLY_NON_SOLAR:
+            df, _, _ = build_hourly_dataframe(
+                request.post_meter_series,
+                request.post_weather_series,
+                None,
+                None,
+                tz,
+            )
+            reporting_data = runtime.HourlyReportingData(df, is_electricity_data=is_electricity)
+        elif artifact.model_type == ModelType.CALTRACK_DAILY:
             df, _, _ = build_daily_dataframe(
                 request.post_meter_series,
                 request.post_weather_series,
@@ -247,7 +259,13 @@ def detect_nre(request: DetectNreInput) -> DetectNreOutput:
         boundaries = [0, *interior_bkps, n_obs]
         change_points: list[NreChangePoint] = []
         unit_label = artifact.unit.value
-        period_label = "day" if artifact.granularity == Granularity.DAILY else "billing period"
+        period_label = (
+            "hour"
+            if artifact.granularity == Granularity.HOURLY
+            else "day"
+            if artifact.granularity == Granularity.DAILY
+            else "billing period"
+        )
 
         # Scale z-scores against uncontaminated pre-retrofit baseline RMSE (rmse_adj)
         # when available, so sustained regime shifts do not inflate MAD and mask severity.

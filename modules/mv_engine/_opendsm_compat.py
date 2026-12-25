@@ -33,6 +33,10 @@ class OpenDSMRuntime:
     BillingModel: Any
     BillingBaselineData: Any
     BillingReportingData: Any
+    HourlyModel: Any
+    HourlyBaselineData: Any
+    HourlyReportingData: Any
+    HourlyNonSolarSettings: Any
     BaselineMetrics: Any
     ReportingMetrics: Any
     ModelChoice: Any
@@ -132,6 +136,12 @@ def load_opendsm_runtime() -> OpenDSMRuntime:
         DailyModel,
         DailyReportingData,
     )
+    from opendsm.eemeter.models.hourly import (  # type: ignore[import-untyped]
+        HourlyBaselineData,
+        HourlyModel,
+        HourlyNonSolarSettings,
+        HourlyReportingData,
+    )
 
     _RUNTIME_CACHE = OpenDSMRuntime(
         opendsm_version=str(opendsm.__version__),
@@ -141,6 +151,10 @@ def load_opendsm_runtime() -> OpenDSMRuntime:
         BillingModel=BillingModel,
         BillingBaselineData=BillingBaselineData,
         BillingReportingData=BillingReportingData,
+        HourlyModel=HourlyModel,
+        HourlyBaselineData=HourlyBaselineData,
+        HourlyReportingData=HourlyReportingData,
+        HourlyNonSolarSettings=HourlyNonSolarSettings,
         BaselineMetrics=BaselineMetrics,
         ReportingMetrics=ReportingMetrics,
         ModelChoice=ModelChoice,

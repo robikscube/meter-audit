@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import calendar
 import math
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,6 +27,7 @@ from contracts import (
 
 DEFAULT_MIN_BASELINE_DAYS = 329
 DEFAULT_MIN_BILLING_PERIODS = 12
+DEFAULT_MAX_MISSING_PCT = 10.0
 
 
 def celsius_to_fahrenheit(temp_c: float) -> float:
@@ -156,6 +157,82 @@ def build_daily_dataframe(
     total_days = len(daily_index)
     missing_obs = int(df["observed"].isna().sum())
     return df, total_days, missing_obs
+
+
+def _make_hourly_index(start: date, end_inclusive: date, tz: ZoneInfo) -> pd.DatetimeIndex:
+    start_local = pd.Timestamp(year=start.year, month=start.month, day=start.day, hour=0, tz=tz)
+    end_local = pd.Timestamp(
+        year=end_inclusive.year,
+        month=end_inclusive.month,
+        day=end_inclusive.day,
+        hour=23,
+        tz=tz,
+    )
+    utc_range = pd.date_range(
+        start=start_local.tz_convert("UTC"),
+        end=end_local.tz_convert("UTC"),
+        freq="h",
+        tz="UTC",
+    )
+    return utc_range.tz_convert(tz)
+
+
+def build_hourly_dataframe(
+    meter: MeterSeries,
+    weather: WeatherSeries,
+    window_start: date | None,
+    window_end: date | None,
+    tz: ZoneInfo,
+) -> tuple[pd.DataFrame, int, int]:
+    """Build an hourly ``freq='h'`` tz-aware DataFrame with ``observed`` and ``temperature`` (degF).
+
+    Constructs the continuous hourly grid in UTC before converting to ``tz`` so DST
+    transitions never drop or crash on ambiguous/nonexistent local wall-clock times.
+    Returns ``(df, total_expected_hours, missing_observed_hours)``.
+    """
+    selected_meter = _select_meter_points(meter, window_start, window_end, tz)
+    if not selected_meter:
+        raise ValueError("No hourly meter points fall within the requested date window.")
+
+    if window_start is not None and window_end is not None:
+        start, end, end_exclusive = slice_window_bounds(window_start, window_end)
+        end_inclusive = end - timedelta(days=1) if end_exclusive else end
+    else:
+        start = selected_meter[0][0]
+        end_inclusive = selected_meter[-1][0]
+
+    if end_inclusive < start:
+        raise ValueError("Requested hourly date window is empty after boundary alignment.")
+
+    hourly_index = _make_hourly_index(start, end_inclusive, tz)
+
+    observed_by_utc: dict[Any, float] = {}
+    for _, point in selected_meter:
+        if point.value is not None:
+            key = point.timestamp.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+            observed_by_utc[key] = float(point.value)
+
+    temp_by_utc: dict[Any, float] = {}
+    for wp in weather.points:
+        if wp.temperature_c is not None:
+            key = wp.timestamp.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+            temp_by_utc[key] = celsius_to_fahrenheit(float(wp.temperature_c))
+
+    observed_vals = [
+        observed_by_utc.get(ts.tz_convert("UTC").to_pydatetime(), np.nan) for ts in hourly_index
+    ]
+    temp_vals = [
+        temp_by_utc.get(ts.tz_convert("UTC").to_pydatetime(), np.nan) for ts in hourly_index
+    ]
+
+    df = pd.DataFrame(
+        {"observed": observed_vals, "temperature": temp_vals},
+        index=hourly_index,
+        dtype="float64",
+    )
+    total_hours = len(hourly_index)
+    missing_obs = int(df["observed"].isna().sum())
+    return df, total_hours, missing_obs
 
 
 def _infer_billing_period_end(
@@ -331,16 +408,29 @@ def compute_missing_calendar_months(
 def build_remediation_guidance(
     *,
     is_billing: bool,
+    is_hourly: bool = False,
     observed_days: int,
     min_required_days: int,
     observed_billing_periods: int | None,
     min_required_billing_periods: int | None,
+    observed_hours: int | None = None,
+    min_required_hours: int | None = None,
     missing_calendar_months: tuple[str, ...],
     date_gaps: tuple[DateGap, ...],
 ) -> str:
     """Build plain-English remediation instructions for insufficient baseline data."""
     parts: list[str] = []
-    if (
+    if is_hourly and observed_hours is not None and min_required_hours is not None:
+        shortfall = max(0, min_required_hours - observed_hours)
+        hour_msg = (
+            f"Observed {observed_hours} of {min_required_hours} required valid hourly readings"
+        )
+        if shortfall > 0:
+            hour_msg += f" (add at least {shortfall} more valid hour(s))."
+        else:
+            hour_msg += "."
+        parts.append(hour_msg)
+    elif (
         is_billing
         and observed_billing_periods is not None
         and min_required_billing_periods is not None
@@ -396,10 +486,11 @@ def build_sufficiency_report(
     total_intervals: int,
     missing_intervals: int,
     is_billing: bool = False,
+    is_hourly: bool = False,
     window_start: date | None = None,
     window_end: date | None = None,
 ) -> DataSufficiencyReport:
-    """Construct a frozen ``DataSufficiencyReport`` with V2 actionable gap diagnostics."""
+    """Construct a frozen ``DataSufficiencyReport`` with V2/V2.1 actionable gap diagnostics."""
     min_days = int(getattr(data_obj.settings.sufficiency, "min_baseline_length", 329))
     min_days = max(1, min_days)
     df = data_obj.df
@@ -408,10 +499,33 @@ def build_sufficiency_report(
     missing_pct = (missing_count / total_intervals) * 100.0 if total_intervals > 0 else 0.0
     missing_pct = min(100.0, max(0.0, missing_pct))
 
-    if is_billing:
+    observed_hours: int | None = None
+    min_required_hours: int | None = None
+    extra_disq_reasons: list[str] = []
+
+    if is_hourly:
+        observed_hours = max(0, total_intervals - missing_count)
+        min_required_hours = max(1, min_days * 24)
+        if df is not None and len(df) > 0:
+            valid_mask = np.isfinite(df["observed"].to_numpy(dtype=float))
+            observed_days = len({ts.date() for ts in df.index[valid_mask]})
+        else:
+            observed_days = 0
+        observed_billing_periods: int | None = None
+        min_required_billing_periods: int | None = None
+        if missing_pct > DEFAULT_MAX_MISSING_PCT:
+            extra_disq_reasons.append(
+                f"Hourly missing interval coverage ({missing_pct:.2f}%) exceeds "
+                f"maximum allowed {DEFAULT_MAX_MISSING_PCT:.1f}% (< 90% coverage)."
+            )
+        if observed_hours < min_required_hours:
+            extra_disq_reasons.append(
+                f"Insufficient valid hourly readings ({observed_hours} < {min_required_hours})."
+            )
+    elif is_billing:
         observed_days = int(len(df)) if df is not None else 0
-        observed_billing_periods: int | None = max(0, total_intervals - missing_count)
-        min_required_billing_periods: int | None = DEFAULT_MIN_BILLING_PERIODS
+        observed_billing_periods = max(0, total_intervals - missing_count)
+        min_required_billing_periods = DEFAULT_MIN_BILLING_PERIODS
     else:
         observed_days = max(0, total_intervals - missing_count)
         observed_billing_periods = None
@@ -419,10 +533,10 @@ def build_sufficiency_report(
 
     disqualifications = list(getattr(data_obj, "disqualification", []) or [])
     warnings = list(getattr(data_obj, "warnings", []) or [])
-    passed = not disqualifications
+    passed = (not disqualifications) and (not extra_disq_reasons)
 
     date_gaps: tuple[DateGap, ...] = ()
-    if not is_billing and df is not None and len(df) > 0:
+    if (is_hourly or not is_billing) and df is not None and len(df) > 0:
         missing_mask = ~np.isfinite(df["observed"].to_numpy(dtype=float))
         missing_dates = [ts.date() for ts in df.index[missing_mask]]
         date_gaps = compute_date_gaps(missing_dates)
@@ -438,13 +552,18 @@ def build_sufficiency_report(
     )
 
     if not passed:
-        reasons = tuple(format_eemeter_warning(w) for w in disqualifications)
+        reasons = tuple(
+            [format_eemeter_warning(w) for w in disqualifications] + extra_disq_reasons
+        )
         guidance = build_remediation_guidance(
             is_billing=is_billing,
+            is_hourly=is_hourly,
             observed_days=observed_days,
             min_required_days=min_days,
             observed_billing_periods=observed_billing_periods,
             min_required_billing_periods=min_required_billing_periods,
+            observed_hours=observed_hours,
+            min_required_hours=min_required_hours,
             missing_calendar_months=missing_calendar_months,
             date_gaps=date_gaps,
         )
@@ -460,6 +579,8 @@ def build_sufficiency_report(
             date_gaps=date_gaps,
             observed_billing_periods=observed_billing_periods,
             min_required_billing_periods=min_required_billing_periods,
+            observed_hours=observed_hours,
+            min_required_hours=min_required_hours,
             remediation_guidance=guidance,
         )
 
@@ -477,6 +598,8 @@ def build_sufficiency_report(
         date_gaps=date_gaps,
         observed_billing_periods=observed_billing_periods,
         min_required_billing_periods=min_required_billing_periods,
+        observed_hours=observed_hours,
+        min_required_hours=min_required_hours,
     )
 
 
@@ -514,6 +637,42 @@ def extract_model_parameters(model: Any) -> tuple[str, dict[str, float | str | b
         params[f"{prefix}f_unc"] = _sanitize_param(sub.f_unc)
 
     return selected_model_name, params
+
+
+def extract_hourly_model_parameters(model: Any) -> tuple[str, dict[str, float | str | bool | None]]:
+    """Extract ``(selected_model_name, parameters)`` from a fitted ``opendsm`` ``HourlyModel``."""
+    settings = getattr(model, "settings", None)
+    base_model = getattr(getattr(settings, "base_model", None), "value", None)
+    scaling = getattr(getattr(settings, "scaling_method", None), "value", None)
+    train_features = list(getattr(model, "_ts_features", []) or [])
+    temporal_df = getattr(model, "_df_temporal_clusters", None)
+    n_clusters = (
+        int(temporal_df["temporal_cluster"].nunique())
+        if temporal_df is not None and "temporal_cluster" in temporal_df.columns
+        else None
+    )
+    bin_edges = getattr(model, "_T_bin_edges", None)
+    n_temp_bins = max(0, len(bin_edges) - 1) if bin_edges is not None else None
+    inner_model = getattr(model, "_model", None)
+    coef = getattr(inner_model, "coef_", None)
+    intercept = getattr(inner_model, "intercept_", None)
+    metrics = getattr(model, "baseline_metrics", None)
+    num_params = getattr(metrics, "num_model_params", None)
+
+    params: dict[str, float | str | bool | None] = {
+        "base_model": str(base_model) if base_model is not None else None,
+        "scaling_method": str(scaling) if scaling is not None else None,
+        "train_features": ",".join(str(f) for f in train_features),
+        "n_features": float(len(coef)) if coef is not None else None,
+        "n_temporal_clusters": float(n_clusters) if n_clusters is not None else None,
+        "n_temperature_bins": float(n_temp_bins) if n_temp_bins is not None else None,
+        "num_model_params": _sanitize_param(num_params),
+        "intercept": _sanitize_param(float(np.asarray(intercept).ravel()[0]))
+        if intercept is not None
+        else None,
+        "uncertainty_alpha": _sanitize_param(getattr(settings, "uncertainty_alpha", None)),
+    }
+    return "hourly_non_solar", params
 
 
 def calendar_month_bounds(year: int, month: int) -> tuple[date, date]:
