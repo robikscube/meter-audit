@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import math
 import re
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,11 +15,14 @@ from pydantic import ValidationError
 
 from contracts import (
     EnergyUnit,
+    FuelType,
     MeterProfile,
+    MeterScope,
     MeterSeries,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
     ToolStatus,
+    WeatherSeries,
 )
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import (
@@ -36,6 +42,10 @@ from modules.ingestion.timestamps import (
 from modules.ingestion.units import parse_and_normalize_values
 
 _ESTIMATED_TOKENS = frozenset({"est", "estimated", "e", "true", "yes", "1", "estimate"})
+_MAX_INLINE_BYTES = 50 * 1024 * 1024  # 50 MiB decoded cap
+_MISSING_DEMAND_SENTINELS = frozenset(
+    {"", "n/a", "na", "null", "none", "nan", "-", "--", "---", "#n/a", "missing"}
+)
 
 
 def _slugify(value: str) -> str:
@@ -105,6 +115,64 @@ def _extract_estimated_flags(values: Sequence[Any]) -> list[bool]:
     return flags
 
 
+def _parse_optional_numeric_series(values: Sequence[Any]) -> list[float | None]:
+    parsed: list[float | None] = []
+    for raw in values:
+        if raw is None or isinstance(raw, bool):
+            parsed.append(None)
+            continue
+        if isinstance(raw, (int, float)):
+            fv = float(raw)
+            parsed.append(fv if math.isfinite(fv) and fv >= 0.0 else None)
+            continue
+        text = str(raw).replace(",", "").strip()
+        if not text or text.lower() in _MISSING_DEMAND_SENTINELS:
+            parsed.append(None)
+            continue
+        # Strip trailing unit label like "24.5 kW" or "30 kVA"
+        cleaned = re.sub(r"\s*(?:kva|kw)\s*$", "", text, flags=re.IGNORECASE).strip()
+        try:
+            fv = float(cleaned)
+        except ValueError:
+            parsed.append(None)
+            continue
+        parsed.append(fv if math.isfinite(fv) and fv >= 0.0 else None)
+    return parsed
+
+
+def _extract_companion_rows(
+    df: Any,
+    available_columns: Sequence[str],
+    companion_value_columns: Sequence[str] | None,
+) -> list[tuple[tuple[str, float | None], ...]] | None:
+    if not companion_value_columns:
+        return None
+    resolved_cols: list[str] = []
+    for requested in companion_value_columns:
+        if requested in available_columns:
+            resolved_cols.append(requested)
+        else:
+            match = next(
+                (c for c in available_columns if c.strip().lower() == requested.strip().lower()),
+                None,
+            )
+            if match is None:
+                raise SchemaMappingError(
+                    f"Companion column '{requested}' not found. "
+                    f"Available columns: {list(available_columns)}."
+                )
+            resolved_cols.append(match)
+
+    parsed_by_col = {
+        col: _parse_optional_numeric_series(df[col].tolist()) for col in resolved_cols
+    }
+    row_count = len(df)
+    return [
+        tuple((col, parsed_by_col[col][idx]) for col in resolved_cols)
+        for idx in range(row_count)
+    ]
+
+
 def profile_meter_file(
     file_path: str | Path,
     column_hints: Mapping[str, str] | None = None,
@@ -113,31 +181,48 @@ def profile_meter_file(
     series_id: str | None = None,
     source_timezone: str | None = None,
     target_unit: EnergyUnit | None = None,
+    fuel_type: FuelType | str | None = None,
+    meter_scope: MeterScope = "whole_building",
+    country_code: str | None = None,
+    region_code: str | None = None,
+    weather_series: WeatherSeries | None = None,
+    companion_value_columns: Sequence[str] | None = None,
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
+    display_file_path: str | None = None,
 ) -> MeterProfile:
-    """Profile, clean, and normalize a raw CSV/Excel/PDF meter file into a frozen MeterProfile."""
+    """Profile, clean, and normalize a raw CSV/Excel/PDF/Green Button XML meter file."""
     hints = column_hints or {}
     path = Path(file_path)
     audit = AuditTrailBuilder()
 
-    # 1. Load raw CSV/Excel/PDF table
+    resolved_fuel_hint: FuelType | str | None = (
+        fuel_type if fuel_type is not None else hints.get("fuel_type")
+    )
+
+    # 1. Load raw CSV/Excel/PDF/ESPI XML table
     raw_table = load_raw_table(
         path,
         sheet_name=hints.get("sheet_name"),
+        fuel_type=resolved_fuel_hint,
         vlm_extractor=vlm_extractor,
         audit=audit,
     )
 
-    # 2. Map headers to canonical roles
+    # 2. Map headers to canonical roles (including optional peak_kw / peak_kva)
     mapping = map_columns(raw_table.detected_columns, hints, audit=audit)
 
-    # 3. Parse & unit-normalize values (with mixed-unit row support)
+    # 3. Parse & unit-normalize values (with mixed-unit & regional HHV support)
     unit_col_vals = raw_table.df[mapping.unit_col].tolist() if mapping.unit_col else None
     resolved_target = _parse_target_unit_hint(target_unit, hints.get("target_unit"))
     hhv_override = _parse_optional_float_hint(hints.get("hhv_kwh_per_m3"), "hhv_kwh_per_m3")
     therm_override = _parse_optional_float_hint(hints.get("therm_factor"), "therm_factor")
+    effective_fuel_hint = (
+        resolved_fuel_hint
+        if resolved_fuel_hint is not None
+        else raw_table.inferred_fuel_type
+    )
 
     values_result = parse_and_normalize_values(
         raw_table.df[mapping.value_col].tolist(),
@@ -146,10 +231,27 @@ def profile_meter_file(
         header_unit_hint=mapping.header_unit_hint,
         target_unit=resolved_target,
         value_header=mapping.value_col,
-        fuel_type_hint=hints.get("fuel_type"),
+        fuel_type_hint=effective_fuel_hint,
         hhv_kwh_per_m3=hhv_override,
         therm_factor=therm_override,
+        country_code=country_code or hints.get("country_code"),
+        region_code=region_code or hints.get("region_code"),
         audit=audit,
+    )
+
+    # 3b. Extract optional billed peak demand (kW / kVA) and companion channels
+    peak_kw_vals = (
+        _parse_optional_numeric_series(raw_table.df[mapping.peak_kw_col].tolist())
+        if mapping.peak_kw_col is not None
+        else None
+    )
+    peak_kva_vals = (
+        _parse_optional_numeric_series(raw_table.df[mapping.peak_kva_col].tolist())
+        if mapping.peak_kva_col is not None
+        else None
+    )
+    companion_rows = _extract_companion_rows(
+        raw_table.df, raw_table.detected_columns, companion_value_columns
     )
 
     # 4. Parse timestamps, normalize timezone/DST to UTC, deduplicate, detect granularity
@@ -171,6 +273,9 @@ def profile_meter_file(
         values_result.values,
         raw_end_timestamps=raw_ends,
         estimated_flags=est_flags,
+        peak_kw_values=peak_kw_vals,
+        peak_kva_values=peak_kva_vals,
+        companion_row_values=companion_rows,
         timestamp_field=mapping.timestamp_col,
         end_timestamp_field=mapping.end_timestamp_col or "end_timestamp",
         source_timezone=resolved_tz,
@@ -181,18 +286,47 @@ def profile_meter_file(
         audit=audit,
     )
 
-    # 5. Flag gaps, negatives, statistical outliers, flatlines & evaluate sufficiency
+    # 5. Flag gaps, zero-dropouts, negatives, outliers, flatlines & evaluate sufficiency
     quality = assess_quality_and_sufficiency(
         ts_result.rows,
         ts_result.granularity,
+        fuel_type=values_result.fuel_type,
+        meter_scope=meter_scope,
+        weather_series=weather_series,
         conflict_timestamps=ts_result.conflict_timestamps,
         used_default_hhv_assumption=values_result.used_default_hhv_assumption,
         min_required_days=min_required_days,
         audit=audit,
     )
 
-    # 6. Build immutable, validated contracts
-    stem = _slugify(path.stem)
+    # 6. Summarize detected peak demand (explicit billed maxima only — never estimated)
+    non_null_kw = [p.peak_kw for p in quality.points if p.peak_kw is not None]
+    non_null_kva = [p.peak_kva for p in quality.points if p.peak_kva is not None]
+    detected_peak_kw = max(non_null_kw) if non_null_kw else None
+    detected_peak_kva = max(non_null_kva) if non_null_kva else None
+
+    if detected_peak_kw is not None:
+        audit.record(
+            "peak_demand_extraction",
+            f"Extracted explicit billed peak demand peak_kw max={detected_peak_kw:.4g} kW "
+            f"from '{mapping.peak_kw_col}'.",
+            source_field=mapping.peak_kw_col,
+            target_field="peak_kw",
+            affected_rows=len(non_null_kw),
+        )
+    if detected_peak_kva is not None:
+        audit.record(
+            "peak_demand_extraction",
+            f"Extracted explicit billed apparent demand peak_kva max={detected_peak_kva:.4g} kVA "
+            f"from '{mapping.peak_kva_col}'.",
+            source_field=mapping.peak_kva_col,
+            target_field="peak_kva",
+            affected_rows=len(non_null_kva),
+        )
+
+    # 7. Build immutable, validated contracts
+    effective_display_path = display_file_path if display_file_path is not None else str(path)
+    stem = _slugify(Path(effective_display_path).stem)
     final_site_id = site_id or hints.get("site_id") or f"site-{stem}"
     final_series_id = series_id or hints.get("series_id") or f"series-{stem}"
     audit_trail = audit.build()
@@ -201,18 +335,27 @@ def profile_meter_file(
         series_id=final_series_id,
         site_id=final_site_id,
         fuel_type=values_result.fuel_type,
+        meter_scope=meter_scope,
         granularity=ts_result.granularity,
         unit=values_result.target_unit,
+        source_unit=values_result.detected_unit,
+        hhv_factor_kwh_per_unit=values_result.hhv_factor_kwh_per_unit,
+        hhv_region=values_result.hhv_region,
         source_timezone=ts_result.source_timezone,
         points=quality.points,
         audit_trail=audit_trail,
     )
 
     return MeterProfile(
-        file_path=str(path),
+        file_path=effective_display_path,
         detected_columns=raw_table.detected_columns,
         mapped_timestamp_column=mapping.timestamp_col,
         mapped_value_column=mapping.value_col,
+        peak_kw_column=mapping.peak_kw_col,
+        peak_kva_column=mapping.peak_kva_col,
+        detected_peak_kw=detected_peak_kw,
+        detected_peak_kva=detected_peak_kva,
+        meter_scope=meter_scope,
         detected_unit=values_result.detected_unit,
         granularity=ts_result.granularity,
         date_start=quality.date_start,
@@ -220,6 +363,7 @@ def profile_meter_file(
         total_intervals=quality.total_intervals,
         missing_interval_count=quality.missing_interval_count,
         outlier_timestamps=quality.outlier_timestamps,
+        zero_dropout_spans=quality.zero_dropout_spans,
         sufficiency=quality.sufficiency,
         audit_trail=audit_trail,
         normalized_series=normalized_series,
@@ -234,11 +378,17 @@ def clean_meter_file(
     series_id: str | None = None,
     source_timezone: str | None = None,
     target_unit: EnergyUnit | None = None,
+    fuel_type: FuelType | str | None = None,
+    meter_scope: MeterScope = "whole_building",
+    country_code: str | None = None,
+    region_code: str | None = None,
+    weather_series: WeatherSeries | None = None,
+    companion_value_columns: Sequence[str] | None = None,
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
 ) -> MeterSeries:
-    """Clean and normalize a raw CSV/Excel/PDF meter file directly into a frozen MeterSeries."""
+    """Clean and normalize a raw meter file directly into a frozen MeterSeries."""
     profile = profile_meter_file(
         file_path,
         column_hints=column_hints,
@@ -246,6 +396,12 @@ def clean_meter_file(
         series_id=series_id,
         source_timezone=source_timezone,
         target_unit=target_unit,
+        fuel_type=fuel_type,
+        meter_scope=meter_scope,
+        country_code=country_code,
+        region_code=region_code,
+        weather_series=weather_series,
+        companion_value_columns=companion_value_columns,
         min_required_days=min_required_days,
         duplicate_conflict_policy=duplicate_conflict_policy,
         vlm_extractor=vlm_extractor,
@@ -254,18 +410,64 @@ def clean_meter_file(
     return profile.normalized_series
 
 
+def _decode_inline_upload(inline_b64: str, filename: str) -> tuple[bytes, str]:
+    safe_name = Path(filename).name.strip()
+    if not safe_name or safe_name in {".", ".."}:
+        raise FileLoadError(f"Invalid inline upload filename: {filename!r}")
+    try:
+        decoded = base64.b64decode(inline_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise FileLoadError(f"Invalid base64 payload in inline_content_base64: {exc}") from exc
+    if not decoded:
+        raise FileLoadError("Decoded inline_content_base64 payload is empty.")
+    if len(decoded) > _MAX_INLINE_BYTES:
+        raise FileLoadError(
+            f"Decoded inline payload ({len(decoded)} bytes) exceeds maximum allowed size "
+            f"({_MAX_INLINE_BYTES} bytes)."
+        )
+    return decoded, safe_name
+
+
 def profile_meter_file_tool(
     request: ProfileMeterFileInput,
     *,
     vlm_extractor: VlmPageExtractor | None = None,
 ) -> ProfileMeterFileOutput:
-    """Execute `profile_meter_file` conforming to the MCP tool contract envelope."""
+    """Execute `profile_meter_file` conforming to the v2.1 MCP tool contract envelope."""
     try:
-        profile = profile_meter_file(
-            request.file_path,
-            column_hints=request.column_hints,
-            vlm_extractor=vlm_extractor,
-        )
+        if request.file_path is not None:
+            profile = profile_meter_file(
+                request.file_path,
+                column_hints=request.column_hints,
+                fuel_type=request.fuel_type,
+                meter_scope=request.meter_scope,
+                country_code=request.country_code,
+                region_code=request.region_code,
+                weather_series=request.weather_series,
+                companion_value_columns=request.companion_value_columns,
+                vlm_extractor=vlm_extractor,
+            )
+        else:
+            assert request.inline_content_base64 is not None
+            assert request.filename is not None
+            raw_bytes, safe_name = _decode_inline_upload(
+                request.inline_content_base64, request.filename
+            )
+            with tempfile.TemporaryDirectory(prefix="meter_audit_") as tmp_dir:
+                tmp_path = Path(tmp_dir) / safe_name
+                tmp_path.write_bytes(raw_bytes)
+                profile = profile_meter_file(
+                    tmp_path,
+                    column_hints=request.column_hints,
+                    fuel_type=request.fuel_type,
+                    meter_scope=request.meter_scope,
+                    country_code=request.country_code,
+                    region_code=request.region_code,
+                    weather_series=request.weather_series,
+                    companion_value_columns=request.companion_value_columns,
+                    vlm_extractor=vlm_extractor,
+                    display_file_path=safe_name,
+                )
     except (
         SchemaMappingError,
         TimestampNormalizationError,

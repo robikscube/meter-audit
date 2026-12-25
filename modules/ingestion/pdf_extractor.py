@@ -70,6 +70,10 @@ _SUMMARY_USAGE_RE = re.compile(
 _PEAK_KW_RE = re.compile(
     rf"(?i)(?:peak|max(?:imum)?|billed)?\s*demand\s*[:\-]?\s*(?P<kw>{_NUM_TOKEN})\s*kW\b"
 )
+_PEAK_KVA_RE = re.compile(
+    rf"(?i)(?:(?:peak|max(?:imum)?|billed)?\s*demand\s*[:\-]?\s*(?P<kva1>{_NUM_TOKEN})\s*kVA\b"
+    rf"|(?:peak|max(?:imum)?|billed)\s*kVA\s*[:\-]?\s*(?P<kva2>{_NUM_TOKEN})\b)"
+)
 _COST_RE = re.compile(
     rf"(?i)(?:total\s+(?:amount\s+due|charges?|cost|bill)|amount\s+due|cost)\s*[:\-]?\s*"
     rf"\$?\s*(?P<cost>{_NUM_TOKEN})"
@@ -107,6 +111,7 @@ class ExtractedBillRow(BaseModel):
     usage_value: float | None = None
     unit: str | None = None
     peak_kw: float | None = None
+    peak_kva: float | None = None
     total_cost: float | None = None
     provider_name: str | None = None
     account_number_redacted: str | None = None
@@ -115,7 +120,7 @@ class ExtractedBillRow(BaseModel):
     raw_excerpt: str | None = None
     needs_human_review: bool = False
 
-    @field_validator("usage_value", "peak_kw", "total_cost")
+    @field_validator("usage_value", "peak_kw", "peak_kva", "total_cost")
     @classmethod
     def _validate_finite(cls, value: float | None) -> float | None:
         if value is not None and not math.isfinite(value):
@@ -250,7 +255,14 @@ def _find_table_column_indices(headers: Sequence[str]) -> dict[str, int] | None:
             indices.setdefault("service_end", idx)
         elif "date" in h or "month" in h or "period" in h:
             indices.setdefault("bill_date", idx)
-        elif ("peak" in h or "demand" in h) and "kw" in h and "kwh" not in h:
+        elif ("peak" in h or "demand" in h or "billed" in h) and "kva" in h and "kvah" not in h:
+            indices.setdefault("peak_kva", idx)
+        elif (
+            ("peak" in h or "demand" in h or "billed" in h)
+            and "kw" in h
+            and "kwh" not in h
+            and "kva" not in h
+        ):
             indices.setdefault("peak_kw", idx)
         elif any(tok in h for tok in ("cost", "charge", "amount", "$", "usd", "cad")):
             indices.setdefault("total_cost", idx)
@@ -358,6 +370,11 @@ def _extract_rows_from_tables(
                 if "peak_kw" in col_map and col_map["peak_kw"] < len(cells)
                 else None
             )
+            peak_kva = (
+                _parse_float(cells[col_map["peak_kva"]])
+                if "peak_kva" in col_map and col_map["peak_kva"] < len(cells)
+                else None
+            )
             total_cost = (
                 _parse_float(cells[col_map["total_cost"]])
                 if "total_cost" in col_map and col_map["total_cost"] < len(cells)
@@ -373,6 +390,7 @@ def _extract_rows_from_tables(
                     usage_value=usage_val,
                     unit=row_unit,
                     peak_kw=peak_kw,
+                    peak_kva=peak_kva,
                     total_cost=total_cost,
                     provider_name=provider_name,
                     account_number_redacted=account_redacted,
@@ -383,6 +401,14 @@ def _extract_rows_from_tables(
                 )
             )
     return extracted
+
+
+def _extract_peak_kva(text: str) -> float | None:
+    match = _PEAK_KVA_RE.search(text)
+    if not match:
+        return None
+    raw = match.group("kva1") or match.group("kva2")
+    return _parse_float(raw)
 
 
 def _extract_rows_from_text(
@@ -413,6 +439,7 @@ def _extract_rows_from_text(
                     usage_value=usage_val,
                     unit=period_m.group("unit"),
                     peak_kw=_parse_float(kw_m.group("kw")) if kw_m else None,
+                    peak_kva=_extract_peak_kva(stripped),
                     total_cost=_parse_float(cost_m.group("cost")) if cost_m else None,
                     provider_name=provider_name,
                     account_number_redacted=account_redacted,
@@ -437,6 +464,7 @@ def _extract_rows_from_text(
                     usage_value=usage_val,
                     unit=single_m.group("unit"),
                     peak_kw=_parse_float(kw_m.group("kw")) if kw_m else None,
+                    peak_kva=_extract_peak_kva(stripped),
                     total_cost=_parse_float(cost_m.group("cost")) if cost_m else None,
                     provider_name=provider_name,
                     account_number_redacted=account_redacted,
@@ -466,6 +494,7 @@ def _extract_rows_from_text(
                     usage_value=usage_val,
                     unit=sum_usage.group("unit"),
                     peak_kw=_parse_float(kw_m.group("kw")) if kw_m else None,
+                    peak_kva=_extract_peak_kva(redacted_text),
                     total_cost=_parse_float(cost_m.group("cost")) if cost_m else None,
                     provider_name=provider_name,
                     account_number_redacted=account_redacted,
@@ -789,6 +818,8 @@ def pdf_result_to_dataframe(result: PdfExtractionResult) -> pd.DataFrame:
         rec["unit"] = row.unit
         if any(r.peak_kw is not None for r in result.rows):
             rec["peak_kw"] = row.peak_kw
+        if any(r.peak_kva is not None for r in result.rows):
+            rec["peak_kva"] = row.peak_kva
         if any(r.total_cost is not None for r in result.rows):
             rec["total_cost"] = row.total_cost
         if any(r.provider_name is not None for r in result.rows):
