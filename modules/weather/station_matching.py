@@ -1,4 +1,4 @@
-"""Deterministic airport station ranking and daily-to-WeatherSeries alignment."""
+"""Deterministic airport station ranking and daily/hourly WeatherSeries alignment."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from typing import Literal
 from contracts import Granularity, WeatherPoint, WeatherSeries, WeatherStationMetadata
 from modules.weather.nasa_power import (
     expected_daily_dates,
+    expected_hourly_timestamps,
     expected_month_starts,
     haversine_km,
+    scrub_temperature,
 )
 
 StationProvider = Literal["noaa_ncei", "eccc_geomet"]
@@ -169,6 +171,84 @@ def _next_month_start(month_start: date) -> date:
     return date(month_start.year, month_start.month + 1, 1)
 
 
+def align_observation_to_hour_utc(obs_dt: datetime) -> tuple[datetime, float]:
+    """Snap an observation timestamp to its nearest top-of-hour UTC instant.
+
+    Naive datetimes are treated as UTC. Returns ``(nearest_hour_utc, abs_offset_seconds)``
+    with ``0.0 <= abs_offset_seconds <= 1800.0``. Never interpolates temperatures.
+    """
+    dt_utc = obs_dt.replace(tzinfo=UTC) if obs_dt.tzinfo is None else obs_dt.astimezone(UTC)
+    hour_floor = dt_utc.replace(minute=0, second=0, microsecond=0)
+    offset_seconds = (dt_utc - hour_floor).total_seconds()
+    if offset_seconds >= 1800.0:
+        return hour_floor + timedelta(hours=1), 3600.0 - offset_seconds
+    return hour_floor, offset_seconds
+
+
+def build_weather_series_from_hourly(
+    *,
+    station: CandidateStation,
+    hourly_temps_c: Mapping[datetime, float | None],
+    target_latitude: float,
+    target_longitude: float,
+    start_date: date,
+    end_date: date,
+    attribution: str,
+    timezone: str = "UTC",
+    fallback_reason: str | None = None,
+) -> WeatherSeries:
+    """Align scrubbed hourly temperatures (°C) to a DST-safe hourly WeatherSeries."""
+    tz_name = timezone.strip()
+    expected_hours = expected_hourly_timestamps(start_date, end_date, timezone=tz_name)
+
+    normalized: dict[datetime, float | None] = {}
+    for ts, temp in hourly_temps_c.items():
+        ts_utc = ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
+        normalized[ts_utc] = scrub_temperature(temp)
+
+    points: list[WeatherPoint] = []
+    missing_count = 0
+    for hour_utc in expected_hours:
+        temp_c = normalized.get(hour_utc)
+        if temp_c is None:
+            missing_count += 1
+        points.append(WeatherPoint(timestamp=hour_utc, temperature_c=temp_c))
+
+    missing_pct = round((missing_count / len(points)) * 100.0, 4)
+    distance_km = round(
+        haversine_km(target_latitude, target_longitude, station.latitude, station.longitude),
+        3,
+    )
+    series_id = (
+        f"weather-{station.provider}-hourly-"
+        f"{station.station_id}-{start_date.isoformat()}_{end_date.isoformat()}"
+    )
+
+    return WeatherSeries(
+        weather_series_id=series_id,
+        granularity=Granularity.HOURLY,
+        unit="degC",
+        station=WeatherStationMetadata(
+            provider=station.provider,
+            station_id=station.station_id,
+            latitude=station.latitude,
+            longitude=station.longitude,
+            elevation_m=station.elevation_m,
+            distance_km=distance_km,
+            attribution=attribution,
+            fallback_reason=fallback_reason,
+        ),
+        start_date=start_date,
+        end_date=end_date,
+        timezone=tz_name,
+        expected_interval_count=len(points),
+        points=tuple(points),
+        missing_temperature_count=missing_count,
+        missing_temperature_pct=missing_pct,
+        is_tmy=False,
+    )
+
+
 def build_weather_series_from_daily(
     *,
     station: CandidateStation,
@@ -179,6 +259,7 @@ def build_weather_series_from_daily(
     end_date: date,
     granularity: Granularity,
     attribution: str,
+    timezone: str = "UTC",
     fallback_reason: str | None = None,
 ) -> WeatherSeries:
     """Align scrubbed daily temperatures (°C) to a daily or monthly WeatherSeries."""
@@ -246,6 +327,8 @@ def build_weather_series_from_daily(
         ),
         start_date=start_date,
         end_date=end_date,
+        timezone=timezone.strip() or "UTC",
+        expected_interval_count=len(points),
         points=tuple(points),
         missing_temperature_count=missing_count,
         missing_temperature_pct=missing_pct,

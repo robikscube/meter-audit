@@ -20,7 +20,7 @@ from modules.weather.cache import WeatherFileCache
 from modules.weather.eccc_geomet import EcccGeometClient
 from modules.weather.errors import LocationResolutionError, WeatherProviderError
 from modules.weather.geocoding import DEFAULT_USER_AGENT, resolve_location
-from modules.weather.nasa_power import NasaPowerClient
+from modules.weather.nasa_power import NasaPowerClient, validate_timezone
 from modules.weather.noaa_ncei import NoaaNceiClient
 from modules.weather.station_matching import StationMatchConfig, with_fallback_reason
 from modules.weather.tmy import (
@@ -47,6 +47,7 @@ class WeatherClientConfig:
     max_missing_pct: float = 10.0
     elevation_penalty_per_100m: float = 2.0
     incomplete_overlap_penalty_km: float = 50.0
+    timezone: str = "UTC"
 
 
 def _build_cache(config: WeatherClientConfig) -> WeatherFileCache | None:
@@ -80,6 +81,8 @@ def _fetch_with_cascade(
     config: WeatherClientConfig,
     client: httpx.Client,
 ) -> WeatherSeries:
+    tz_name = config.timezone.strip()
+    validate_timezone(tz_name)
     cache = _build_cache(config)
     resolved = resolve_location(
         validated.location,
@@ -103,6 +106,7 @@ def _fetch_with_cascade(
             validated.start_date,
             validated.end_date,
             validated.granularity,
+            timezone=tz_name,
             match_config=match_config,
         )
         fallback_reasons.extend(eccc_reasons)
@@ -123,6 +127,7 @@ def _fetch_with_cascade(
             validated.start_date,
             validated.end_date,
             validated.granularity,
+            timezone=tz_name,
             match_config=match_config,
         )
         fallback_reasons.extend(noaa_reasons)
@@ -147,6 +152,7 @@ def _fetch_with_cascade(
             validated.start_date,
             validated.end_date,
             validated.granularity,
+            timezone=tz_name,
         )
     except WeatherProviderError as exc:
         if best_series is not None:
@@ -174,6 +180,8 @@ def _fetch_with_client(
     config: WeatherClientConfig,
     client: httpx.Client,
 ) -> WeatherSeries:
+    tz_name = config.timezone.strip()
+    validate_timezone(tz_name)
     if config.enable_station_matching:
         return _fetch_with_cascade(validated, config=config, client=client)
 
@@ -195,6 +203,7 @@ def _fetch_with_client(
         validated.start_date,
         validated.end_date,
         validated.granularity,
+        timezone=tz_name,
     )
 
 
