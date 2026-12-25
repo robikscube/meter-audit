@@ -368,6 +368,20 @@ def _render_evidence_bundle_from_result(
     assert result.pre_profile is not None
     assert result.goodness_of_fit is not None
     assert result.savings is not None
+    if result.baseline_model is None:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error_code": "MISSING_BASELINE_ARTIFACT",
+                "error_message": (
+                    "Immutable audit evidence bundle export requires a serialized "
+                    "baseline_model artifact. Pass 'dataset_id' or include 'baseline_model' "
+                    "in 'run_result'."
+                ),
+            },
+            status_code=400,
+        )
+
     site_id = (
         result.pre_profile.normalized_series.site_id
         if result.pre_profile.normalized_series is not None
@@ -377,17 +391,23 @@ def _render_evidence_bundle_from_result(
     eff_branding = branding if branding is not None else result.branding
     eff_nra = manual_nra_entries or result.manual_nra_entries
 
-    raw_inputs: dict[str, Any] = {
-        "pre_profile": result.pre_profile,
+    raw_inputs: dict[str, bytes] = {
+        "pre_profile.json": result.pre_profile.model_dump_json(indent=2).encode("utf-8"),
     }
     if result.post_profile is not None:
-        raw_inputs["post_profile"] = result.post_profile
+        raw_inputs["post_profile.json"] = result.post_profile.model_dump_json(indent=2).encode(
+            "utf-8"
+        )
 
-    weather_payloads: dict[str, Any] = {}
+    weather_payloads: dict[str, bytes] = {}
     if result.weather_series_pre is not None:
-        weather_payloads["pre_weather"] = result.weather_series_pre
+        weather_payloads["pre_weather.json"] = result.weather_series_pre.model_dump_json(
+            indent=2
+        ).encode("utf-8")
     if result.weather_series_post is not None:
-        weather_payloads["post_weather"] = result.weather_series_post
+        weather_payloads["post_weather.json"] = result.weather_series_post.model_dump_json(
+            indent=2
+        ).encode("utf-8")
 
     try:
         with tempfile.TemporaryDirectory(prefix="meter_audit_bundle_export_") as tmp_dir:
@@ -424,8 +444,24 @@ def _render_evidence_bundle_from_result(
             },
             status_code=400,
         )
+    except ValueError as exc:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error_code": "EVIDENCE_BUNDLE_INVALID",
+                "error_message": str(exc),
+            },
+            status_code=400,
+        )
     except TypeError as exc:
-        return _refusal_response(str(exc), status_code=403)
+        return JSONResponse(
+            {
+                "ok": False,
+                "error_code": "EVIDENCE_BUNDLE_TYPE_ERROR",
+                "error_message": str(exc),
+            },
+            status_code=500,
+        )
 
     return Response(
         content=zip_bytes,

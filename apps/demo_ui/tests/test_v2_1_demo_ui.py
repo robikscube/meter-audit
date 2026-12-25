@@ -21,6 +21,7 @@ from apps.demo_ui.orchestrator import DemoRunResult
 from contracts import (
     AuditEvidenceFileHash,
     AuditEvidenceManifest,
+    BaselineModelArtifact,
     DataSufficiencyReport,
     DataSufficiencyStatus,
     DateGap,
@@ -576,6 +577,17 @@ def test_valid_exports_pdf_bundle_and_retscreen(
 
     # 5. Mock sibling build_audit_evidence_bundle & verify zip response headers/bytes
     def _fake_bundle(**kwargs: Any) -> AuditEvidenceManifest:
+        assert isinstance(kwargs["baseline_artifact"], BaselineModelArtifact)
+        raw_inputs = kwargs["raw_inputs"]
+        weather_payloads = kwargs["weather_payloads"]
+        assert raw_inputs, "raw_inputs must be non-empty"
+        for key, value in raw_inputs.items():
+            assert key.endswith(".json"), f"Expected .json key, got {key!r}"
+            assert isinstance(value, (Path, bytes)), f"Expected Path|bytes for {key!r}"
+        for key, value in weather_payloads.items():
+            assert key.endswith(".json"), f"Expected .json key, got {key!r}"
+            assert isinstance(value, (Path, bytes)), f"Expected Path|bytes for {key!r}"
+
         out_zip = Path(kwargs["output_zip_path"])
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -621,6 +633,18 @@ def test_valid_exports_pdf_bundle_and_retscreen(
         assert zip_resp.headers["content-disposition"].endswith('.zip"')
         with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
             assert "manifest.json" in zf.namelist()
+
+        # Missing baseline_model on run_result returns 400 MISSING_BASELINE_ARTIFACT (not 403)
+        run_resp = client.post("/api/run/preset", json={"dataset_id": "rmv2_1"})
+        assert run_resp.status_code == 200
+        run_no_model = run_resp.json()
+        run_no_model["baseline_model"] = None
+        miss_resp = client.post(
+            "/api/export/evidence-bundle",
+            json={"run_result": run_no_model},
+        )
+        assert miss_resp.status_code == 400
+        assert miss_resp.json()["error_code"] == "MISSING_BASELINE_ARTIFACT"
 
         csv_resp = client.post(
             "/api/export/retscreen",
