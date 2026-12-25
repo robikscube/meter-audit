@@ -26,6 +26,7 @@ from apps.demo_ui.orchestrator import (
     run_mcp_workflow,
 )
 from contracts import (
+    ComparisonAlignmentMode,
     EmissionFactorBasis,
     ExecutiveReportPayload,
     LocaleCode,
@@ -79,6 +80,17 @@ def _parse_emission_basis(raw: Any) -> EmissionFactorBasis:
             f"Unsupported emission_factor_basis {raw!r}; expected 'average' or 'marginal'."
         )
     return cast(EmissionFactorBasis, val)
+
+
+def _parse_alignment_mode(raw: Any) -> ComparisonAlignmentMode:
+    if raw is None or raw == "":
+        return "calendar_month_day"
+    val = str(raw).strip().lower()
+    if val not in ("calendar_month_day", "elapsed_day"):
+        raise ValueError(
+            f"Unsupported alignment_mode {raw!r}; expected 'calendar_month_day' or 'elapsed_day'."
+        )
+    return cast(ComparisonAlignmentMode, val)
 
 
 def _parse_fuel_mode(raw: Any) -> UiFuelMode:
@@ -251,6 +263,8 @@ def _build_report_payload(
         kwargs["manual_nra_entries"] = manual_nra_entries
     if "slope_break_diagnostic" in accepted and result.slope_break_diagnostic is not None:
         kwargs["slope_break_diagnostic"] = result.slope_break_diagnostic
+    if "audit_comparison" in accepted and result.audit_comparison is not None:
+        kwargs["audit_comparison"] = result.audit_comparison
     return build_executive_report(**kwargs)
 
 
@@ -743,6 +757,7 @@ def create_demo_app(*, cache_root: Path = DEFAULT_CACHE_ROOT) -> Starlette:
             branding = _parse_branding(body.get("branding"))
             manual_nra_entries = _parse_manual_nra_entries(body.get("manual_nra_entries"))
             emission_basis = _parse_emission_basis(body.get("emission_factor_basis"))
+            alignment_mode = _parse_alignment_mode(body.get("alignment_mode"))
         except (ValueError, ValidationError) as exc:
             return JSONResponse({"ok": False, "error_message": str(exc)}, status_code=400)
 
@@ -772,6 +787,7 @@ def create_demo_app(*, cache_root: Path = DEFAULT_CACHE_ROOT) -> Starlette:
             manual_nra_entries=manual_nra_entries,
             locale=locale,
             branding=branding,
+            alignment_mode=alignment_mode,
         )
         return JSONResponse(json.loads(result.model_dump_json()))
 
@@ -800,6 +816,7 @@ def create_demo_app(*, cache_root: Path = DEFAULT_CACHE_ROOT) -> Starlette:
             locale = _parse_locale(form.get("locale"))
             branding = _parse_branding(form.get("branding_json") or form.get("branding"))
             manual_nra_entries = _parse_manual_nra_entries(form.get("manual_nra_entries"))
+            alignment_mode = _parse_alignment_mode(form.get("alignment_mode"))
         except (ValueError, ValidationError) as exc:
             return JSONResponse({"ok": False, "error_message": str(exc)}, status_code=400)
 
@@ -857,6 +874,7 @@ def create_demo_app(*, cache_root: Path = DEFAULT_CACHE_ROOT) -> Starlette:
                 manual_nra_entries=manual_nra_entries,
                 locale=locale,
                 branding=branding,
+                alignment_mode=alignment_mode,
             )
         return JSONResponse(json.loads(result.model_dump_json()))
 
