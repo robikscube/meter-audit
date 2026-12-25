@@ -2,9 +2,12 @@
 
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
+    generate_energy_vs_temp_chart,
+    generate_exploratory_pre_post_chart,
     generate_exploratory_raw_trend_chart,
     generate_nre_residuals_chart,
 )
+from modules.reporting.comparison import build_audit_comparison_payload
 from modules.reporting.evidence_bundle import build_audit_evidence_bundle
 from modules.reporting.i18n import (
     build_compliance_checklist,
@@ -38,6 +41,7 @@ __all__ = [
     "GroundingVerificationResult",
     "GroundingViolation",
     "assert_report_grounded",
+    "build_audit_comparison_payload",
     "build_audit_evidence_bundle",
     "build_compliance_checklist",
     "build_executive_report",
@@ -48,6 +52,8 @@ __all__ = [
     "format_currency",
     "format_metric_number",
     "generate_actual_vs_counterfactual_chart",
+    "generate_energy_vs_temp_chart",
+    "generate_exploratory_pre_post_chart",
     "generate_exploratory_raw_trend_chart",
     "generate_nre_residuals_chart",
     "process_report_payload",
