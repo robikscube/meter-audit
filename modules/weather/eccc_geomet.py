@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -15,20 +16,27 @@ from modules.weather.cache import WeatherFileCache
 from modules.weather.errors import WeatherProviderError
 from modules.weather.geocoding import ResolvedLocation
 from modules.weather.http_utils import get_json_with_retries
-from modules.weather.nasa_power import scrub_temperature
+from modules.weather.nasa_power import expected_hourly_timestamps, scrub_temperature
 from modules.weather.station_matching import (
     CandidateStation,
     RankedStation,
     StationMatchConfig,
+    align_observation_to_hour_utc,
     bounding_box_for_radius,
     build_weather_series_from_daily,
+    build_weather_series_from_hourly,
     rank_candidate_stations,
 )
 
 ECCC_STATIONS_URL = "https://api.weather.gc.ca/collections/climate-stations/items"
 ECCC_DAILY_URL = "https://api.weather.gc.ca/collections/climate-daily/items"
+ECCC_HOURLY_URL = "https://api.weather.gc.ca/collections/climate-hourly/items"
 ECCC_ATTRIBUTION = (
     "Environment and Climate Change Canada (ECCC) MSC GeoMet OGC API "
+    "(Open Government Licence - Canada)"
+)
+ECCC_HOURLY_ATTRIBUTION = (
+    "Environment and Climate Change Canada (ECCC) MSC GeoMet OGC API — climate-hourly "
     "(Open Government Licence - Canada)"
 )
 
@@ -63,7 +71,37 @@ def _parse_optional_float(raw: object) -> float | None:
     return val if math.isfinite(val) else None
 
 
-def parse_eccc_stations_geojson(payload: dict[str, Any]) -> list[CandidateStation]:
+def _parse_eccc_datetime(
+    props: dict[str, Any],
+    *,
+    station_timezone: str | None = None,
+) -> datetime | None:
+    utc_raw = props.get("UTC_DATE")
+    if isinstance(utc_raw, str) and utc_raw.strip():
+        try:
+            dt = datetime.fromisoformat(utc_raw.strip())
+            return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+        except ValueError:
+            pass
+
+    local_raw = props.get("LOCAL_DATE")
+    if isinstance(local_raw, str) and local_raw.strip():
+        try:
+            dt = datetime.fromisoformat(local_raw.strip())
+        except ValueError:
+            return None
+        if dt.tzinfo is not None:
+            return dt.astimezone(UTC)
+        if station_timezone is not None:
+            return dt.replace(tzinfo=ZoneInfo(station_timezone)).astimezone(UTC)
+    return None
+
+
+def parse_eccc_stations_geojson(
+    payload: dict[str, Any],
+    *,
+    granularity: Granularity = Granularity.DAILY,
+) -> list[CandidateStation]:
     """Parse ECCC `climate-stations` GeoJSON FeatureCollection into CandidateStations."""
     features = payload.get("features")
     if not isinstance(features, list):
@@ -96,8 +134,14 @@ def parse_eccc_stations_geojson(payload: dict[str, Any]) -> list[CandidateStatio
         raw_name = props.get("STATION_NAME")
         name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
         elev = _parse_optional_float(props.get("ELEVATION"))
-        active_start = _parse_iso_date(props.get("DAILY_FIRST_DATE") or props.get("FIRST_DATE"))
-        active_end = _parse_iso_date(props.get("DAILY_LAST_DATE") or props.get("LAST_DATE"))
+        if granularity == Granularity.HOURLY:
+            active_start = _parse_iso_date(
+                props.get("HOURLY_FIRST_DATE") or props.get("FIRST_DATE")
+            )
+            active_end = _parse_iso_date(props.get("HOURLY_LAST_DATE") or props.get("LAST_DATE"))
+        else:
+            active_start = _parse_iso_date(props.get("DAILY_FIRST_DATE") or props.get("FIRST_DATE"))
+            active_end = _parse_iso_date(props.get("DAILY_LAST_DATE") or props.get("LAST_DATE"))
 
         stations.append(
             CandidateStation(
@@ -112,6 +156,52 @@ def parse_eccc_stations_geojson(payload: dict[str, Any]) -> list[CandidateStatio
             )
         )
     return stations
+
+
+def parse_eccc_hourly_geojson(
+    payload: dict[str, Any],
+    *,
+    station_timezone: str | None = None,
+) -> dict[datetime, float | None]:
+    """Parse ECCC `climate-hourly` GeoJSON FeatureCollection into UTC hourly °C map."""
+    features = payload.get("features")
+    if not isinstance(features, list):
+        raise WeatherProviderError("ECCC climate-hourly GeoJSON is missing 'features' list.")
+
+    best_by_hour: dict[datetime, tuple[float, float, datetime]] = {}
+    seen_hours: set[datetime] = set()
+
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties")
+        if not isinstance(props, dict):
+            continue
+
+        obs_dt = _parse_eccc_datetime(props, station_timezone=station_timezone)
+        if obs_dt is None:
+            continue
+
+        hour_utc, abs_offset = align_observation_to_hour_utc(obs_dt)
+        seen_hours.add(hour_utc)
+
+        temp_flag = str(props.get("TEMP_FLAG") or "").strip().upper()
+        if temp_flag == "M":
+            continue
+
+        temp_c = scrub_temperature(_parse_optional_float(props.get("TEMP")))
+        if temp_c is None:
+            continue
+
+        prev = best_by_hour.get(hour_utc)
+        candidate = (temp_c, abs_offset, obs_dt)
+        if prev is None or (candidate[1], candidate[2]) < (prev[1], prev[2]):
+            best_by_hour[hour_utc] = candidate
+
+    return {
+        hour_utc: (best_by_hour[hour_utc][0] if hour_utc in best_by_hour else None)
+        for hour_utc in seen_hours
+    }
 
 
 def parse_eccc_daily_geojson(payload: dict[str, Any]) -> dict[date, float | None]:
@@ -154,7 +244,7 @@ def _has_next_link(payload: dict[str, Any]) -> bool:
 
 
 class EcccGeometClient:
-    """HTTP client for ECCC MSC GeoMet `climate-stations` and `climate-daily` OGC APIs."""
+    """HTTP client for ECCC MSC GeoMet `climate-stations`, `climate-daily`, and `climate-hourly`."""
 
     def __init__(
         self,
@@ -198,6 +288,7 @@ class EcccGeometClient:
         start_date: date,
         end_date: date,
         *,
+        granularity: Granularity = Granularity.DAILY,
         match_config: StationMatchConfig | None = None,
         limit: int = 200,
     ) -> tuple[RankedStation, ...]:
@@ -215,7 +306,7 @@ class EcccGeometClient:
             "limit": str(limit),
         }
         payload = self._get_cached_json(ECCC_STATIONS_URL, params)
-        candidates = parse_eccc_stations_geojson(payload)
+        candidates = parse_eccc_stations_geojson(payload, granularity=granularity)
         return rank_candidate_stations(
             candidates,
             location.latitude,
@@ -223,6 +314,56 @@ class EcccGeometClient:
             start_date,
             end_date,
             config=cfg,
+        )
+
+    def fetch_hourly_station_series(
+        self,
+        station: CandidateStation,
+        location: ResolvedLocation,
+        start_date: date,
+        end_date: date,
+        *,
+        timezone: str = "UTC",
+        fallback_reason: str | None = None,
+        page_limit: int = 500,
+        max_pages: int = 40,
+    ) -> WeatherSeries:
+        """Fetch paginated `climate-hourly` observations for one ECCC station."""
+        hourly_temps: dict[datetime, float | None] = {}
+        hourly_grid = expected_hourly_timestamps(start_date, end_date, timezone=timezone)
+        datetime_range = (
+            f"{hourly_grid[0].strftime('%Y-%m-%dT%H:%M:%SZ')}/"
+            f"{hourly_grid[-1].strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        )
+
+        for page_idx in range(max_pages):
+            offset = page_idx * page_limit
+            params = {
+                "f": "json",
+                "CLIMATE_IDENTIFIER": station.station_id,
+                "datetime": datetime_range,
+                "limit": str(page_limit),
+                "offset": str(offset),
+            }
+            payload = self._get_cached_json(ECCC_HOURLY_URL, params)
+            page_hourly = parse_eccc_hourly_geojson(payload, station_timezone=timezone)
+            hourly_temps.update(page_hourly)
+
+            features = payload.get("features")
+            feature_count = len(features) if isinstance(features, list) else 0
+            if not _has_next_link(payload) and feature_count < page_limit:
+                break
+
+        return build_weather_series_from_hourly(
+            station=station,
+            hourly_temps_c=hourly_temps,
+            target_latitude=location.latitude,
+            target_longitude=location.longitude,
+            start_date=start_date,
+            end_date=end_date,
+            attribution=ECCC_HOURLY_ATTRIBUTION,
+            timezone=timezone,
+            fallback_reason=fallback_reason,
         )
 
     def fetch_station_series(
@@ -233,11 +374,24 @@ class EcccGeometClient:
         end_date: date,
         granularity: Granularity,
         *,
+        timezone: str = "UTC",
         fallback_reason: str | None = None,
         page_limit: int = 500,
         max_pages: int = 20,
     ) -> WeatherSeries:
-        """Fetch paginated `climate-daily` observations for one ECCC station."""
+        """Fetch paginated `climate-hourly` or `climate-daily` observations for one station."""
+        if granularity == Granularity.HOURLY:
+            return self.fetch_hourly_station_series(
+                station,
+                location,
+                start_date,
+                end_date,
+                timezone=timezone,
+                fallback_reason=fallback_reason,
+                page_limit=page_limit,
+                max_pages=max(max_pages, 40),
+            )
+
         daily_temps: dict[date, float | None] = {}
         datetime_range = f"{start_date.isoformat()}T00:00:00Z/{end_date.isoformat()}T23:59:59Z"
 
@@ -268,6 +422,7 @@ class EcccGeometClient:
             end_date=end_date,
             granularity=granularity,
             attribution=ECCC_ATTRIBUTION,
+            timezone=timezone,
             fallback_reason=fallback_reason,
         )
 
@@ -278,6 +433,7 @@ class EcccGeometClient:
         end_date: date,
         granularity: Granularity,
         *,
+        timezone: str = "UTC",
         match_config: StationMatchConfig | None = None,
         candidate_stations: Sequence[CandidateStation] | None = None,
     ) -> tuple[WeatherSeries | None, list[str]]:
@@ -300,6 +456,7 @@ class EcccGeometClient:
                     location,
                     start_date,
                     end_date,
+                    granularity=granularity,
                     match_config=cfg,
                 )
             except WeatherProviderError as exc:
@@ -323,6 +480,7 @@ class EcccGeometClient:
                     start_date,
                     end_date,
                     granularity,
+                    timezone=timezone,
                 )
             except WeatherProviderError as exc:
                 reasons.append(f"eccc_geomet station {station.station_id} failed: {exc}")

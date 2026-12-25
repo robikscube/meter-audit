@@ -1,4 +1,4 @@
-"""NASA POWER API v2 client for historical daily and monthly T2M temperatures."""
+"""NASA POWER API v2 client for historical hourly, daily, and monthly T2M temperatures."""
 
 from __future__ import annotations
 
@@ -7,14 +7,16 @@ import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
 from contracts import Granularity, WeatherPoint, WeatherSeries, WeatherStationMetadata
 from modules.weather.cache import WeatherFileCache
-from modules.weather.errors import WeatherProviderError
+from modules.weather.errors import LocationResolutionError, WeatherProviderError
 from modules.weather.geocoding import ResolvedLocation
 
+NASA_POWER_HOURLY_URL = "https://power.larc.nasa.gov/api/temporal/hourly/point"
 NASA_POWER_DAILY_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
 NASA_POWER_MONTHLY_URL = "https://power.larc.nasa.gov/api/temporal/monthly/point"
 NASA_POWER_ATTRIBUTION = (
@@ -27,6 +29,56 @@ MIN_VALID_TEMP_C = -90.0
 MAX_VALID_TEMP_C = 70.0
 _SENTINEL_TOLERANCE = 1e-6
 _EARTH_RADIUS_KM = 6371.0
+
+
+def validate_timezone(timezone: str) -> ZoneInfo:
+    """Validate an IANA timezone name and return its ZoneInfo instance."""
+    tz_name = timezone.strip()
+    if not tz_name:
+        raise LocationResolutionError("Timezone must not be empty.")
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise LocationResolutionError(
+            f"Invalid IANA timezone '{timezone}'. Examples: 'UTC', 'America/New_York', "
+            "'America/Toronto'."
+        ) from exc
+
+
+def expected_hourly_timestamps(
+    start_date: date,
+    end_date: date,
+    *,
+    timezone: str = "UTC",
+) -> tuple[datetime, ...]:
+    """Return strictly increasing UTC-aware hourly instants covering [start_date, end_date].
+
+    Date bounds are interpreted in ``timezone`` and converted to UTC instants so DST transitions
+    produce exact physical interval counts (23 h spring-forward, 25 h fall-back) with no PEP 495
+    ambiguous local-time ordering collisions.
+    """
+    if end_date <= start_date:
+        raise ValueError("end_date must be strictly greater than start_date.")
+    tz = validate_timezone(timezone)
+    local_start = datetime(start_date.year, start_date.month, start_date.day, 0, 0, tzinfo=tz)
+    end_exclusive_date = end_date + timedelta(days=1)
+    local_end_exclusive = datetime(
+        end_exclusive_date.year,
+        end_exclusive_date.month,
+        end_exclusive_date.day,
+        0,
+        0,
+        tzinfo=tz,
+    )
+    start_utc = local_start.astimezone(UTC)
+    end_exclusive_utc = local_end_exclusive.astimezone(UTC)
+
+    hours: list[datetime] = []
+    cursor = start_utc
+    while cursor < end_exclusive_utc:
+        hours.append(cursor)
+        cursor += timedelta(hours=1)
+    return tuple(hours)
 
 
 def expected_daily_dates(start_date: date, end_date: date) -> tuple[date, ...]:
@@ -224,9 +276,27 @@ class NasaPowerClient:
         start_date: date,
         end_date: date,
         granularity: Granularity,
-    ) -> tuple[str, dict[str, str], tuple[date, ...]]:
+        *,
+        timezone: str = "UTC",
+    ) -> tuple[str, dict[str, str], tuple[datetime, ...]]:
         lat_str = f"{location.latitude:.4f}"
         lon_str = f"{location.longitude:.4f}"
+        if granularity == Granularity.HOURLY:
+            hourly_ts = expected_hourly_timestamps(start_date, end_date, timezone=timezone)
+            query_start = min(start_date, hourly_ts[0].date())
+            query_end = max(end_date, hourly_ts[-1].date())
+            params = {
+                "latitude": lat_str,
+                "longitude": lon_str,
+                "start": query_start.strftime("%Y%m%d"),
+                "end": query_end.strftime("%Y%m%d"),
+                "parameters": "T2M",
+                "community": "SB",
+                "time-standard": "UTC",
+                "format": "JSON",
+            }
+            return NASA_POWER_HOURLY_URL, params, hourly_ts
+
         if granularity == Granularity.DAILY:
             dates = expected_daily_dates(start_date, end_date)
             params = {
@@ -239,7 +309,11 @@ class NasaPowerClient:
                 "time-standard": "UTC",
                 "format": "JSON",
             }
-            return NASA_POWER_DAILY_URL, params, dates
+            return (
+                NASA_POWER_DAILY_URL,
+                params,
+                tuple(datetime(dt.year, dt.month, dt.day, tzinfo=UTC) for dt in dates),
+            )
 
         months = expected_month_starts(start_date, end_date)
         params = {
@@ -251,7 +325,11 @@ class NasaPowerClient:
             "community": "SB",
             "format": "JSON",
         }
-        return NASA_POWER_MONTHLY_URL, params, months
+        return (
+            NASA_POWER_MONTHLY_URL,
+            params,
+            tuple(datetime(dt.year, dt.month, dt.day, tzinfo=UTC) for dt in months),
+        )
 
     def fetch_series(
         self,
@@ -259,10 +337,14 @@ class NasaPowerClient:
         start_date: date,
         end_date: date,
         granularity: Granularity,
+        *,
+        timezone: str = "UTC",
     ) -> WeatherSeries:
         """Fetch and validate a WeatherSeries from NASA POWER (or local disk cache)."""
-        url, params, expected_dates = self._build_request(
-            location, start_date, end_date, granularity
+        tz_name = timezone.strip()
+        validate_timezone(tz_name)
+        url, params, expected_timestamps = self._build_request(
+            location, start_date, end_date, granularity, timezone=tz_name
         )
         cache_key: str | None = None
         payload: dict[str, Any] | None = None
@@ -292,16 +374,21 @@ class NasaPowerClient:
             fill_value=fill_value,
         )
 
-        key_format = "%Y%m%d" if granularity == Granularity.DAILY else "%Y%m"
+        if granularity == Granularity.HOURLY:
+            key_format = "%Y%m%d%H"
+        elif granularity == Granularity.DAILY:
+            key_format = "%Y%m%d"
+        else:
+            key_format = "%Y%m"
+
         points: list[WeatherPoint] = []
         missing_count = 0
-        for dt in expected_dates:
+        for timestamp in expected_timestamps:
             # Monthly lookup uses strictly YYYYMM (01..12), ignoring YYYY13 annual avg keys.
-            raw_temp = t2m_values.get(dt.strftime(key_format))
+            raw_temp = t2m_values.get(timestamp.strftime(key_format))
             temp_c = scrub_temperature(raw_temp, fill_value=fill_value)
             if temp_c is None:
                 missing_count += 1
-            timestamp = datetime(dt.year, dt.month, dt.day, tzinfo=UTC)
             points.append(WeatherPoint(timestamp=timestamp, temperature_c=temp_c))
 
         missing_pct = round((missing_count / len(points)) * 100.0, 4)
@@ -331,6 +418,8 @@ class NasaPowerClient:
             ),
             start_date=start_date,
             end_date=end_date,
+            timezone=tz_name,
+            expected_interval_count=len(points),
             points=tuple(points),
             missing_temperature_count=missing_count,
             missing_temperature_pct=missing_pct,
