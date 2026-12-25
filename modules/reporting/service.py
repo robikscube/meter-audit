@@ -310,6 +310,7 @@ def build_executive_report(
         savings,
         chart_path,
         site_id=site_id,
+        locale=locale,
         image_format=chart_format,
     )
     chart_list: list[ChartArtifact] = [chart]
@@ -320,6 +321,7 @@ def build_executive_report(
             savings,
             nre_path,
             site_id=site_id,
+            locale=locale,
             image_format=chart_format,
         )
         chart_list.append(nre_chart)
@@ -452,6 +454,7 @@ def process_report_payload(
             payload.savings,
             chart_path,
             site_id=payload.site_id,
+            locale=payload.locale,
             image_format=chart_format,
         )
         chart_list: list[ChartArtifact] = [chart]
@@ -463,6 +466,7 @@ def process_report_payload(
                     payload.savings,
                     nre_path,
                     site_id=payload.site_id,
+                    locale=payload.locale,
                     image_format=chart_format,
                 )
             )

@@ -24,6 +24,7 @@ from contracts import (
     ChartArtifact,
     DateGap,
     ExploratoryDataPoint,
+    LocaleCode,
     NreDetectionResult,
     SavingsResult,
     ZeroDropoutSpan,
@@ -50,18 +51,38 @@ _NRE_SEVERITY_COLORS: dict[str, str] = {
 }
 
 
-def _fmt_number(value: float) -> str:
+def _group_int(int_str: str, sep: str) -> str:
+    if len(int_str) <= 3:
+        return int_str
+    parts: list[str] = []
+    idx = len(int_str)
+    while idx > 0:
+        parts.append(int_str[max(0, idx - 3) : idx])
+        idx -= 3
+    return sep.join(reversed(parts))
+
+
+def _fmt_number(value: float, locale: LocaleCode = "en") -> str:
     """Format a finite float cleanly without scientific notation."""
+    thousands_sep = " " if locale == "fr" else ","
+    decimal_sep = "," if locale == "fr" else "."
     dec = Decimal(str(value)).normalize()
     if dec == 0:
-        return "0.0"
+        return f"0{decimal_sep}0"
     plain = format(dec, "f")
     if "." not in plain:
-        return f"{int(plain):,}.0"
+        neg = plain.startswith("-")
+        unsigned = plain[1:] if neg else plain
+        return f"{'-' if neg else ''}{_group_int(unsigned, thousands_sep)}{decimal_sep}0"
     neg = plain.startswith("-")
     unsigned = plain[1:] if neg else plain
     int_part, frac_part = unsigned.split(".", maxsplit=1)
-    return f"{'-' if neg else ''}{int(int_part):,}.{frac_part}"
+    return f"{'-' if neg else ''}{_group_int(int_part, thousands_sep)}{decimal_sep}{frac_part}"
+
+
+def _fmt_pct(value: float, locale: LocaleCode = "en") -> str:
+    num = _fmt_number(value, locale=locale)
+    return f"{num} %" if locale == "fr" else f"{num}%"
 
 
 def generate_actual_vs_counterfactual_chart(
@@ -69,6 +90,7 @@ def generate_actual_vs_counterfactual_chart(
     output_path: Path | str,
     *,
     site_id: str | None = None,
+    locale: LocaleCode = "en",
     image_format: Literal["png", "svg"] = "png",
     dpi: int = 180,
 ) -> ChartArtifact:
@@ -135,14 +157,14 @@ def generate_actual_vs_counterfactual_chart(
         )
         ax.bar_label(
             cf_bars,
-            labels=[_fmt_number(v) for v in counterfactual],
+            labels=[_fmt_number(v, locale) for v in counterfactual],
             padding=4,
             fontsize=8,
             color=_TEXT_COLOR,
         )
         ax.bar_label(
             act_bars,
-            labels=[_fmt_number(v) for v in actual],
+            labels=[_fmt_number(v, locale) for v in actual],
             padding=4,
             fontsize=8,
             color=_TEXT_COLOR,
@@ -261,12 +283,22 @@ def generate_actual_vs_counterfactual_chart(
         fontsize=8.0,
     )
 
-    confidence_pct = _fmt_number(round(savings.confidence_level * 100.0, 6))
-    footer = (
-        f"Avoided energy: {_fmt_number(savings.avoided_kwh)} {unit} "
-        f"({_fmt_number(savings.savings_pct)}% ±{_fmt_number(savings.uncertainty_pct)}% "
-        f"at {confidence_pct}% confidence)"
-    )
+    confidence_pct = _fmt_pct(round(savings.confidence_level * 100.0, 6), locale)
+    avoided_str = _fmt_number(savings.avoided_kwh, locale)
+    savings_pct_str = _fmt_pct(savings.savings_pct, locale)
+    uncertainty_str = _fmt_pct(savings.uncertainty_pct, locale)
+    if locale == "fr":
+        footer = (
+            f"Énergie évitée : {avoided_str} {unit} "
+            f"({savings_pct_str} ±{uncertainty_str} "
+            f"au niveau de confiance de {confidence_pct})"
+        )
+    else:
+        footer = (
+            f"Avoided energy: {avoided_str} {unit} "
+            f"({savings_pct_str} ±{uncertainty_str} "
+            f"at {confidence_pct} confidence)"
+        )
     fig.text(0.5, 0.018, footer, ha="center", va="bottom", fontsize=8.2, color=_MUTED_TEXT_COLOR)
     fig.subplots_adjust(
         left=0.10,
@@ -287,11 +319,18 @@ def generate_actual_vs_counterfactual_chart(
     if not dest.exists() or dest.stat().st_size == 0:
         raise RuntimeError(f"Failed to write non-empty chart artifact to '{dest}'.")
 
-    caption = (
-        f"Actual consumption vs. weather-normalized counterfactual baseline ({unit}). "
-        f"Avoided energy: {_fmt_number(savings.avoided_kwh)} {unit} "
-        f"({_fmt_number(savings.savings_pct)}% ±{_fmt_number(savings.uncertainty_pct)}%)."
-    )
+    if locale == "fr":
+        caption = (
+            f"Consommation réelle vs référence contrefactuelle normalisée selon la météo ({unit}). "
+            f"Énergie évitée : {avoided_str} {unit} "
+            f"({savings_pct_str} ±{uncertainty_str})."
+        )
+    else:
+        caption = (
+            f"Actual consumption vs. weather-normalized counterfactual baseline ({unit}). "
+            f"Avoided energy: {avoided_str} {unit} "
+            f"({savings_pct_str} ±{uncertainty_str})."
+        )
     return ChartArtifact(
         chart_type="actual_vs_counterfactual",
         file_path=str(dest),
@@ -592,6 +631,7 @@ def generate_nre_residuals_chart(
     output_path: Path | str,
     *,
     site_id: str | None = None,
+    locale: LocaleCode = "en",
     image_format: Literal["png", "svg"] = "png",
     dpi: int = 180,
 ) -> ChartArtifact:
@@ -650,7 +690,7 @@ def generate_nre_residuals_chart(
         ax.text(
             cp_x,
             0.96,
-            f" {cp.change_date.isoformat()}\n z={_fmt_number(cp.z_score)}",
+            f" {cp.change_date.isoformat()}\n z={_fmt_number(cp.z_score, locale)}",
             transform=ax.get_xaxis_transform(),
             ha="left",
             va="top",
@@ -707,19 +747,35 @@ def generate_nre_residuals_chart(
         fontsize=7.6,
     )
 
-    footer = (
-        f"Non-destructive PELT screening (penalty={_fmt_number(nre_result.penalty_value)}, "
-        f"min_segment_size={nre_result.min_segment_size}). Savings are not automatically adjusted."
-    )
+    penalty_str = _fmt_number(nre_result.penalty_value, locale)
+    if locale == "fr":
+        footer = (
+            f"Dépistage PELT non destructif (pénalité={penalty_str}, "
+            f"min_segment_size={nre_result.min_segment_size}). "
+            "Les économies ne sont pas ajustées automatiquement."
+        )
+    else:
+        footer = (
+            f"Non-destructive PELT screening (penalty={penalty_str}, "
+            f"min_segment_size={nre_result.min_segment_size}). "
+            "Savings are not automatically adjusted."
+        )
     fig.text(0.5, 0.015, footer, ha="center", va="bottom", fontsize=7.8, color=_MUTED_TEXT_COLOR)
     fig.subplots_adjust(left=0.10, right=0.96, top=0.78, bottom=0.18)
 
     mime_type = _write_figure(fig, dest, image_format, dpi)
-    caption = (
-        f"Post-retrofit residual screening ({nre_result.method}): "
-        f"{len(nre_result.change_points)} NRE change point(s) detected across "
-        f"{nre_result.n_observations} observations."
-    )
+    if locale == "fr":
+        caption = (
+            f"Dépistage des résidus après travaux ({nre_result.method}) : "
+            f"{len(nre_result.change_points)} point(s) de rupture NRE détecté(s) sur "
+            f"{nre_result.n_observations} observations."
+        )
+    else:
+        caption = (
+            f"Post-retrofit residual screening ({nre_result.method}): "
+            f"{len(nre_result.change_points)} NRE change point(s) detected across "
+            f"{nre_result.n_observations} observations."
+        )
     return ChartArtifact(
         chart_type="nre_residuals",
         file_path=str(dest),
