@@ -1,6 +1,6 @@
-"""Grounded executive PDF exporter built on ReportLab Platypus.
+"""Grounded EN/FR executive PDF exporter built on ReportLab Platypus.
 
-Enforces two hard safety gates before writing any bytes to disk:
+Enforces hard safety gates before writing any bytes to disk:
 1. Structural refusal of non-audit-ready payloads (e.g., ``ExploratoryTrendPayload``).
 2. Automated Number-Grounding Verification (``verify_report_grounding``): raises
    ``GroundingVerificationError`` and writes nothing when any claim or free-text
@@ -10,6 +10,7 @@ Enforces two hard safety gates before writing any bytes to disk:
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -18,6 +19,7 @@ from reportlab.lib import colors  # type: ignore[import-untyped]
 from reportlab.lib.pagesizes import letter  # type: ignore[import-untyped]
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet  # type: ignore[import-untyped]
 from reportlab.lib.units import inch  # type: ignore[import-untyped]
+from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
 from reportlab.platypus import (  # type: ignore[import-untyped]
     HRFlowable,
     Image,
@@ -30,23 +32,35 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
 
 from contracts import (
     ChartArtifact,
+    DualFuelAccountResult,
     ExecutiveReportPayload,
     ExploratoryTrendPayload,
+    LocaleCode,
+    ManualNraEntry,
     NreDetectionResult,
+    ReportBrandingConfig,
+    SlopeBreakDiagnostic,
 )
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
     generate_nre_residuals_chart,
 )
+from modules.reporting.i18n import (
+    resolve_safe_logo_path,
+    t,
+    validate_accent_color,
+)
 from modules.reporting.templates import (
     _executive_bullets,
     _format_confidence_pct,
+    _format_pct,
+    _format_rate,
+    _status_label,
     format_currency,
     format_metric_number,
 )
 from modules.reporting.verifier import GroundingVerificationError, verify_report_grounding
 
-_NAVY = colors.HexColor("#0F172A")
 _SLATE = colors.HexColor("#475569")
 _MUTED = colors.HexColor("#64748B")
 _BORDER = colors.HexColor("#CBD5E1")
@@ -58,6 +72,8 @@ _FAIL_BG = colors.HexColor("#FEE2E2")
 _FAIL_FG = colors.HexColor("#991B1B")
 _WARN_BG = colors.HexColor("#FEF3C7")
 _WARN_FG = colors.HexColor("#92400E")
+_INFO_BG = colors.HexColor("#EFF6FF")
+_INFO_FG = colors.HexColor("#1D4ED8")
 
 
 def _esc(text: str) -> str:
@@ -100,13 +116,41 @@ def _resolve_png_chart(
     return None
 
 
-def _draw_footer(canvas: Any, doc: Any, report_id: str, badge_text: str) -> None:
+def _load_safe_logo_image(branding: ReportBrandingConfig | None) -> Image | None:
+    """Safely load a local raster logo for ReportLab without crashing on bad files."""
+    if branding is None or branding.logo_ref is None:
+        return None
+    logo_path = resolve_safe_logo_path(branding.logo_ref, for_pdf=True)
+    if logo_path is None:
+        return None
+    try:
+        # Force eager decode so truncated/corrupt files fail here instead of in doc.build().
+        reader = ImageReader(str(logo_path))
+        reader.getRGBData()
+        img = Image(str(logo_path))
+        if img.imageWidth and img.imageHeight:
+            max_h = 0.36 * inch
+            scale = min(max_h / img.imageHeight, (1.4 * inch) / img.imageWidth)
+            img.drawWidth = img.imageWidth * scale
+            img.drawHeight = img.imageHeight * scale
+        return img
+    except Exception:
+        return None
+
+
+def _draw_footer(
+    canvas: Any,
+    doc: Any,
+    report_id: str,
+    badge_text: str,
+    page_label: str,
+) -> None:
     canvas.saveState()
     canvas.setFont("Helvetica", 7.5)
     canvas.setFillColor(_MUTED)
     y = 0.34 * inch
-    canvas.drawString(0.5 * inch, y, f"meter-audit  |  Report {report_id}  |  {badge_text}")
-    canvas.drawRightString(letter[0] - 0.5 * inch, y, f"Page {doc.page}")
+    canvas.drawString(0.5 * inch, y, f"meter-audit  |  {report_id}  |  {badge_text}")
+    canvas.drawRightString(letter[0] - 0.5 * inch, y, f"{page_label} {doc.page}")
     canvas.restoreState()
 
 
@@ -115,8 +159,13 @@ def export_executive_pdf(
     output_path: Path | str,
     *,
     nre_result: NreDetectionResult | None = None,
+    locale: LocaleCode | None = None,
+    branding: ReportBrandingConfig | None = None,
+    dual_fuel_summary: DualFuelAccountResult | None = None,
+    manual_nra_entries: Sequence[ManualNraEntry] = (),
+    slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
 ) -> Path:
-    """Render a deterministic, number-grounded executive M&V 2.0 PDF report.
+    """Render a deterministic, number-grounded EN/FR executive M&V 2.0 PDF report.
 
     Raises
     ------
@@ -136,7 +185,32 @@ def export_executive_pdf(
             f"Expected ExecutiveReportPayload for PDF export, got {type(payload).__name__}."
         )
 
-    verification = verify_report_grounding(payload, nre_result=nre_result)
+    effective_locale: LocaleCode = locale if locale is not None else payload.locale
+    effective_branding = branding if branding is not None else payload.branding
+    effective_dual_fuel = (
+        dual_fuel_summary if dual_fuel_summary is not None else payload.dual_fuel_summary
+    )
+    effective_nra = (
+        tuple(manual_nra_entries)
+        if manual_nra_entries
+        else (payload.manual_nra_entries or payload.savings.manual_nra_entries)
+    )
+    effective_sb = (
+        slope_break_diagnostic
+        if slope_break_diagnostic is not None
+        else (payload.slope_break_diagnostic or payload.savings.slope_break_diagnostic)
+    )
+    accent_hex = validate_accent_color(
+        effective_branding.accent_color_hex if effective_branding is not None else None
+    )
+    accent_color = colors.HexColor(accent_hex)
+
+    # Verify strictly against the payload's own locale (preserving Grounding Rule).
+    verification = verify_report_grounding(
+        payload,
+        nre_result=nre_result,
+        locale=payload.locale,
+    )
     if not verification.passed:
         raise GroundingVerificationError(verification)
 
@@ -148,36 +222,36 @@ def export_executive_pdf(
         "MvTitle",
         parent=styles["Heading1"],
         fontName="Helvetica-Bold",
-        fontSize=15.5,
-        leading=19,
-        textColor=_NAVY,
+        fontSize=15.0,
+        leading=18.5,
+        textColor=accent_color,
         spaceAfter=2,
     )
     meta_style = ParagraphStyle(
         "MvMeta",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=7.8,
-        leading=10.5,
+        fontSize=7.7,
+        leading=10.3,
         textColor=_SLATE,
     )
     section_style = ParagraphStyle(
         "MvSection",
         parent=styles["Heading2"],
         fontName="Helvetica-Bold",
-        fontSize=9.2,
-        leading=12,
-        textColor=_NAVY,
-        spaceBefore=10,
+        fontSize=9.0,
+        leading=11.5,
+        textColor=accent_color,
+        spaceBefore=9,
         spaceAfter=4,
     )
     body_style = ParagraphStyle(
         "MvBody",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=8.4,
-        leading=11.5,
-        textColor=_NAVY,
+        fontSize=8.3,
+        leading=11.2,
+        textColor=colors.HexColor("#0F172A"),
     )
     bullet_style = ParagraphStyle(
         "MvBullet",
@@ -189,8 +263,8 @@ def export_executive_pdf(
     cell_style = ParagraphStyle(
         "MvCell",
         parent=body_style,
-        fontSize=7.7,
-        leading=9.8,
+        fontSize=7.5,
+        leading=9.6,
     )
     cell_bold_style = ParagraphStyle(
         "MvCellBold",
@@ -200,7 +274,7 @@ def export_executive_pdf(
     caption_style = ParagraphStyle(
         "MvCaption",
         parent=meta_style,
-        fontSize=7.3,
+        fontSize=7.2,
         alignment=1,
         textColor=_MUTED,
         spaceAfter=4,
@@ -209,22 +283,23 @@ def export_executive_pdf(
         "MvKpiLabel",
         parent=meta_style,
         fontName="Helvetica-Bold",
-        fontSize=6.8,
-        leading=8.5,
+        fontSize=6.7,
+        leading=8.3,
         textColor=_MUTED,
     )
     kpi_value_style = ParagraphStyle(
         "MvKpiValue",
         parent=title_style,
-        fontSize=12.0,
-        leading=14.5,
+        fontSize=11.8,
+        leading=14.2,
+        textColor=colors.HexColor("#0F172A"),
         spaceAfter=1,
     )
     kpi_sub_style = ParagraphStyle(
         "MvKpiSub",
         parent=meta_style,
-        fontSize=6.9,
-        leading=8.5,
+        fontSize=6.8,
+        leading=8.3,
         textColor=_SLATE,
     )
 
@@ -232,30 +307,70 @@ def export_executive_pdf(
     sav = payload.savings
     profile = payload.meter_profile
     unit = sav.unit.value
-    conf_str = _format_confidence_pct(sav.confidence_level)
-    content_width = letter[0] - 1.0 * inch  # 7.5 in
+    conf_str = _format_confidence_pct(sav.confidence_level, effective_locale)
+    content_width = letter[0] - 1.0 * inch
 
     story: list[Any] = []
 
+    # 0. Optional White-Label Branding Bar
+    if effective_branding is not None:
+        logo_img = _load_safe_logo_image(effective_branding)
+        brand_text = (
+            f'<font color="{accent_hex}"><b>{_esc(effective_branding.firm_name)}</b></font>'
+        )
+        if effective_branding.auditor_name:
+            auditor_lbl = t(effective_locale, "auditor")
+            brand_text += f"  |  {auditor_lbl}: {_esc(effective_branding.auditor_name)}"
+            if effective_branding.auditor_contact:
+                brand_text += f" ({_esc(effective_branding.auditor_contact)})"
+        if logo_img is not None:
+            brand_tbl = Table(
+                [[logo_img, Paragraph(brand_text, meta_style)]],
+                colWidths=[1.5 * inch, content_width - 1.5 * inch],
+            )
+        else:
+            brand_tbl = Table([[Paragraph(brand_text, meta_style)]], colWidths=[content_width])
+        brand_tbl.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        story.append(brand_tbl)
+
     # 1. Header + Status Badges
-    g14_text = "ASHRAE G14 PASS" if fit.passes_ashrae_g14 else "ASHRAE G14 FAIL"
+    g14_text = (
+        f"{t(effective_locale, 'ashrae_g14_short')} {t(effective_locale, 'pass')}"
+        if fit.passes_ashrae_g14
+        else f"{t(effective_locale, 'ashrae_g14_short')} {t(effective_locale, 'fail')}"
+    )
     g14_bg, g14_fg = (_PASS_BG, _PASS_FG) if fit.passes_ashrae_g14 else (_FAIL_BG, _FAIL_FG)
-    sig_text = "STATISTICALLY SIGNIFICANT" if sav.statistically_significant else "NOT SIGNIFICANT"
+    sig_text = (
+        t(effective_locale, "sig_badge_yes").upper()
+        if sav.statistically_significant
+        else t(effective_locale, "sig_badge_no").upper()
+    )
     sig_bg, sig_fg = (_PASS_BG, _PASS_FG) if sav.statistically_significant else (_WARN_BG, _WARN_FG)
 
     header_left = [
-        Paragraph("Executive M&amp;V 2.0 Retrofit Savings Report", title_style),
+        Paragraph(_esc(t(effective_locale, "report_title")), title_style),
         Paragraph(
-            f"Site: <b>{_esc(payload.site_id)}</b>  |  "
-            f"Report ID: {_esc(payload.report_id)}  |  "
-            f"Model: {_esc(sav.baseline_model_id)}  |  "
-            f"Generated: {_esc(payload.generated_at.isoformat())}",
+            f"{_esc(t(effective_locale, 'site'))}: <b>{_esc(payload.site_id)}</b>  |  "
+            f"{_esc(t(effective_locale, 'report_id'))}: {_esc(payload.report_id)}  |  "
+            f"{_esc(t(effective_locale, 'baseline_model_id'))}: {_esc(sav.baseline_model_id)}",
             meta_style,
         ),
         Paragraph(
-            f"Reporting Period: {_esc(sav.reporting_start.isoformat())} to "
+            f"{_esc(t(effective_locale, 'reporting_period'))}: "
+            f"{_esc(sav.reporting_start.isoformat())} {_esc(t(effective_locale, 'to'))} "
             f"{_esc(sav.reporting_end.isoformat())}  |  "
-            f"Granularity: {_esc(fit.granularity.value)}  |  Unit: {_esc(unit)}",
+            f"{_esc(t(effective_locale, 'granularity'))}: {_esc(fit.granularity.value)}  |  "
+            f"{_esc(t(effective_locale, 'unit'))}: {_esc(unit)}",
             meta_style,
         ),
     ]
@@ -263,18 +378,18 @@ def export_executive_pdf(
         [
             [
                 Paragraph(
-                    f'<font color="{g14_fg.hexval()}"><b>{g14_text}</b></font>',
-                    ParagraphStyle("B1", parent=cell_style, fontSize=6.8, alignment=1),
+                    f'<font color="{g14_fg.hexval()}"><b>{_esc(g14_text)}</b></font>',
+                    ParagraphStyle("B1", parent=cell_style, fontSize=6.6, alignment=1),
                 )
             ],
             [
                 Paragraph(
-                    f'<font color="{sig_fg.hexval()}"><b>{sig_text}</b></font>',
-                    ParagraphStyle("B2", parent=cell_style, fontSize=6.6, alignment=1),
+                    f'<font color="{sig_fg.hexval()}"><b>{_esc(sig_text)}</b></font>',
+                    ParagraphStyle("B2", parent=cell_style, fontSize=6.4, alignment=1),
                 )
             ],
         ],
-        colWidths=[1.65 * inch],
+        colWidths=[1.75 * inch],
     )
     badge_table.setStyle(
         TableStyle(
@@ -285,7 +400,6 @@ def export_executive_pdf(
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                 ("LEFTPADDING", (0, 0), (-1, -1), 6),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ("ROWBACKGROUNDS", (0, 0), (-1, -1), [g14_bg, sig_bg]),
                 ("BOX", (0, 0), (0, 0), 0.5, g14_fg),
                 ("BOX", (0, 1), (0, 1), 0.5, sig_fg),
             ]
@@ -293,7 +407,7 @@ def export_executive_pdf(
     )
     header_tbl = Table(
         [[header_left, badge_table]],
-        colWidths=[content_width - 1.75 * inch, 1.75 * inch],
+        colWidths=[content_width - 1.85 * inch, 1.85 * inch],
     )
     header_tbl.setStyle(
         TableStyle(
@@ -307,14 +421,15 @@ def export_executive_pdf(
         )
     )
     story.append(header_tbl)
-    story.append(HRFlowable(width="100%", thickness=1.4, color=_NAVY, spaceAfter=8))
+    story.append(HRFlowable(width="100%", thickness=1.4, color=accent_color, spaceAfter=8))
 
     # 2. Grounding Audit Badge Bar
     badge_text = (
-        f"GROUNDING VERIFIED — PASS ({verification.checked_claim_count}/"
-        f"{verification.checked_claim_count} claims verified; "
-        f"{verification.checked_markdown_number_count} MD / "
-        f"{verification.checked_html_number_count} HTML numbers audited)"
+        f"{t(effective_locale, 'grounding_verified')} — {t(effective_locale, 'pass')} "
+        f"({verification.checked_claim_count}/{verification.checked_claim_count} "
+        f"{t(effective_locale, 'claims_verified')}; "
+        f"{verification.checked_markdown_number_count} {t(effective_locale, 'md_numbers')} / "
+        f"{verification.checked_html_number_count} {t(effective_locale, 'html_numbers')})"
     )
     audit_bar = Table(
         [[Paragraph(f'<font color="#166534"><b>{_esc(badge_text)}</b></font>', cell_style)]],
@@ -337,45 +452,60 @@ def export_executive_pdf(
     # 3. Executive KPI Cards
     kpis: list[tuple[str, str, str]] = [
         (
-            "AVOIDED ENERGY",
-            f"{format_metric_number(sav.avoided_kwh)} {unit}",
-            f"{format_metric_number(sav.savings_pct)}% vs. baseline",
+            t(effective_locale, "kpi_avoided").upper(),
+            f"{format_metric_number(sav.avoided_kwh, effective_locale)} {unit}",
+            f"{_format_pct(sav.savings_pct, effective_locale)} "
+            f"{t(effective_locale, 'kpi_vs_baseline')}",
         ),
         (
-            "UNCERTAINTY",
-            f"±{format_metric_number(sav.uncertainty_pct)}%",
-            f"{conf_str} confidence",
+            t(effective_locale, "kpi_uncertainty").upper(),
+            f"±{_format_pct(sav.uncertainty_pct, effective_locale)}",
+            f"{conf_str} {t(effective_locale, 'confidence')}",
         ),
         (
-            "BASELINE CV(RMSE)",
-            f"{format_metric_number(fit.cv_rmse)}%",
-            f"limit <= {format_metric_number(fit.thresholds.max_cv_rmse)}%",
+            t(effective_locale, "kpi_cv_rmse").upper(),
+            _format_pct(fit.cv_rmse, effective_locale),
+            f"{t(effective_locale, 'kpi_limit')} <= "
+            f"{_format_pct(fit.thresholds.max_cv_rmse, effective_locale)}",
         ),
     ]
     if sav.cost_saved is not None:
         sub = (
-            f"tariff {sav.tariff_id}"
+            f"{t(effective_locale, 'tariff_id')} {sav.tariff_id}"
             if sav.tariff_id is not None
             else (
-                f"at ${format_metric_number(sav.rate_per_kwh)}/{unit}"
+                _format_rate(sav.rate_per_kwh, unit, effective_locale)
                 if sav.rate_per_kwh is not None
-                else "utility cost impact"
+                else t(effective_locale, "cost_saved")
             )
         )
-        kpis.append(("COST SAVED", format_currency(sav.cost_saved), sub))
+        kpis.append(
+            (
+                t(effective_locale, "kpi_cost_saved").upper(),
+                format_currency(sav.cost_saved, effective_locale),
+                sub,
+            )
+        )
     elif sav.co2_saved_kg is not None:
         sub = (
-            f"{sav.emission_factor_metadata.region_code}"
+            sav.emission_factor_metadata.region_code
             if sav.emission_factor_metadata is not None
-            else "emissions impact"
+            else t(effective_locale, "co2_avoided")
         )
-        kpis.append(("CO2 AVOIDED", f"{format_metric_number(sav.co2_saved_kg)} kg", sub))
+        kpis.append(
+            (
+                t(effective_locale, "kpi_co2_avoided").upper(),
+                f"{format_metric_number(sav.co2_saved_kg, effective_locale)} kg",
+                sub,
+            )
+        )
     else:
         kpis.append(
             (
-                "COUNTERFACTUAL",
-                f"{format_metric_number(sav.counterfactual_kwh)} {unit}",
-                f"Actual: {format_metric_number(sav.actual_kwh)} {unit}",
+                t(effective_locale, "kpi_counterfactual").upper(),
+                f"{format_metric_number(sav.counterfactual_kwh, effective_locale)} {unit}",
+                f"{t(effective_locale, 'actual')}: "
+                f"{format_metric_number(sav.actual_kwh, effective_locale)} {unit}",
             )
         )
 
@@ -396,6 +526,7 @@ def export_executive_pdf(
                 ("BOX", (1, 0), (1, 0), 0.6, _BORDER),
                 ("BOX", (2, 0), (2, 0), 0.6, _BORDER),
                 ("BOX", (3, 0), (3, 0), 0.6, _BORDER),
+                ("LINEABOVE", (0, 0), (-1, 0), 2.0, accent_color),
                 ("TOPPADDING", (0, 0), (-1, -1), 6),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
                 ("LEFTPADDING", (0, 0), (-1, -1), 8),
@@ -407,9 +538,24 @@ def export_executive_pdf(
     story.append(kpi_tbl)
 
     # 4. Executive Summary
-    story.append(Paragraph("EXECUTIVE SUMMARY", section_style))
-    for bullet in _executive_bullets(fit, sav):
+    story.append(Paragraph(_esc(t(effective_locale, "executive_summary").upper()), section_style))
+    for bullet in _executive_bullets(fit, sav, locale=effective_locale):
         story.append(Paragraph(_esc(bullet), bullet_style, bulletText="•"))
+
+    sub_tbl_style = TableStyle(
+        [
+            ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
+            ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
+            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+            ("FONTSIZE", (0, 1), (-1, -1), 7.5),
+            ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ]
+    )
 
     # 5. Embedded Chart(s)
     with tempfile.TemporaryDirectory(prefix="meter_audit_pdf_") as tmp_name:
@@ -425,11 +571,11 @@ def export_executive_pdf(
 
         if chart_items:
             heading = (
-                "VERIFICATION & DIAGNOSTIC CHARTS"
+                t(effective_locale, "charts_multi").upper()
                 if len(chart_items) > 1
-                else "ACTUAL VS. COUNTERFACTUAL BASELINE"
+                else t(effective_locale, "charts_single").upper()
             )
-            story.append(Paragraph(heading, section_style))
+            story.append(Paragraph(_esc(heading), section_style))
             for png_path, caption in chart_items:
                 img = Image(str(png_path))
                 aspect = img.imageHeight / img.imageWidth if img.imageWidth else 0.5
@@ -442,72 +588,119 @@ def export_executive_pdf(
 
         # 6. Side-by-side Headline Savings & ASHRAE G14 Reliability
         savings_rows: list[list[Any]] = [
-            [Paragraph("Metric", cell_bold_style), Paragraph("Value", cell_bold_style)],
-            ["Counterfactual Baseline", f"{format_metric_number(sav.counterfactual_kwh)} {unit}"],
-            ["Actual Consumption", f"{format_metric_number(sav.actual_kwh)} {unit}"],
-            ["Avoided Energy", f"{format_metric_number(sav.avoided_kwh)} {unit}"],
-            ["Relative Savings", f"{format_metric_number(sav.savings_pct)}%"],
-            [f"Uncertainty ({conf_str})", f"±{format_metric_number(sav.uncertainty_pct)}%"],
-            ["Statistically Significant", "Yes" if sav.statistically_significant else "No"],
+            [
+                Paragraph(_esc(t(effective_locale, "metric")), cell_bold_style),
+                Paragraph(_esc(t(effective_locale, "value")), cell_bold_style),
+            ],
+            [
+                t(effective_locale, "counterfactual"),
+                f"{format_metric_number(sav.counterfactual_kwh, effective_locale)} {unit}",
+            ],
+            [
+                t(effective_locale, "actual"),
+                f"{format_metric_number(sav.actual_kwh, effective_locale)} {unit}",
+            ],
+            [
+                t(effective_locale, "avoided_energy"),
+                f"{format_metric_number(sav.avoided_kwh, effective_locale)} {unit}",
+            ],
+            [
+                t(effective_locale, "relative_savings"),
+                _format_pct(sav.savings_pct, effective_locale),
+            ],
+            [
+                f"{t(effective_locale, 'uncertainty_short')} ({conf_str})",
+                f"±{_format_pct(sav.uncertainty_pct, effective_locale)}",
+            ],
+            [
+                t(effective_locale, "statistically_significant"),
+                t(effective_locale, "yes")
+                if sav.statistically_significant
+                else t(effective_locale, "no"),
+            ],
         ]
         if sav.tariff_id is not None:
-            savings_rows.append(["Tariff Schedule ID", sav.tariff_id])
+            savings_rows.append([t(effective_locale, "tariff_id"), sav.tariff_id])
         if sav.rate_per_kwh is not None:
             savings_rows.append(
-                ["Energy Rate", f"${format_metric_number(sav.rate_per_kwh)}/{unit}"]
+                [
+                    t(effective_locale, "energy_rate"),
+                    _format_rate(sav.rate_per_kwh, unit, effective_locale),
+                ]
             )
         if sav.energy_cost_saved is not None:
-            savings_rows.append(["Energy Cost Saved", format_currency(sav.energy_cost_saved)])
+            savings_rows.append(
+                [
+                    t(effective_locale, "energy_cost_saved"),
+                    format_currency(sav.energy_cost_saved, effective_locale),
+                ]
+            )
         if sav.demand_cost_saved is not None:
-            savings_rows.append(["Demand Cost Saved", format_currency(sav.demand_cost_saved)])
+            savings_rows.append(
+                [
+                    t(effective_locale, "demand_cost_saved"),
+                    format_currency(sav.demand_cost_saved, effective_locale),
+                ]
+            )
+        if sav.carbon_levy_saved is not None:
+            savings_rows.append(
+                [
+                    t(effective_locale, "carbon_levy_saved"),
+                    format_currency(sav.carbon_levy_saved, effective_locale),
+                ]
+            )
         if sav.cost_saved is not None:
-            savings_rows.append(["Cost Saved", format_currency(sav.cost_saved)])
+            cost_lbl = t(effective_locale, "cost_saved")
+            if sav.currency is not None:
+                cost_lbl = f"{cost_lbl} ({sav.currency})"
+            savings_rows.append([cost_lbl, format_currency(sav.cost_saved, effective_locale)])
         if sav.co2_factor_kg_per_kwh is not None:
             savings_rows.append(
-                ["CO2 Factor", f"{format_metric_number(sav.co2_factor_kg_per_kwh)} kg CO2/{unit}"]
+                [
+                    t(effective_locale, "co2_factor"),
+                    (
+                        f"{format_metric_number(sav.co2_factor_kg_per_kwh, effective_locale)} "
+                        f"kg CO2/{unit}"
+                    ),
+                ]
             )
         if sav.co2_saved_kg is not None:
-            savings_rows.append(["CO2 Avoided", f"{format_metric_number(sav.co2_saved_kg)} kg CO2"])
+            savings_rows.append(
+                [
+                    t(effective_locale, "co2_avoided"),
+                    f"{format_metric_number(sav.co2_saved_kg, effective_locale)} kg CO2",
+                ]
+            )
 
         min_r2_txt = (
-            f">= {format_metric_number(fit.thresholds.min_r_squared)}"
+            f">= {format_metric_number(fit.thresholds.min_r_squared, effective_locale)}"
             if fit.thresholds.min_r_squared is not None
-            else "Informational"
+            else t(effective_locale, "informational")
         )
         fit_rows: list[list[Any]] = [
             [
-                Paragraph("Metric", cell_bold_style),
-                Paragraph("Observed", cell_bold_style),
-                Paragraph("Threshold", cell_bold_style),
+                Paragraph(_esc(t(effective_locale, "metric")), cell_bold_style),
+                Paragraph(_esc(t(effective_locale, "observed")), cell_bold_style),
+                Paragraph(_esc(t(effective_locale, "threshold")), cell_bold_style),
             ],
             [
                 "CV(RMSE)",
-                f"{format_metric_number(fit.cv_rmse)}%",
-                f"<= {format_metric_number(fit.thresholds.max_cv_rmse)}%",
+                _format_pct(fit.cv_rmse, effective_locale),
+                f"<= {_format_pct(fit.thresholds.max_cv_rmse, effective_locale)}",
             ],
             [
                 "NMBE",
-                f"{format_metric_number(fit.nmbe)}%",
-                f"abs <= {format_metric_number(fit.thresholds.max_abs_nmbe)}%",
+                _format_pct(fit.nmbe, effective_locale),
+                f"abs <= {_format_pct(fit.thresholds.max_abs_nmbe, effective_locale)}",
             ],
-            ["R²", format_metric_number(fit.r_squared), min_r2_txt],
-            ["Observations", format_metric_number(fit.n_observations), fit.granularity.value],
+            ["R²", format_metric_number(fit.r_squared, effective_locale), min_r2_txt],
+            [
+                t(effective_locale, "observations"),
+                format_metric_number(fit.n_observations, effective_locale),
+                fit.granularity.value,
+            ],
         ]
 
-        sub_tbl_style = TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
-                ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
-                ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-                ("FONTSIZE", (0, 1), (-1, -1), 7.6),
-                ("TEXTCOLOR", (0, 0), (-1, -1), _NAVY),
-                ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-                ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
-                ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
         sav_tbl = Table(savings_rows, colWidths=[1.95 * inch, 1.65 * inch])
         sav_tbl.setStyle(sub_tbl_style)
         fit_tbl = Table(fit_rows, colWidths=[1.15 * inch, 1.1 * inch, 1.4 * inch])
@@ -517,8 +710,22 @@ def export_executive_pdf(
         two_col = Table(
             [
                 [
-                    [Paragraph("HEADLINE SAVINGS SUMMARY", section_style), sav_tbl],
-                    [Paragraph("BASELINE RELIABILITY (ASHRAE G14)", section_style), fit_tbl],
+                    [
+                        Paragraph(
+                            _esc(t(effective_locale, "headline_savings").upper()), section_style
+                        ),
+                        sav_tbl,
+                    ],
+                    [
+                        Paragraph(
+                            _esc(
+                                f"{t(effective_locale, 'baseline_reliability')} "
+                                f"({t(effective_locale, 'ashrae_g14_short')})"
+                            ).upper(),
+                            section_style,
+                        ),
+                        fit_tbl,
+                    ],
                 ]
             ],
             colWidths=[3.72 * inch, 3.78 * inch],
@@ -535,24 +742,165 @@ def export_executive_pdf(
         )
         story.append(two_col)
 
+        # Optional Dual-Fuel Net Site Summary Table
+        if effective_dual_fuel is not None:
+            df = effective_dual_fuel
+            curr = df.currency
+            elec = df.electricity_savings
+            gas = df.gas_savings
+            story.append(
+                Paragraph(_esc(t(effective_locale, "dual_fuel_heading").upper()), section_style)
+            )
+            df_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "fuel_stream")), cell_bold_style),
+                    Paragraph("Ref. (kWh)", cell_bold_style),
+                    Paragraph(
+                        "Actual (kWh)" if effective_locale == "en" else "Réel (kWh)",
+                        cell_bold_style,
+                    ),
+                    Paragraph(
+                        "Avoided (kWh)" if effective_locale == "en" else "Évité (kWh)",
+                        cell_bold_style,
+                    ),
+                    Paragraph("%", cell_bold_style),
+                    Paragraph(f"{t(effective_locale, 'cost_saved')} ({curr})", cell_bold_style),
+                    Paragraph("CO2e (kg)", cell_bold_style),
+                ],
+                [
+                    t(effective_locale, "electricity"),
+                    format_metric_number(elec.counterfactual_kwh, effective_locale),
+                    format_metric_number(elec.actual_kwh, effective_locale),
+                    format_metric_number(elec.avoided_kwh, effective_locale),
+                    _format_pct(elec.savings_pct, effective_locale),
+                    format_currency(elec.cost_saved, effective_locale)
+                    if elec.cost_saved is not None
+                    else "N/A",
+                    format_metric_number(elec.co2_saved_kg, effective_locale)
+                    if elec.co2_saved_kg is not None
+                    else "N/A",
+                ],
+                [
+                    t(effective_locale, "natural_gas"),
+                    format_metric_number(gas.counterfactual_kwh, effective_locale),
+                    format_metric_number(gas.actual_kwh, effective_locale),
+                    format_metric_number(gas.avoided_kwh, effective_locale),
+                    _format_pct(gas.savings_pct, effective_locale),
+                    format_currency(gas.cost_saved, effective_locale)
+                    if gas.cost_saved is not None
+                    else "N/A",
+                    format_metric_number(gas.co2_saved_kg, effective_locale)
+                    if gas.co2_saved_kg is not None
+                    else "N/A",
+                ],
+                [
+                    Paragraph(_esc(t(effective_locale, "net_site_total")), cell_bold_style),
+                    Paragraph(
+                        _esc(format_metric_number(df.net_counterfactual_kwh, effective_locale)),
+                        cell_bold_style,
+                    ),
+                    Paragraph(
+                        _esc(format_metric_number(df.net_actual_kwh, effective_locale)),
+                        cell_bold_style,
+                    ),
+                    Paragraph(
+                        _esc(format_metric_number(df.net_avoided_kwh, effective_locale)),
+                        cell_bold_style,
+                    ),
+                    Paragraph(
+                        _esc(_format_pct(df.net_savings_pct, effective_locale)), cell_bold_style
+                    ),
+                    Paragraph(
+                        _esc(
+                            format_currency(df.net_cost_saved, effective_locale)
+                            if df.net_cost_saved is not None
+                            else "N/A"
+                        ),
+                        cell_bold_style,
+                    ),
+                    Paragraph(
+                        _esc(
+                            format_metric_number(df.net_co2_saved_kg, effective_locale)
+                            if df.net_co2_saved_kg is not None
+                            else "N/A"
+                        ),
+                        cell_bold_style,
+                    ),
+                ],
+            ]
+            df_tbl = Table(
+                df_data,
+                colWidths=[
+                    1.25 * inch,
+                    1.05 * inch,
+                    1.05 * inch,
+                    1.05 * inch,
+                    0.75 * inch,
+                    1.3 * inch,
+                    1.05 * inch,
+                ],
+            )
+            df_tbl.setStyle(sub_tbl_style)
+            story.append(df_tbl)
+
+        # Optional Cold-Climate Slope-Break Diagnostic Callout
+        if effective_sb is not None:
+            story.append(Spacer(1, 6))
+            sb_bg, sb_fg = (_WARN_BG, _WARN_FG) if effective_sb.detected else (_INFO_BG, _INFO_FG)
+            sb_lbl = (
+                t(effective_locale, "slope_break_detected")
+                if effective_sb.detected
+                else t(effective_locale, "slope_break_not_detected")
+            )
+            sb_text = (
+                f"<b>{_esc(t(effective_locale, 'slope_break_heading'))}:</b> {_esc(sb_lbl)}  |  "
+                f"{_esc(t(effective_locale, 'threshold_temp'))}: "
+                f"{format_metric_number(effective_sb.threshold_temp_c, effective_locale)} °C  |  "
+                f"{_esc(t(effective_locale, 'cold_obs_count'))}: "
+                f"{format_metric_number(effective_sb.cold_observation_count, effective_locale)}"
+                f"<br/>{_esc(effective_sb.diagnostic_note)}"
+            )
+            sb_tbl = Table([[Paragraph(sb_text, cell_style)]], colWidths=[content_width])
+            sb_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), sb_bg),
+                        ("LINEBEFORE", (0, 0), (0, -1), 2.5, sb_fg),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ]
+                )
+            )
+            story.append(sb_tbl)
+
         # Optional V2 Provenance Block
         if sav.emission_factor_metadata is not None or sav.tariff_id is not None:
-            story.append(Paragraph("TARIFF & EMISSION-FACTOR PROVENANCE", section_style))
+            story.append(
+                Paragraph(_esc(t(effective_locale, "provenance_heading").upper()), section_style)
+            )
             prov_lines: list[str] = []
             if sav.tariff_id is not None:
-                parts = [f"<b>Tariff Schedule:</b> {_esc(sav.tariff_id)}"]
+                parts = [f"<b>{_esc(t(effective_locale, 'tariff_id'))}:</b> {_esc(sav.tariff_id)}"]
                 if sav.energy_cost_saved is not None:
-                    parts.append(f"Energy Cost Saved: {format_currency(sav.energy_cost_saved)}")
+                    parts.append(
+                        f"{_esc(t(effective_locale, 'energy_cost_saved'))}: "
+                        f"{format_currency(sav.energy_cost_saved, effective_locale)}"
+                    )
                 if sav.demand_cost_saved is not None:
-                    parts.append(f"Demand Cost Saved: {format_currency(sav.demand_cost_saved)}")
+                    parts.append(
+                        f"{_esc(t(effective_locale, 'demand_cost_saved'))}: "
+                        f"{format_currency(sav.demand_cost_saved, effective_locale)}"
+                    )
                 prov_lines.append("  |  ".join(parts))
             if sav.emission_factor_metadata is not None:
                 ef = sav.emission_factor_metadata
                 prov_lines.append(
-                    f"<b>Emission Factor:</b> {_esc(ef.source)} {_esc(ef.edition)} "
-                    f"(region {_esc(ef.region_code)}, {ef.country_code}, "
-                    f"effective {ef.effective_year}): "
-                    f"{format_metric_number(ef.kg_co2e_per_kwh)} kg CO2e/{_esc(unit)} — "
+                    f"<b>{_esc(t(effective_locale, 'emission_provenance'))}:</b> "
+                    f"{_esc(ef.source)} {_esc(ef.edition)} "
+                    f"({_esc(ef.region_code)}, {ef.country_code}, {ef.effective_year}): "
+                    f"{format_metric_number(ef.kg_co2e_per_kwh, effective_locale)} "
+                    f"kg CO2e/{_esc(unit)} — "
                     f"{_esc(ef.attribution)}"
                 )
             prov_tbl = Table(
@@ -575,7 +923,7 @@ def export_executive_pdf(
 
         if fit.diagnostic_flags:
             story.append(Spacer(1, 5))
-            flag_text = "<b>Diagnostic Flags:</b> " + "; ".join(
+            flag_text = f"<b>{_esc(t(effective_locale, 'diagnostic_flags'))}:</b> " + "; ".join(
                 _esc(flag) for flag in fit.diagnostic_flags
             )
             flag_tbl = Table([[Paragraph(flag_text, cell_style)]], colWidths=[content_width])
@@ -593,57 +941,114 @@ def export_executive_pdf(
             story.append(flag_tbl)
 
         # 7. Period-by-Period Comparison Table
-        story.append(Paragraph("PERIOD-BY-PERIOD COMPARISON", section_style))
+        story.append(
+            Paragraph(_esc(t(effective_locale, "period_comparison").upper()), section_style)
+        )
         monthly_data: list[list[Any]] = [
             [
-                Paragraph("Period", cell_bold_style),
-                Paragraph(f"Counterfactual ({_esc(unit)})", cell_bold_style),
-                Paragraph(f"Actual ({_esc(unit)})", cell_bold_style),
-                Paragraph(f"Avoided ({_esc(unit)})", cell_bold_style),
-                Paragraph("Avg Temp (°C)", cell_bold_style),
+                Paragraph(_esc(t(effective_locale, "period")), cell_bold_style),
+                Paragraph(
+                    _esc(f"{t(effective_locale, 'counterfactual')} ({unit})"), cell_bold_style
+                ),
+                Paragraph(_esc(f"{t(effective_locale, 'actual')} ({unit})"), cell_bold_style),
+                Paragraph(
+                    _esc(f"{t(effective_locale, 'avoided_energy')} ({unit})"), cell_bold_style
+                ),
+                Paragraph(_esc(t(effective_locale, "avg_temp")), cell_bold_style),
             ]
         ]
         for row in sav.monthly_comparison:
             temp_txt = (
-                format_metric_number(row.avg_temperature_c)
+                format_metric_number(row.avg_temperature_c, effective_locale)
                 if row.avg_temperature_c is not None
                 else "N/A"
             )
             monthly_data.append(
                 [
                     row.period_start.strftime("%Y-%m"),
-                    format_metric_number(row.counterfactual_kwh),
-                    format_metric_number(row.actual_kwh),
-                    format_metric_number(row.avoided_kwh),
+                    format_metric_number(row.counterfactual_kwh, effective_locale),
+                    format_metric_number(row.actual_kwh, effective_locale),
+                    format_metric_number(row.avoided_kwh, effective_locale),
                     temp_txt,
                 ]
             )
         monthly_tbl = Table(
             monthly_data,
-            colWidths=[1.3 * inch, 1.65 * inch, 1.55 * inch, 1.55 * inch, 1.45 * inch],
+            colWidths=[1.15 * inch, 1.8 * inch, 1.6 * inch, 1.6 * inch, 1.35 * inch],
             repeatRows=1,
         )
         monthly_tbl.setStyle(sub_tbl_style)
         story.append(monthly_tbl)
 
+        # 7b. Optional Compliance Checklist
+        if payload.compliance_checklist:
+            story.append(
+                Paragraph(_esc(t(effective_locale, "compliance_heading").upper()), section_style)
+            )
+            cl_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "standard")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "req_id")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "requirement")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "status")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "evidence")), cell_bold_style),
+                ]
+            ]
+            for item in payload.compliance_checklist:
+                cl_data.append(
+                    [
+                        item.standard,
+                        item.requirement_id,
+                        Paragraph(_esc(item.requirement_label), cell_style),
+                        _status_label(item.status, effective_locale),
+                        Paragraph(_esc(item.evidence), cell_style),
+                    ]
+                )
+            cl_tbl = Table(
+                cl_data,
+                colWidths=[1.05 * inch, 1.0 * inch, 2.35 * inch, 0.9 * inch, 2.2 * inch],
+                repeatRows=1,
+            )
+            cl_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
+                        ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
+                        ("FONTSIZE", (0, 1), (-1, -1), 7.0),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(cl_tbl)
+
         # 8. Optional NRE Change-Point Screening Appendix
         if nre_result is not None:
-            story.append(Paragraph("APPENDIX: NON-ROUTINE EVENT (NRE) SCREENING", section_style))
+            story.append(
+                Paragraph(_esc(t(effective_locale, "nre_heading").upper()), section_style)
+            )
             story.append(
                 Paragraph(
-                    f"<b>Method:</b> {_esc(nre_result.method)}  |  "
-                    f"<b>Penalty:</b> {format_metric_number(nre_result.penalty_value)}  |  "
-                    f"<b>Min Segment:</b> {format_metric_number(nre_result.min_segment_size)}  |  "
-                    f"<b>Observations:</b> {format_metric_number(nre_result.n_observations)}  |  "
-                    f"<b>Detected:</b> {format_metric_number(len(nre_result.change_points))}",
+                    f"<b>{_esc(t(effective_locale, 'nre_method'))}:</b> "
+                    f"{_esc(nre_result.method)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'nre_penalty'))}:</b> "
+                    f"{format_metric_number(nre_result.penalty_value, effective_locale)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'nre_min_segment'))}:</b> "
+                    f"{format_metric_number(nre_result.min_segment_size, effective_locale)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'observations'))}:</b> "
+                    f"{format_metric_number(nre_result.n_observations, effective_locale)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'nre_detected_count'))}:</b> "
+                    f"{format_metric_number(len(nre_result.change_points), effective_locale)}",
                     meta_style,
                 )
             )
             story.append(
                 Paragraph(
                     f"{_esc(nre_result.diagnostic_summary)} "
-                    "<i>(Non-destructive screening only; verified savings are not automatically "
-                    "adjusted.)</i>",
+                    f"<i>({_esc(t(effective_locale, 'nre_audit_note'))})</i>",
                     body_style,
                 )
             )
@@ -670,25 +1075,26 @@ def export_executive_pdf(
             if nre_result.change_points:
                 cp_data: list[list[Any]] = [
                     [
-                        Paragraph("Date", cell_bold_style),
-                        Paragraph("Segment", cell_bold_style),
-                        Paragraph("Pre Mean", cell_bold_style),
-                        Paragraph("Post Mean", cell_bold_style),
-                        Paragraph("Shift", cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "change_date")), cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "segment")), cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "pre_mean")), cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "post_mean")), cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "shift")), cell_bold_style),
                         Paragraph("z", cell_bold_style),
-                        Paragraph("Severity", cell_bold_style),
-                        Paragraph("Explanation", cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "severity")), cell_bold_style),
+                        Paragraph(_esc(t(effective_locale, "explanation")), cell_bold_style),
                     ]
                 ]
                 for cp in nre_result.change_points:
                     cp_data.append(
                         [
                             cp.change_date.isoformat(),
-                            f"{cp.segment_start.isoformat()} to {cp.segment_end.isoformat()}",
-                            format_metric_number(cp.pre_mean_residual),
-                            format_metric_number(cp.post_mean_residual),
-                            format_metric_number(cp.mean_shift),
-                            format_metric_number(cp.z_score),
+                            f"{cp.segment_start.isoformat()} {t(effective_locale, 'to')} "
+                            f"{cp.segment_end.isoformat()}",
+                            format_metric_number(cp.pre_mean_residual, effective_locale),
+                            format_metric_number(cp.post_mean_residual, effective_locale),
+                            format_metric_number(cp.mean_shift, effective_locale),
+                            format_metric_number(cp.z_score, effective_locale),
                             cp.severity,
                             Paragraph(_esc(cp.explanation), cell_style),
                         ]
@@ -723,20 +1129,81 @@ def export_executive_pdf(
                 )
                 story.append(cp_tbl)
 
+        # 8b. Optional Manual NRA Site-Event Appendix
+        if effective_nra:
+            story.append(
+                Paragraph(_esc(t(effective_locale, "manual_nra_heading").upper()), section_style)
+            )
+            story.append(
+                Paragraph(f"<i>{_esc(t(effective_locale, 'manual_nra_note'))}</i>", meta_style)
+            )
+            story.append(Spacer(1, 3))
+            nra_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "entry_id")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "event_date")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "category")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "description")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "reported_by")), cell_bold_style),
+                ]
+            ]
+            for entry in effective_nra:
+                date_str = entry.event_date.isoformat()
+                if entry.end_date is not None:
+                    date_str += f" {t(effective_locale, 'to')} {entry.end_date.isoformat()}"
+                desc_str = entry.description
+                if entry.estimated_impact_note:
+                    desc_str += f" [{entry.estimated_impact_note}]"
+                nra_data.append(
+                    [
+                        entry.entry_id,
+                        date_str,
+                        entry.category,
+                        Paragraph(_esc(desc_str), cell_style),
+                        entry.reported_by or "—",
+                    ]
+                )
+            nra_tbl = Table(
+                nra_data,
+                colWidths=[0.85 * inch, 1.3 * inch, 1.15 * inch, 3.15 * inch, 1.05 * inch],
+                repeatRows=1,
+            )
+            nra_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
+                        ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
+                        ("FONTSIZE", (0, 1), (-1, -1), 7.0),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(nra_tbl)
+
         # 9. Data Quality & Audit Trail
         suff = profile.sufficiency
-        story.append(Paragraph("DATA QUALITY & INGESTION AUDIT TRAIL", section_style))
+        story.append(
+            Paragraph(_esc(t(effective_locale, "data_quality_heading").upper()), section_style)
+        )
         story.append(
             Paragraph(
-                f"Source: {_esc(profile.file_path)}  |  "
-                f"Span: {profile.date_start.isoformat()} to {profile.date_end.isoformat()}  |  "
-                f"Intervals: {format_metric_number(profile.total_intervals)}  |  "
-                f"Missing: {format_metric_number(profile.missing_interval_count)} "
-                f"({format_metric_number(suff.missing_interval_pct)}%)  |  "
-                f"Outliers: {format_metric_number(len(profile.outlier_timestamps))}  |  "
-                f"Sufficiency: {_esc(suff.status.value.upper())} "
-                f"({format_metric_number(suff.observed_days)} / "
-                f"{format_metric_number(suff.min_required_days)} days)",
+                f"{_esc(t(effective_locale, 'source_file'))}: {_esc(profile.file_path)}  |  "
+                f"{_esc(t(effective_locale, 'meter_span'))}: {profile.date_start.isoformat()} "
+                f"{_esc(t(effective_locale, 'to'))} {profile.date_end.isoformat()}  |  "
+                f"{_esc(t(effective_locale, 'total_intervals'))}: "
+                f"{format_metric_number(profile.total_intervals, effective_locale)}  |  "
+                f"{_esc(t(effective_locale, 'missing_intervals'))}: "
+                f"{format_metric_number(profile.missing_interval_count, effective_locale)} "
+                f"({_format_pct(suff.missing_interval_pct, effective_locale)})  |  "
+                f"{_esc(t(effective_locale, 'data_sufficiency'))}: "
+                f"{_esc(suff.status.value.upper())} "
+                f"({format_metric_number(suff.observed_days, effective_locale)} / "
+                f"{format_metric_number(suff.min_required_days, effective_locale)} "
+                f"{_esc(t(effective_locale, 'observed_days'))})",
                 meta_style,
             )
         )
@@ -744,15 +1211,17 @@ def export_executive_pdf(
             story.append(
                 Paragraph(
                     f"<b>{_esc(rec.step)}:</b> {_esc(rec.description)} "
-                    f"(affected rows: {format_metric_number(rec.affected_rows)})",
+                    f"({_esc(t(effective_locale, 'affected_rows'))}: "
+                    f"{format_metric_number(rec.affected_rows, effective_locale)})",
                     bullet_style,
                     bulletText="•",
                 )
             )
         if not profile.audit_trail:
-            story.append(Paragraph("No ingestion transformations recorded.", meta_style))
+            story.append(Paragraph(_esc(t(effective_locale, "none_recorded")), meta_style))
 
-        # Build inside temp context so fallback PNG files remain readable during doc.build().
+        footer_badge = f"{t(effective_locale, 'grounding_verified')} {t(effective_locale, 'pass')}"
+        page_lbl = t(effective_locale, "page")
         doc = SimpleDocTemplate(
             str(dest),
             pagesize=letter,
@@ -760,13 +1229,13 @@ def export_executive_pdf(
             rightMargin=0.5 * inch,
             topMargin=0.45 * inch,
             bottomMargin=0.52 * inch,
-            title=f"Executive M&V 2.0 Report — {payload.site_id}",
+            title=f"{t(effective_locale, 'report_title')} — {payload.site_id}",
             author="meter-audit",
         )
         doc.build(
             story,
-            onFirstPage=lambda c, d: _draw_footer(c, d, payload.report_id, "GROUNDING PASS"),
-            onLaterPages=lambda c, d: _draw_footer(c, d, payload.report_id, "GROUNDING PASS"),
+            onFirstPage=lambda c, d: _draw_footer(c, d, payload.report_id, footer_badge, page_lbl),
+            onLaterPages=lambda c, d: _draw_footer(c, d, payload.report_id, footer_badge, page_lbl),
         )
 
     if not dest.exists() or dest.stat().st_size == 0:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -9,21 +10,29 @@ from typing import Literal
 from contracts import (
     ChartArtifact,
     DateGap,
+    DualFuelAccountResult,
     ExecutiveReportPayload,
     ExploratoryDataPoint,
     ExploratoryTrendPayload,
     GoodnessOfFitResult,
     Granularity,
+    LocaleCode,
+    ManualNraEntry,
     MeterProfile,
     NreDetectionResult,
+    ReportBrandingConfig,
     SavingsResult,
+    SlopeBreakDiagnostic,
     WeatherSeries,
+    ZeroDropoutClassification,
+    ZeroDropoutSpan,
 )
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
     generate_exploratory_raw_trend_chart,
     generate_nre_residuals_chart,
 )
+from modules.reporting.i18n import build_compliance_checklist
 from modules.reporting.templates import (
     build_grounded_claims,
     render_html_report,
@@ -62,7 +71,6 @@ def _derive_missing_months_and_gaps(
     else:
         start_ym = (meter_profile.date_start.year, meter_profile.date_start.month)
         span_end_ym = (meter_profile.date_end.year, meter_profile.date_end.month)
-        # For baseline requirements >= 300 days, evaluate the full 12-month CalTRACK cycle.
         expected_end_ym = (
             max(span_end_ym, _add_months(start_ym[0], start_ym[1], 11))
             if suff.min_required_days >= 300
@@ -110,35 +118,80 @@ def _derive_missing_months_and_gaps(
     return missing_months, date_gaps
 
 
+def _classify_point_zero(
+    point_date: date,
+    spans: tuple[ZeroDropoutSpan, ...],
+) -> ZeroDropoutClassification | None:
+    for span in spans:
+        if span.span_start <= point_date <= span.span_end:
+            return span.classification
+    return None
+
+
 def _build_remediation_summary(
     meter_profile: MeterProfile,
     missing_months: tuple[str, ...],
     date_gaps: tuple[DateGap, ...],
+    zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = (),
 ) -> str:
     suff = meter_profile.sufficiency
+    parts: list[str] = []
     if suff.remediation_guidance:
-        return suff.remediation_guidance
-
-    parts = [
-        f"Baseline sufficiency failed ({suff.observed_days} observed days vs. "
-        f"{suff.min_required_days} required; {suff.missing_interval_count} missing intervals / "
-        f"{suff.missing_interval_pct:.2f}%)."
-    ]
-    if missing_months:
+        parts.append(suff.remediation_guidance)
+    else:
         parts.append(
-            f"Missing calendar month(s) across the expected baseline cycle: "
-            f"{', '.join(missing_months)}."
+            f"Baseline sufficiency failed ({suff.observed_days} observed days vs. "
+            f"{suff.min_required_days} required; {suff.missing_interval_count} missing intervals / "
+            f"{suff.missing_interval_pct:.2f}%)."
         )
-    if date_gaps:
-        gap_strs = [
-            f"{g.gap_start.isoformat()} to {g.gap_end.isoformat()} ({g.missing_days} days)"
-            for g in date_gaps
+        if missing_months:
+            parts.append(
+                f"Missing calendar month(s) across the expected baseline cycle: "
+                f"{', '.join(missing_months)}."
+            )
+        explicit_gaps = [g for g in date_gaps if g.reason == "explicit_missing"]
+        if explicit_gaps:
+            gap_strs = [
+                f"{g.gap_start.isoformat()} to {g.gap_end.isoformat()} ({g.missing_days} days)"
+                for g in explicit_gaps
+            ]
+            parts.append(f"Explicit NaN gap(s) within uploaded span: {'; '.join(gap_strs)}.")
+        dropout_gaps = [g for g in date_gaps if g.reason != "explicit_missing"]
+        if dropout_gaps:
+            gap_strs = [
+                f"{g.gap_start.isoformat()} to {g.gap_end.isoformat()} "
+                f"({g.missing_days} days, {g.reason})"
+                for g in dropout_gaps
+            ]
+            parts.append(f"Converted dropout gap(s): {'; '.join(gap_strs)}.")
+
+    if zero_dropout_spans:
+        dropouts = [
+            s for s in zero_dropout_spans if s.classification != "valid_seasonal_zero"
         ]
-        parts.append(f"Date gap(s) within uploaded span: {'; '.join(gap_strs)}.")
-    parts.append(
-        "Upload complete utility data covering the missing period(s) to unlock an audit-ready "
-        "CalTRACK baseline and verified savings report."
-    )
+        seasonals = [
+            s for s in zero_dropout_spans if s.classification == "valid_seasonal_zero"
+        ]
+        if dropouts:
+            span_strs = [
+                f"{s.span_start.isoformat()} to {s.span_end.isoformat()} "
+                f"({s.zero_days} days, {s.classification})"
+                for s in dropouts
+            ]
+            parts.append(f"Zero-dropout span(s) detected: {'; '.join(span_strs)}.")
+        if seasonals:
+            span_strs = [
+                f"{s.span_start.isoformat()} to {s.span_end.isoformat()} "
+                f"({s.zero_days} days, valid_seasonal_zero)"
+                for s in seasonals
+            ]
+            parts.append(f"Valid seasonal zero span(s) preserved: {'; '.join(span_strs)}.")
+
+    if not suff.remediation_guidance:
+        parts.append(
+            "Upload complete utility data covering the missing period(s) to unlock an audit-ready "
+            "CalTRACK baseline and verified savings report."
+        )
     return " ".join(parts)
 
 
@@ -156,8 +209,7 @@ def build_exploratory_trend_payload(
     """Build a strictly non-audit-ready ``ExploratoryTrendPayload`` for partial data.
 
     Contains ZERO savings, counterfactual, cost, carbon, or baseline regression fields.
-    Raises ``ValueError`` if ``meter_profile.sufficiency.passed`` is True or if
-    ``normalized_series`` is absent.
+    Distinctly surfaces ``zero_dropout_spans`` separately from explicit ``NaN`` gaps.
     """
     if meter_profile.sufficiency.passed:
         raise ValueError(
@@ -176,17 +228,22 @@ def build_exploratory_trend_payload(
         for wp in weather_series.points:
             temp_by_date[wp.timestamp.date()] = wp.temperature_c
 
+    zero_spans = meter_profile.zero_dropout_spans or meter_profile.sufficiency.zero_dropout_spans
+
     raw_points = tuple(
         ExploratoryDataPoint(
             timestamp=pt.timestamp,
             observed_value=pt.value,
             temperature_c=temp_by_date.get(pt.timestamp.date()),
+            zero_classification=_classify_point_zero(pt.timestamp.date(), zero_spans),
         )
         for pt in meter_profile.normalized_series.points
     )
 
     missing_months, date_gaps = _derive_missing_months_and_gaps(meter_profile, raw_points)
-    remediation = _build_remediation_summary(meter_profile, missing_months, date_gaps)
+    remediation = _build_remediation_summary(
+        meter_profile, missing_months, date_gaps, zero_dropout_spans=zero_spans
+    )
 
     chart: ChartArtifact | None = None
     if include_chart and output_dir is not None:
@@ -198,6 +255,7 @@ def build_exploratory_trend_payload(
             unit_label=meter_profile.detected_unit.value,
             missing_month_bands=missing_months,
             date_gaps=date_gaps,
+            zero_dropout_spans=zero_spans,
             image_format=chart_format,
         )
 
@@ -209,6 +267,7 @@ def build_exploratory_trend_payload(
         raw_points=raw_points,
         missing_month_bands=missing_months,
         date_gaps=date_gaps,
+        zero_dropout_spans=zero_spans,
         remediation_summary=remediation,
         chart=chart,
     )
@@ -226,14 +285,26 @@ def build_executive_report(
     chart_format: Literal["png", "svg"] = "png",
     embed_charts_in_html: bool = True,
     nre_result: NreDetectionResult | None = None,
+    locale: LocaleCode = "en",
+    branding: ReportBrandingConfig | None = None,
+    dual_fuel_summary: DualFuelAccountResult | None = None,
+    manual_nra_entries: Sequence[ManualNraEntry] = (),
+    slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
     markdown_override: str | None = None,
     html_override: str | None = None,
     strict: bool = True,
 ) -> ExecutiveReportPayload:
-    """Generate chart(s), render 1-page Markdown/HTML report, and verify number grounding."""
+    """Generate chart(s), render EN/FR executive report, checklist, and verify grounding."""
     timestamp = generated_at if generated_at is not None else datetime.now(tz=UTC)
     out_dir = Path(output_dir)
     chart_path = out_dir / f"{report_id}_actual_vs_counterfactual.{chart_format}"
+
+    effective_nra = tuple(manual_nra_entries) if manual_nra_entries else savings.manual_nra_entries
+    effective_sb = (
+        slope_break_diagnostic
+        if slope_break_diagnostic is not None
+        else savings.slope_break_diagnostic
+    )
 
     chart = generate_actual_vs_counterfactual_chart(
         savings,
@@ -254,6 +325,17 @@ def build_executive_report(
         chart_list.append(nre_chart)
     charts: tuple[ChartArtifact, ...] = tuple(chart_list)
 
+    compliance_checklist = build_compliance_checklist(
+        meter_profile=meter_profile,
+        goodness_of_fit=goodness_of_fit,
+        savings=savings,
+        grounding_passed=True,
+        nre_result=nre_result,
+        manual_nra_entries=effective_nra,
+        slope_break_diagnostic=effective_sb,
+        locale=locale,
+    )
+
     markdown_report = (
         markdown_override
         if markdown_override is not None
@@ -266,6 +348,12 @@ def build_executive_report(
             savings=savings,
             charts=charts,
             nre_result=nre_result,
+            locale=locale,
+            branding=branding,
+            dual_fuel_summary=dual_fuel_summary,
+            manual_nra_entries=effective_nra,
+            slope_break_diagnostic=effective_sb,
+            compliance_checklist=compliance_checklist,
         )
     )
     html_report = (
@@ -281,17 +369,34 @@ def build_executive_report(
             charts=charts,
             embed_charts=embed_charts_in_html,
             nre_result=nre_result,
+            locale=locale,
+            branding=branding,
+            dual_fuel_summary=dual_fuel_summary,
+            manual_nra_entries=effective_nra,
+            slope_break_diagnostic=effective_sb,
+            compliance_checklist=compliance_checklist,
         )
     )
-    claims = build_grounded_claims(goodness_of_fit, savings)
+    claims = build_grounded_claims(
+        goodness_of_fit,
+        savings,
+        locale=locale,
+        dual_fuel_summary=dual_fuel_summary,
+    )
 
     candidate = ExecutiveReportPayload(
         report_id=report_id,
         site_id=site_id,
         generated_at=timestamp,
+        locale=locale,
+        branding=branding,
         meter_profile=meter_profile,
         goodness_of_fit=goodness_of_fit,
         savings=savings,
+        dual_fuel_summary=dual_fuel_summary,
+        manual_nra_entries=effective_nra,
+        slope_break_diagnostic=effective_sb,
+        compliance_checklist=compliance_checklist,
         charts=charts,
         markdown_report=markdown_report,
         html_report=html_report,
@@ -299,12 +404,28 @@ def build_executive_report(
         grounding_passed=False,
     )
 
-    result = verify_report_grounding(candidate, nre_result=nre_result)
+    result = verify_report_grounding(candidate, nre_result=nre_result, locale=locale)
     if strict and not result.passed:
         raise GroundingVerificationError(result)
 
+    final_checklist = (
+        compliance_checklist
+        if result.passed
+        else build_compliance_checklist(
+            meter_profile=meter_profile,
+            goodness_of_fit=goodness_of_fit,
+            savings=savings,
+            grounding_passed=False,
+            nre_result=nre_result,
+            manual_nra_entries=effective_nra,
+            slope_break_diagnostic=effective_sb,
+            locale=locale,
+        )
+    )
+
     return candidate.model_copy(
         update={
+            "compliance_checklist": final_checklist,
             "grounded_claims": result.verified_claims,
             "grounding_passed": result.passed,
         }
@@ -350,6 +471,16 @@ def process_report_payload(
         charts = payload.charts
 
     if rerender_report:
+        checklist = build_compliance_checklist(
+            meter_profile=payload.meter_profile,
+            goodness_of_fit=payload.goodness_of_fit,
+            savings=payload.savings,
+            grounding_passed=True,
+            nre_result=nre_result,
+            manual_nra_entries=payload.manual_nra_entries,
+            slope_break_diagnostic=payload.slope_break_diagnostic,
+            locale=payload.locale,
+        )
         markdown_report = render_markdown_report(
             report_id=payload.report_id,
             site_id=payload.site_id,
@@ -359,6 +490,12 @@ def process_report_payload(
             savings=payload.savings,
             charts=charts,
             nre_result=nre_result,
+            locale=payload.locale,
+            branding=payload.branding,
+            dual_fuel_summary=payload.dual_fuel_summary,
+            manual_nra_entries=payload.manual_nra_entries,
+            slope_break_diagnostic=payload.slope_break_diagnostic,
+            compliance_checklist=checklist,
         )
         html_report = render_html_report(
             report_id=payload.report_id,
@@ -370,9 +507,21 @@ def process_report_payload(
             charts=charts,
             embed_charts=embed_charts_in_html,
             nre_result=nre_result,
+            locale=payload.locale,
+            branding=payload.branding,
+            dual_fuel_summary=payload.dual_fuel_summary,
+            manual_nra_entries=payload.manual_nra_entries,
+            slope_break_diagnostic=payload.slope_break_diagnostic,
+            compliance_checklist=checklist,
         )
-        claims = build_grounded_claims(payload.goodness_of_fit, payload.savings)
+        claims = build_grounded_claims(
+            payload.goodness_of_fit,
+            payload.savings,
+            locale=payload.locale,
+            dual_fuel_summary=payload.dual_fuel_summary,
+        )
     else:
+        checklist = payload.compliance_checklist
         markdown_report = payload.markdown_report
         html_report = payload.html_report
         claims = payload.grounded_claims
@@ -380,6 +529,7 @@ def process_report_payload(
     candidate = payload.model_copy(
         update={
             "charts": charts,
+            "compliance_checklist": checklist,
             "markdown_report": markdown_report,
             "html_report": html_report,
             "grounded_claims": claims,
@@ -387,7 +537,7 @@ def process_report_payload(
         }
     )
 
-    result = verify_report_grounding(candidate, nre_result=nre_result)
+    result = verify_report_grounding(candidate, nre_result=nre_result, locale=payload.locale)
     if strict and not result.passed:
         raise GroundingVerificationError(result)
 
