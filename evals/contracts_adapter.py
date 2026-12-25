@@ -98,6 +98,40 @@ class SavingsData(_FrozenModel):
     monthly_comparison: tuple[MonthlyComparisonRow, ...] = ()
 
 
+class NreChangePointData(_FrozenModel):
+    """Output mirror for one detected V2 PELT NRE change point."""
+
+    change_date: str
+    mean_shift: float
+    z_score: float
+    severity: Literal["low", "moderate", "high"]
+
+
+class NreDetectionData(_FrozenModel):
+    """Output mirror for V2 MCP tool ``detect_nre``."""
+
+    baseline_model_id: str
+    method: str
+    n_observations: int = Field(ge=0)
+    nre_detected: bool
+    change_points: tuple[NreChangePointData, ...] = ()
+    diagnostic_summary: str
+
+
+class ExploratoryTrendData(_FrozenModel):
+    """Output mirror for V2 MCP tool ``build_exploratory_trend``."""
+
+    payload_id: str
+    site_id: str
+    audit_status: str
+    warning_banner: str
+    export_certified_report_allowed: bool
+    missing_month_bands: tuple[str, ...] = ()
+    date_gap_count: int = Field(ge=0)
+    remediation_summary: str
+    raw_json_keys: tuple[str, ...] = ()
+
+
 class ExecutiveReportData(_FrozenModel):
     """Output mirror for generated executive M&V report (Markdown and/or HTML)."""
 
@@ -151,6 +185,23 @@ class MV2PipelineAdapter(Protocol):
         savings_result: SavingsData,
         metadata: dict[str, Any] | None = None,
     ) -> ExecutiveReportData: ...
+
+    def detect_nre(
+        self,
+        baseline_model_id: str,
+        post_meter_series_path: Path,
+        post_weather_series: WeatherSeriesData,
+        *,
+        method: str = "pelt_l2",
+    ) -> NreDetectionData: ...
+
+    def build_exploratory_trend(
+        self,
+        file_path: Path,
+        weather_series: WeatherSeriesData,
+        *,
+        column_hints: dict[str, str] | None = None,
+    ) -> ExploratoryTrendData: ...
 
 
 class PipelineNotAvailableError(RuntimeError):
@@ -254,6 +305,7 @@ class LiveMCPPipelineAdapter:
         self._weather_by_ref: dict[str, Any] = {}
         self._fit_by_model: dict[str, Any] = {}
         self._savings_by_model: dict[str, Any] = {}
+        self._nre_by_model: dict[str, Any] = {}
         self._model_profile: dict[str, Any] = {}
         self._last_hints: dict[str, dict[str, str] | None] = {}
 
@@ -543,6 +595,7 @@ class LiveMCPPipelineAdapter:
         profile = self._model_profile[mid]
         fit = self._fit_by_model[mid]
         savings = self._savings_by_model[mid]
+        nre = self._nre_by_model.get(mid)
         site_id = str(
             (metadata or {}).get("unit_id")
             or (metadata or {}).get("building_id")
@@ -557,6 +610,7 @@ class LiveMCPPipelineAdapter:
             goodness_of_fit=fit,
             savings=savings,
             output_dir=self.report_dir,
+            nre_result=nre,
             strict=True,
         )
         extra_values: list[float] = [
@@ -571,6 +625,24 @@ class LiveMCPPipelineAdapter:
             float(profile.sufficiency.missing_interval_count),
             float(profile.sufficiency.missing_interval_pct),
         ]
+        if nre is not None:
+            extra_values.extend(
+                [
+                    float(nre.n_observations),
+                    float(nre.penalty_value),
+                    float(nre.min_segment_size),
+                    float(len(nre.change_points)),
+                ]
+            )
+            for cp in nre.change_points:
+                extra_values.extend(
+                    [
+                        float(cp.mean_shift),
+                        float(cp.z_score),
+                        float(cp.pre_mean_residual),
+                        float(cp.post_mean_residual),
+                    ]
+                )
         if fit.thresholds.min_r_squared is not None:
             extra_values.append(float(fit.thresholds.min_r_squared))
         for record in profile.audit_trail:
@@ -585,6 +657,106 @@ class LiveMCPPipelineAdapter:
             content=payload.markdown_report,
             baseline_model_id=mid,
             extra_grounded_values=tuple(extra_values),
+        )
+
+    def detect_nre(
+        self,
+        baseline_model_id: str,
+        post_meter_series_path: Path,
+        post_weather_series: WeatherSeriesData,
+        *,
+        method: str = "pelt_l2",
+    ) -> NreDetectionData:
+        from contracts import DetectNreOutput
+
+        pre_profile = self._model_profile.get(baseline_model_id)
+        hints = self._last_hints.get(pre_profile.file_path) if pre_profile is not None else None
+        post_profile = self._get_or_profile(post_meter_series_path, hints=hints)
+        post_meter = post_profile.normalized_series
+        if post_meter is None:
+            raise ValueError(f"No normalized_series available for {post_meter_series_path}")
+
+        ws = self._weather_by_ref.get(post_weather_series.reference_id)
+        if ws is None:
+            if self.prefer_bundled_weather:
+                ws = _load_bundled_weather_from_csv(
+                    post_meter_series_path,
+                    post_weather_series.granularity,
+                    weather_series_id=post_weather_series.reference_id,
+                )
+            else:
+                raise KeyError(f"WeatherSeries not cached for {post_weather_series.reference_id}")
+
+        raw = self._call_mcp_tool(
+            "detect_nre",
+            {
+                "baseline_model_id": baseline_model_id,
+                "post_meter_series": json.loads(post_meter.model_dump_json()),
+                "post_weather_series": json.loads(ws.model_dump_json()),
+                "method": method,
+            },
+        )
+        out = DetectNreOutput.model_validate(raw)
+        if out.nre_result is None:
+            raise RuntimeError(out.error_message or f"detect_nre failed for {baseline_model_id}")
+
+        self._nre_by_model[baseline_model_id] = out.nre_result
+        return NreDetectionData(
+            baseline_model_id=out.nre_result.baseline_model_id,
+            method=out.nre_result.method,
+            n_observations=out.nre_result.n_observations,
+            nre_detected=out.nre_result.nre_detected,
+            change_points=tuple(
+                NreChangePointData(
+                    change_date=cp.change_date.isoformat(),
+                    mean_shift=cp.mean_shift,
+                    z_score=cp.z_score,
+                    severity=cp.severity,
+                )
+                for cp in out.nre_result.change_points
+            ),
+            diagnostic_summary=out.nre_result.diagnostic_summary,
+        )
+
+    def build_exploratory_trend(
+        self,
+        file_path: Path,
+        weather_series: WeatherSeriesData,
+        *,
+        column_hints: dict[str, str] | None = None,
+    ) -> ExploratoryTrendData:
+        from contracts import ExploratoryTrendPayload
+
+        profile = self._get_or_profile(file_path, hints=column_hints)
+        ws = self._weather_by_ref.get(weather_series.reference_id)
+        safe_id = (
+            "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in file_path.stem).strip("-")
+            or "partial"
+        )
+        site_id = (
+            profile.normalized_series.site_id if profile.normalized_series is not None else safe_id
+        )
+        raw = self._call_mcp_tool(
+            "build_exploratory_trend",
+            {
+                "payload_id": f"exp-{safe_id}",
+                "site_id": site_id,
+                "meter_profile": json.loads(profile.model_dump_json()),
+                "weather_series": json.loads(ws.model_dump_json()) if ws is not None else None,
+            },
+        )
+        payload = ExploratoryTrendPayload.model_validate(raw)
+        raw_dict = json.loads(payload.model_dump_json())
+        return ExploratoryTrendData(
+            payload_id=payload.payload_id,
+            site_id=payload.site_id,
+            audit_status=payload.audit_status,
+            warning_banner=payload.warning_banner,
+            export_certified_report_allowed=payload.export_certified_report_allowed,
+            missing_month_bands=payload.missing_month_bands,
+            date_gap_count=len(payload.date_gaps),
+            remediation_summary=payload.remediation_summary,
+            raw_json_keys=tuple(sorted(raw_dict.keys())),
         )
 
 

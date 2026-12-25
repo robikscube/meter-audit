@@ -9,8 +9,11 @@ from typing import Any, Literal
 from evals.contracts_adapter import (
     BaselineModelData,
     ExecutiveReportData,
+    ExploratoryTrendData,
     GoodnessOfFitData,
     MeterProfileData,
+    NreChangePointData,
+    NreDetectionData,
     SavingsData,
     WeatherSeriesData,
 )
@@ -22,6 +25,8 @@ from evals.metrics import (
     evaluate_bdg2_eval2,
     evaluate_parity_eval3,
     evaluate_syracuse_eval1,
+    evaluate_v2_nre_eval6,
+    evaluate_v2_partial_data_ux_eval5,
 )
 from evals.runner import run_eval_suite
 
@@ -174,6 +179,49 @@ class _StubPipelineAdapter:
             ),
         )
 
+    def detect_nre(
+        self,
+        baseline_model_id: str,
+        post_meter_series_path: Path,
+        post_weather_series: WeatherSeriesData,
+        *,
+        method: str = "pelt_l2",
+    ) -> NreDetectionData:
+        return NreDetectionData(
+            baseline_model_id=baseline_model_id,
+            method=method,
+            n_observations=364,
+            nre_detected=True,
+            change_points=(
+                NreChangePointData(
+                    change_date="2017-02-12",
+                    mean_shift=10749.69,
+                    z_score=3.77,
+                    severity="high",
+                ),
+            ),
+            diagnostic_summary="Detected 1 high-severity change point.",
+        )
+
+    def build_exploratory_trend(
+        self,
+        file_path: Path,
+        weather_series: WeatherSeriesData,
+        *,
+        column_hints: dict[str, str] | None = None,
+    ) -> ExploratoryTrendData:
+        return ExploratoryTrendData(
+            payload_id=f"exp-{file_path.stem}",
+            site_id="syracuse",
+            audit_status="NOT_AUDIT_READY",
+            warning_banner="NOT AUDIT-READY — INSUFFICIENT BASELINE DATA",
+            export_certified_report_allowed=False,
+            missing_month_bands=("2022-07",),
+            date_gap_count=1,
+            remediation_summary="Add July 2022 meter readings.",
+            raw_json_keys=("audit_status", "warning_banner", "missing_month_bands", "date_gaps"),
+        )
+
 
 def _write_fake_cache(cache_root: Path) -> None:
     syr = cache_root / "syracuse"
@@ -256,7 +304,31 @@ def _write_fake_cache(cache_root: Path) -> None:
                 "daily_2017": {"path": str(bdg / f"daily_{bid}_2017.csv")},
             }
         )
-    (bdg / "manifest.json").write_text(json.dumps({"buildings": buildings}), encoding="utf-8")
+    (bdg / "manifest.json").write_text(
+        json.dumps(
+            {
+                "buildings": buildings,
+                "v2_nre_staging": [
+                    {
+                        "metadata": {
+                            "building_id": "Rat_office_Adele",
+                            "lat": "38.90",
+                            "lng": "-77.01",
+                        },
+                        "raw_hourly_csv": str(bdg / "raw_hourly_Rat_office_Adele.csv"),
+                        "daily_2016": {"path": str(bdg / "daily_Rat_office_Adele_2016.csv")},
+                        "daily_2017": {"path": str(bdg / "daily_Rat_office_Adele_2017.csv")},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (bdg / "raw_hourly_Rat_office_Adele.csv").write_text(
+        "timestamp,meter_reading_kwh\n", encoding="utf-8"
+    )
+    (bdg / "daily_Rat_office_Adele_2016.csv").write_text("date,kwh\n", encoding="utf-8")
+    (bdg / "daily_Rat_office_Adele_2017.csv").write_text("date,kwh\n", encoding="utf-8")
 
     rmv = cache_root / "rmv2"
     rmv.mkdir(parents=True)
@@ -447,11 +519,56 @@ def test_runner_passes_all_4_evals_end_to_end(tmp_path: Path) -> None:
         "eval_2_bdg2",
         "eval_3_parity",
         "eval_4_grounding",
+        "eval_5_v2_partial_ux",
+        "eval_6_v2_nre",
     ]
     eval1 = report.results[0]
     assert eval1.metrics["syracuse_fail_closed_passed"] is True
     assert eval1.metrics["n_insufficiency_checks"] == 2
-    assert len(report.grounding_audits) == 5  # 2 BDG2 + 2 OpenDSM + 1 RMV2
+    assert len(report.grounding_audits) == 6  # 2 BDG2 + 2 OpenDSM + 1 RMV2 + 1 NRE
+
+
+def test_eval5_and_eval6_negative_cases() -> None:
+    leaked_exp = ExploratoryTrendData(
+        payload_id="exp-leak",
+        site_id="syr",
+        audit_status="NOT_AUDIT_READY",
+        warning_banner="NOT AUDIT-READY — INSUFFICIENT BASELINE DATA",
+        export_certified_report_allowed=False,
+        missing_month_bands=("2022-07",),
+        date_gap_count=1,
+        remediation_summary="Add July.",
+        raw_json_keys=("audit_status", "avoided_kwh"),
+    )
+    res5 = evaluate_v2_partial_data_ux_eval5(
+        [
+            {
+                "unit_id": "341_1",
+                "rejected_fail_closed": True,
+                "emitted_savings": False,
+                "exploratory": leaked_exp,
+            }
+        ]
+    )
+    assert res5.passed is False
+
+    sav = SavingsData(
+        baseline_model_id="m",
+        counterfactual_kwh=1000.0,
+        actual_kwh=670.0,
+        avoided_kwh=330.0,
+        savings_pct=33.0,
+        uncertainty_pct=7.4,
+    )
+    no_nre = NreDetectionData(
+        baseline_model_id="m",
+        method="pelt_l2",
+        n_observations=364,
+        nre_detected=False,
+        change_points=(),
+        diagnostic_summary="No NRE.",
+    )
+    assert evaluate_v2_nre_eval6("Rat_office_Adele", no_nre, sav, sav).passed is False
 
 
 def test_runner_catches_hallucinated_report_in_eval4(tmp_path: Path) -> None:

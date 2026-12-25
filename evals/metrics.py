@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import math
 from statistics import mean, variance
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evals.contracts_adapter import GoodnessOfFitData, SavingsData
+from evals.contracts_adapter import (
+    ExploratoryTrendData,
+    GoodnessOfFitData,
+    NreDetectionData,
+    SavingsData,
+)
 
 try:
     from scipy import stats as _scipy_stats  # type: ignore[import-untyped]
@@ -318,5 +323,129 @@ def evaluate_parity_eval3(
         passed=passed,
         summary=summary,
         metrics={"max_delta": max_delta, "tolerance": tol, "fields_checked": len(comparisons)},
+        failures=tuple(failures),
+    )
+
+
+_FORBIDDEN_EXPLORATORY_KEYS = (
+    "avoided_kwh",
+    "counterfactual_kwh",
+    "savings_pct",
+    "cost_saved",
+    "co2_saved_kg",
+)
+_EXPECTED_NOT_AUDIT_BANNER = "NOT AUDIT-READY — INSUFFICIENT BASELINE DATA"
+
+
+def evaluate_v2_partial_data_ux_eval5(
+    checks: list[dict[str, Any]],
+) -> EvalCaseResult:
+    """Eval 5 (V2 Section 8): Verify Syracuse fail-closed + ExploratoryTrendPayload UX."""
+    failures: list[str] = []
+    if not checks:
+        failures.append("No Syracuse Section 8 partial-data checks supplied.")
+
+    summer_months_found: set[str] = set()
+    for item in checks:
+        uid = str(item.get("unit_id", "unknown"))
+        rejected = bool(item.get("rejected_fail_closed", False))
+        emitted_savings = bool(item.get("emitted_savings", False))
+        exp: ExploratoryTrendData | None = item.get("exploratory")
+        if not rejected or emitted_savings:
+            failures.append(
+                f"Syracuse {uid}: failed to fail closed "
+                f"(rejected={rejected}, emitted_savings={emitted_savings})."
+            )
+        if exp is None:
+            failures.append(f"Syracuse {uid}: missing ExploratoryTrendPayload.")
+            continue
+        if exp.audit_status != "NOT_AUDIT_READY":
+            failures.append(
+                f"Syracuse {uid}: audit_status={exp.audit_status!r} != NOT_AUDIT_READY."
+            )
+        if exp.warning_banner != _EXPECTED_NOT_AUDIT_BANNER:
+            failures.append(f"Syracuse {uid}: unexpected warning_banner={exp.warning_banner!r}.")
+        if exp.export_certified_report_allowed:
+            failures.append(f"Syracuse {uid}: export_certified_report_allowed must be False.")
+        if "2022-07" not in exp.missing_month_bands:
+            failures.append(
+                f"Syracuse {uid}: missing summer month '2022-07' "
+                f"absent from {exp.missing_month_bands}."
+            )
+        else:
+            summer_months_found.update(exp.missing_month_bands)
+        if exp.date_gap_count < 1:
+            failures.append(
+                f"Syracuse {uid}: expected date_gap_count >= 1, got {exp.date_gap_count}."
+            )
+        leaked = [k for k in _FORBIDDEN_EXPLORATORY_KEYS if k in exp.raw_json_keys]
+        if leaked:
+            failures.append(f"Syracuse {uid}: forbidden audit field(s) leaked: {leaked}.")
+
+    passed = len(failures) == 0
+    summary = (
+        f"PASS: {len(checks)} Syracuse unit(s) failed closed with NOT AUDIT-READY banner, "
+        f"zero savings keys, and missing bands={sorted(summer_months_found)}."
+        if passed
+        else f"FAIL: {len(failures)} V2 Section 8 Partial-Data UX check(s) failed."
+    )
+    return EvalCaseResult(
+        eval_id="eval_5_v2_partial_ux",
+        name="V2 Section 8 Partial-Data & Exploratory UX",
+        passed=passed,
+        summary=summary,
+        metrics={
+            "n_units": len(checks),
+            "missing_months_count": len(summer_months_found),
+        },
+        failures=tuple(failures),
+    )
+
+
+def evaluate_v2_nre_eval6(
+    building_id: str,
+    nre: NreDetectionData,
+    savings_before_nre: SavingsData,
+    savings_after_nre: SavingsData,
+) -> EvalCaseResult:
+    """Eval 6 (V2 NRE): Verify PELT detects load shift without altering opendsm savings."""
+    failures: list[str] = []
+    if not nre.nre_detected:
+        failures.append(f"{building_id}: expected nre_detected=True, got False.")
+    if not nre.change_points:
+        failures.append(f"{building_id}: expected >= 1 PELT change point, got 0.")
+    high_count = sum(1 for cp in nre.change_points if cp.severity == "high")
+    if high_count < 1:
+        failures.append(
+            f"{building_id}: expected >= 1 high-severity change point, got {high_count}."
+        )
+    if (
+        savings_before_nre.avoided_kwh != savings_after_nre.avoided_kwh
+        or savings_before_nre.savings_pct != savings_after_nre.savings_pct
+    ):
+        failures.append(
+            f"{building_id}: detect_nre altered verified opendsm savings "
+            f"(before={savings_before_nre.savings_pct}%, after={savings_after_nre.savings_pct}%)."
+        )
+
+    passed = len(failures) == 0
+    summary = (
+        f"PASS: {building_id} detected {len(nre.change_points)} change point(s) "
+        f"({high_count} high-severity) via {nre.method}; savings unchanged."
+        if passed
+        else f"FAIL: {len(failures)} V2 NRE check(s) failed for {building_id}."
+    )
+    return EvalCaseResult(
+        eval_id="eval_6_v2_nre",
+        name="V2 PELT NRE Change-Point Detection",
+        passed=passed,
+        summary=summary,
+        metrics={
+            "building_id": building_id,
+            "method": nre.method,
+            "n_change_points": len(nre.change_points),
+            "high_severity_count": high_count,
+            "savings_pct": round(savings_before_nre.savings_pct, 6),
+        },
         failures=tuple(failures),
     )

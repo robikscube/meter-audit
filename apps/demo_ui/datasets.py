@@ -129,6 +129,39 @@ def _discover_bdg2(cache_root: Path) -> list[PresetDataset]:
                 ready=pre_path.exists() and post_path.exists(),
             )
         )
+    for rec in manifest.get("v2_nre_staging", []):
+        meta = rec["metadata"]
+        bid = str(meta["building_id"])
+        d16 = rec["daily_2016"]
+        d17 = rec["daily_2017"]
+        pre_path = Path(str(d16["path"]))
+        post_path = Path(str(d17["path"]))
+        presets.append(
+            PresetDataset(
+                dataset_id=f"bdg2_{bid}",
+                label=f"BDG2 {bid} (V2 NRE Change-Point Demo)",
+                group="bdg2",
+                description=(
+                    f"{meta.get('primaryspaceusage', 'Commercial')} building "
+                    f"(site {meta.get('site_id', '')}): staged non-routine load shift "
+                    "(2016 vs. 2017)."
+                ),
+                pre_csv=str(pre_path),
+                post_csv=str(post_path),
+                pre_start=str(d16["start"]),
+                pre_end=_next_day_iso(str(d16["end"])),
+                post_start=str(d17["start"]),
+                post_end=_next_day_iso(str(d17["end"])),
+                granularity=Granularity.DAILY,
+                model_type=ModelType.CALTRACK_DAILY,
+                value_column="kwh",
+                latitude=float(meta["lat"]),
+                longitude=float(meta["lng"]),
+                bundled_weather_col="outdoor_temp_c",
+                default_weather_mode="bundled",
+                ready=pre_path.exists() and post_path.exists(),
+            )
+        )
     return presets
 
 
