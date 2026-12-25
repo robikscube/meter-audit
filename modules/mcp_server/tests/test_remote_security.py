@@ -27,6 +27,7 @@ from contracts import (
     BuildAuditEvidenceBundleOutput,
     CalculateDualFuelSavingsOutput,
     CalculateSavingsOutput,
+    CompareRetrofitPeriodsOutput,
     DataSufficiencyReport,
     DataSufficiencyStatus,
     DetectNreOutput,
@@ -961,3 +962,95 @@ def test_v2_1_thin_tools_delegate_to_sibling_modules(
             assert Path(bnd_out.bundle_path).exists()
 
     asyncio.run(_run())
+
+
+def test_remote_mode_compare_retrofit_periods_blocks_paths_oversize_and_leaks() -> None:
+    import tempfile
+
+    small_b64 = base64.b64encode(b"date,kwh\n2024-01-01,100\n2024-01-02,105\n").decode("ascii")
+    oversize_b64 = base64.b64encode(b"date,kwh\n" + b"2024-01-01,100\n" * 20).decode("ascii")
+    cfg = RemoteSecurityConfig(
+        remote_mode=True,
+        api_keys=frozenset({TEST_API_KEY}),
+        max_upload_bytes=128,
+    )
+    server = create_mcp_server(remote_mode=True, security_config=cfg)
+    temp_root = Path(tempfile.gettempdir())
+    before_dirs = {p.name for p in temp_root.glob("meter_audit_upload_*")}
+
+    async def _run() -> None:
+        async with Client(server) as client:
+            for bad in ("../etc/passwd", "/etc/passwd", "C:\\Windows\\win.ini", "a\x00b"):
+                res_pre = await client.call_tool(
+                    "compare_retrofit_periods",
+                    {
+                        "pre_profile_input": {"file_path": bad},
+                        "post_profile_input": {
+                            "inline_content_base64": small_b64,
+                            "filename": "post.csv",
+                        },
+                    },
+                )
+                out_pre = CompareRetrofitPeriodsOutput.model_validate(res_pre.structured_content)
+                assert out_pre.status == ToolStatus.VALIDATION_ERROR
+                assert out_pre.audit_ready is False
+                assert out_pre.audit_comparison is None
+
+                res_post = await client.call_tool(
+                    "compare_retrofit_periods",
+                    {
+                        "pre_profile_input": {
+                            "inline_content_base64": small_b64,
+                            "filename": "pre.csv",
+                        },
+                        "post_profile_input": {"file_path": bad},
+                    },
+                )
+                out_post = CompareRetrofitPeriodsOutput.model_validate(res_post.structured_content)
+                assert out_post.status == ToolStatus.VALIDATION_ERROR
+                assert out_post.audit_ready is False
+                assert out_post.audit_comparison is None
+
+            res_big_pre = await client.call_tool(
+                "compare_retrofit_periods",
+                {
+                    "pre_profile_input": {
+                        "inline_content_base64": oversize_b64,
+                        "filename": "pre.csv",
+                    },
+                    "post_profile_input": {
+                        "inline_content_base64": small_b64,
+                        "filename": "post.csv",
+                    },
+                },
+            )
+            out_big_pre = CompareRetrofitPeriodsOutput.model_validate(
+                res_big_pre.structured_content
+            )
+            assert out_big_pre.status == ToolStatus.VALIDATION_ERROR
+            assert out_big_pre.error_message is not None
+            assert "exceeds" in out_big_pre.error_message.lower()
+
+            res_big_post = await client.call_tool(
+                "compare_retrofit_periods",
+                {
+                    "pre_profile_input": {
+                        "inline_content_base64": small_b64,
+                        "filename": "pre.csv",
+                    },
+                    "post_profile_input": {
+                        "inline_content_base64": oversize_b64,
+                        "filename": "post.csv",
+                    },
+                },
+            )
+            out_big_post = CompareRetrofitPeriodsOutput.model_validate(
+                res_big_post.structured_content
+            )
+            assert out_big_post.status == ToolStatus.VALIDATION_ERROR
+            assert out_big_post.error_message is not None
+            assert "exceeds" in out_big_post.error_message.lower()
+
+    asyncio.run(_run())
+    after_dirs = {p.name for p in temp_root.glob("meter_audit_upload_*")}
+    assert after_dirs - before_dirs == set()

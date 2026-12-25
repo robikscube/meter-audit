@@ -48,6 +48,7 @@ EXPECTED_TOOLS = {
     "calculate_savings",
     "detect_nre",
     "build_exploratory_trend",
+    "compare_retrofit_periods",
     "calculate_dual_fuel_savings",
     "list_tariff_templates",
     "export_retscreen_handoff",
