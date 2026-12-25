@@ -2,16 +2,13 @@
 
 Enforces deterministic M&V integrity: every numeric claim in a user-facing
 report must trace verbatim to deterministic contract outputs from
-``evaluate_fit``, ``calculate_savings``, and ``meter_profile``.
+``evaluate_fit``, ``calculate_savings``, ``calculate_dual_fuel_savings``, and
+``meter_profile``.
 
-Two independent deterministic verification layers run on every payload:
-1. Structured claim binding: resolves each ``GroundedMetricClaim`` to its
-   exact JSON field, checks ``expected_value`` and parsed ``rendered_text``
-   precision/sign, and verifies presence in both Markdown and visible HTML text.
-2. Unconstrained full-text audit: extracts every date/month and numeric token
-   from Markdown and visible HTML text (excluding ``<style>``, ``<script>``,
-   ``<svg>``, HTML attributes, URLs, and verbatim metadata identifiers) and
-   checks every value against the deterministic payload ledger.
+Supports both ``en`` (dot decimal, comma thousands) and ``fr`` (comma decimal,
+space thousands) formatting while strictly rejecting tampered or hallucinated
+numbers in either locale (including injected English-format decimals in French
+reports).
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from contracts import ExecutiveReportPayload, GroundedMetricClaim, NreDetectionResult
+from contracts import ExecutiveReportPayload, GroundedMetricClaim, LocaleCode, NreDetectionResult
 
 _SKIP_HTML_TAGS = frozenset({"style", "script", "svg"})
 _BLOCK_HTML_TAGS = frozenset(
@@ -59,12 +56,15 @@ _FIELD_SEGMENT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[(\d+)\])?$")
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
-# Explicit, minimal domain-standard constants allowed in prose/headings.
+# Explicit, minimal domain-standard constants allowed in EN & FR prose/headings.
 _DOMAIN_CONSTANTS_RE = re.compile(
     r"(?:"
     r"M&V\s+2\.0"
     r"|ASHRAE\s+Guideline\s+14"
+    r"|Ligne\s+directrice\s+14(?:\s+de\s+l['’]ASHRAE)?"
     r"|ASHRAE\s+G14"
+    r"|ASHRAE\s+14"
+    r"|ISO[\s_-]+50015(?::2014)?"
     r"|tCO2e?"
     r"|tCO₂e?"
     r"|CO2e?"
@@ -84,7 +84,17 @@ _ISO_DATETIME_RE = re.compile(
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _YEAR_MONTH_RE = re.compile(r"\b\d{4}-\d{2}\b")
 
-_NUMBER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_.])([±+-]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)")
+_NUMBER_TOKEN_EN_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])([±+-]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+)
+# In French mode, match space-grouped decimal-comma tokens AND also catch
+# ungrouped dot-decimal numbers so injected EN-format hallucinations cannot hide.
+_NUMBER_TOKEN_FR_RE = re.compile(
+    r"(?<![A-Za-z0-9_.,])("
+    r"[±+-]?\$?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:,\d+)?(?![0-9])"
+    r"|[±+-]?\$?\d+(?:[.,]\d+)?"
+    r")"
+)
 
 
 class GroundingViolation(BaseModel):
@@ -187,16 +197,31 @@ def _normalize_minus(text: str) -> str:
     return text.replace("\u2212", "-")
 
 
-def _parse_number_token(raw_token: str) -> tuple[float, int, bool] | None:
+def _parse_number_token(
+    raw_token: str,
+    *,
+    locale: LocaleCode = "en",
+) -> tuple[float, int, bool] | None:
     """Parse a numeric token into ``(value, decimal_places, allow_abs_sign)``."""
     token = _normalize_minus(raw_token.strip())
     allow_abs_sign = False
     if token.startswith("±"):
         allow_abs_sign = True
         token = token[1:]
-    token = token.replace("$", "").replace(",", "").replace("%", "").strip()
+    token = token.replace("$", "").replace("%", "").strip()
     if not token:
         return None
+
+    if locale == "fr":
+        # Remove French thousands spaces (ASCII, NBSP, narrow NBSP).
+        token = re.sub(r"[ \u00a0\u202f]", "", token)
+        if "," in token and "." not in token:
+            token = token.replace(",", ".")
+        elif "," in token and "." in token:
+            return None
+    else:
+        token = token.replace(",", "")
+
     try:
         value = float(token)
     except ValueError:
@@ -205,6 +230,14 @@ def _parse_number_token(raw_token: str) -> tuple[float, int, bool] | None:
         return None
     decimal_places = len(token.split(".", maxsplit=1)[1]) if "." in token else 0
     return value, decimal_places, allow_abs_sign
+
+
+def _extract_claim_number_token(rendered_text: str, *, locale: LocaleCode) -> str:
+    """Extract the leading numeric expression from a claim's ``rendered_text``."""
+    norm = _normalize_minus(rendered_text.strip())
+    regex = _NUMBER_TOKEN_FR_RE if locale == "fr" else _NUMBER_TOKEN_EN_RE
+    match = regex.search(norm)
+    return match.group(1) if match is not None else ""
 
 
 def _matches_deterministic_value(
@@ -222,7 +255,6 @@ def _matches_deterministic_value(
         lhs = abs(observed)
         rhs = abs(expected)
     else:
-        # Enforce exact sign (allowing -0.0 == 0.0).
         if (
             observed != 0.0
             and expected != 0.0
@@ -237,7 +269,6 @@ def _matches_deterministic_value(
         return True
 
     # Allow half-ulp rounding only at >= 2 decimal places (e.g., $85.425 -> $85.43).
-    # Rejects coarse rounding such as 569.5 -> 570 or 18.98 -> 19.0.
     if decimal_places >= 2:
         half_ulp = 0.5 * (10.0 ** (-decimal_places))
         return diff <= half_ulp + 1e-9
@@ -310,6 +341,13 @@ def _build_numeric_ledger(
         float(profile.sufficiency.missing_interval_pct),
     ]
 
+    if profile.sufficiency.observed_hours is not None:
+        values.append(float(profile.sufficiency.observed_hours))
+    if profile.sufficiency.min_required_hours is not None:
+        values.append(float(profile.sufficiency.min_required_hours))
+    for span in profile.zero_dropout_spans:
+        values.append(float(span.zero_days))
+
     if fit.thresholds.min_r_squared is not None:
         values.append(float(fit.thresholds.min_r_squared))
     if savings.rate_per_kwh is not None:
@@ -322,11 +360,63 @@ def _build_numeric_ledger(
         values.append(float(savings.energy_cost_saved))
     if savings.demand_cost_saved is not None:
         values.append(float(savings.demand_cost_saved))
+    if savings.carbon_levy_saved is not None:
+        values.append(float(savings.carbon_levy_saved))
     if savings.emission_factor_metadata is not None:
         values.append(float(savings.emission_factor_metadata.kg_co2e_per_kwh))
         values.append(float(savings.emission_factor_metadata.effective_year))
     if savings.co2_saved_kg is not None:
         values.append(float(savings.co2_saved_kg))
+
+    # Cold-climate slope-break diagnostic values
+    sb = (
+        payload.slope_break_diagnostic
+        if payload.slope_break_diagnostic is not None
+        else savings.slope_break_diagnostic
+    )
+    if sb is not None:
+        values.extend([float(sb.threshold_temp_c), float(sb.cold_observation_count)])
+        for opt_val in (
+            sb.warm_slope_kwh_per_c,
+            sb.cold_slope_kwh_per_c,
+            sb.slope_ratio,
+            sb.breakpoint_temp_c,
+        ):
+            if opt_val is not None:
+                values.append(float(opt_val))
+
+    # Dual-fuel summary values
+    if payload.dual_fuel_summary is not None:
+        df = payload.dual_fuel_summary
+        values.extend(
+            [
+                float(df.net_counterfactual_kwh),
+                float(df.net_actual_kwh),
+                float(df.net_avoided_kwh),
+                float(df.net_savings_pct),
+            ]
+        )
+        if df.net_cost_saved is not None:
+            values.append(float(df.net_cost_saved))
+        if df.net_co2_saved_kg is not None:
+            values.append(float(df.net_co2_saved_kg))
+        for stream in (df.electricity_savings, df.gas_savings):
+            values.extend(
+                [
+                    float(stream.counterfactual_kwh),
+                    float(stream.actual_kwh),
+                    float(stream.avoided_kwh),
+                    float(stream.savings_pct),
+                ]
+            )
+            if stream.cost_saved is not None:
+                values.append(float(stream.cost_saved))
+            if stream.co2_saved_kg is not None:
+                values.append(float(stream.co2_saved_kg))
+
+    # Manual NRA counts (needed for checklist evidence like NRE=1, NRA=2)
+    nra_entries = payload.manual_nra_entries or savings.manual_nra_entries
+    values.append(float(len(nra_entries)))
 
     if nre_result is not None:
         values.extend(
@@ -347,6 +437,8 @@ def _build_numeric_ledger(
                     float(cp.z_score),
                 ]
             )
+    else:
+        values.append(0.0)
 
     for row in savings.monthly_comparison:
         values.extend(
@@ -392,12 +484,24 @@ def _build_date_ledger(
     _register_date(payload.meter_profile.date_end)
     for outlier_ts in payload.meter_profile.outlier_timestamps:
         _register_dt(outlier_ts)
+    for span in payload.meter_profile.zero_dropout_spans:
+        _register_date(span.span_start)
+        _register_date(span.span_end)
 
     _register_date(payload.savings.reporting_start)
     _register_date(payload.savings.reporting_end)
     for row in payload.savings.monthly_comparison:
         _register_date(row.period_start)
         _register_date(row.period_end)
+
+    if payload.dual_fuel_summary is not None:
+        _register_date(payload.dual_fuel_summary.reporting_start)
+        _register_date(payload.dual_fuel_summary.reporting_end)
+
+    for entry in payload.manual_nra_entries or payload.savings.manual_nra_entries:
+        _register_date(entry.event_date)
+        if entry.end_date is not None:
+            _register_date(entry.end_date)
 
     if nre_result is not None:
         for cp in nre_result.change_points:
@@ -428,11 +532,39 @@ def _build_metadata_allowlist(
     candidates.update(chart.file_path for chart in payload.charts)
     candidates.update(payload.goodness_of_fit.diagnostic_flags)
     candidates.update(payload.meter_profile.sufficiency.reasons)
+    if payload.branding is not None:
+        candidates.add(payload.branding.firm_name)
+        if payload.branding.auditor_name is not None:
+            candidates.add(payload.branding.auditor_name)
+        if payload.branding.auditor_contact is not None:
+            candidates.add(payload.branding.auditor_contact)
     if payload.savings.tariff_id is not None:
         candidates.add(payload.savings.tariff_id)
     if payload.savings.emission_factor_metadata is not None:
         ef = payload.savings.emission_factor_metadata
         candidates.update((ef.source, ef.edition, ef.region_code, ef.country_code, ef.attribution))
+    if payload.dual_fuel_summary is not None:
+        candidates.add(payload.dual_fuel_summary.site_id)
+        candidates.add(payload.dual_fuel_summary.currency)
+    sb = (
+        payload.slope_break_diagnostic
+        if payload.slope_break_diagnostic is not None
+        else payload.savings.slope_break_diagnostic
+    )
+    if sb is not None:
+        candidates.add(sb.diagnostic_note)
+    for entry in payload.manual_nra_entries or payload.savings.manual_nra_entries:
+        candidates.add(entry.entry_id)
+        candidates.add(entry.category)
+        candidates.add(entry.description)
+        if entry.reported_by is not None:
+            candidates.add(entry.reported_by)
+        if entry.estimated_impact_note is not None:
+            candidates.add(entry.estimated_impact_note)
+    for item in payload.compliance_checklist:
+        candidates.add(item.standard)
+        candidates.add(item.requirement_id)
+        candidates.add(item.requirement_label)
     if nre_result is not None:
         candidates.update(
             (nre_result.method, nre_result.baseline_model_id, nre_result.diagnostic_summary)
@@ -447,7 +579,6 @@ def _build_metadata_allowlist(
         if rec.target_field is not None:
             candidates.add(rec.target_field)
 
-    # Filter out empty strings and sort longest-first to prevent partial masking.
     filtered = [s for s in candidates if s and any(ch.isalnum() for ch in s)]
     return sorted(filtered, key=len, reverse=True)
 
@@ -475,6 +606,7 @@ def _audit_full_text(
     text: str,
     *,
     source_kind: Literal["markdown", "html"],
+    locale: LocaleCode,
     metadata_strings: list[str],
     numeric_ledger: list[float],
     allowed_datetimes: set[str],
@@ -545,10 +677,11 @@ def _audit_full_text(
     scrubbed = _ISO_DATE_RE.sub(_check_date, scrubbed)
     scrubbed = _YEAR_MONTH_RE.sub(_check_year_month, scrubbed)
 
+    regex = _NUMBER_TOKEN_FR_RE if locale == "fr" else _NUMBER_TOKEN_EN_RE
     checked_numbers = 0
-    for match in _NUMBER_TOKEN_RE.finditer(scrubbed):
+    for match in regex.finditer(scrubbed):
         raw = match.group(1)
-        parsed = _parse_number_token(raw)
+        parsed = _parse_number_token(raw, locale=locale)
         if parsed is None:
             continue
         checked_numbers += 1
@@ -583,8 +716,10 @@ def verify_report_grounding(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    locale: LocaleCode | None = None,
 ) -> GroundingVerificationResult:
     """Verify that every structured claim and free-text number traces to contract JSON."""
+    effective_locale: LocaleCode = locale if locale is not None else payload.locale
     violations: list[GroundingViolation] = []
     verified_claims: list[GroundedMetricClaim] = []
 
@@ -592,10 +727,16 @@ def verify_report_grounding(
 
     for claim in payload.grounded_claims:
         claim_ok = True
-        root: object = (
-            payload.goodness_of_fit if claim.source_tool == "evaluate_fit" else payload.savings
+        if claim.source_tool == "evaluate_fit":
+            root: object | None = payload.goodness_of_fit
+        elif claim.source_tool == "calculate_dual_fuel_savings":
+            root = payload.dual_fuel_summary
+        else:
+            root = payload.savings
+
+        found, actual_value = (
+            _resolve_field_path(root, claim.source_field) if root is not None else (False, None)
         )
-        found, actual_value = _resolve_field_path(root, claim.source_field)
         if not found or actual_value is None:
             claim_ok = False
             violations.append(
@@ -625,11 +766,10 @@ def verify_report_grounding(
                     )
                 )
 
-            parsed = _parse_number_token(
-                re.sub(r"[^\d.,+\-±$\u2212]+", " ", claim.rendered_text).split()[0]
-                if re.search(r"\d", claim.rendered_text)
-                else ""
+            raw_claim_token = _extract_claim_number_token(
+                claim.rendered_text, locale=effective_locale
             )
+            parsed = _parse_number_token(raw_claim_token, locale=effective_locale)
             if parsed is None:
                 claim_ok = False
                 violations.append(
@@ -707,6 +847,7 @@ def verify_report_grounding(
     md_num_count, md_violations = _audit_full_text(
         payload.markdown_report,
         source_kind="markdown",
+        locale=effective_locale,
         metadata_strings=metadata_strings,
         numeric_ledger=numeric_ledger,
         allowed_datetimes=allowed_datetimes,
@@ -716,6 +857,7 @@ def verify_report_grounding(
     html_num_count, html_violations = _audit_full_text(
         html_visible,
         source_kind="html",
+        locale=effective_locale,
         metadata_strings=metadata_strings,
         numeric_ledger=numeric_ledger,
         allowed_datetimes=allowed_datetimes,
@@ -740,9 +882,10 @@ def assert_report_grounded(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    locale: LocaleCode | None = None,
 ) -> GroundingVerificationResult:
     """Run ``verify_report_grounding`` and raise ``GroundingVerificationError`` on failure."""
-    result = verify_report_grounding(payload, nre_result=nre_result)
+    result = verify_report_grounding(payload, nre_result=nre_result, locale=locale)
     if not result.passed:
         raise GroundingVerificationError(result)
     return result

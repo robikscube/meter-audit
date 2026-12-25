@@ -26,6 +26,7 @@ from contracts import (
     ExploratoryDataPoint,
     NreDetectionResult,
     SavingsResult,
+    ZeroDropoutSpan,
 )
 
 _COUNTERFACTUAL_COLOR = "#1D4ED8"
@@ -34,6 +35,9 @@ _RAW_CONSUMPTION_COLOR = "#0284C7"
 _SAVINGS_FILL_COLOR = "#10B981"
 _INCREASE_FILL_COLOR = "#EF4444"
 _GAP_BAND_COLOR = "#EF4444"
+_ZERO_DROPOUT_COLOR = "#7C3AED"
+_SUSPECTED_DROPOUT_COLOR = "#EA580C"
+_VALID_SEASONAL_ZERO_COLOR = "#059669"
 _WATERMARK_COLOR = "#B91C1C"
 _TEMPERATURE_COLOR = "#64748B"
 _GRID_COLOR = "#E2E8F0"
@@ -334,6 +338,7 @@ def generate_exploratory_raw_trend_chart(
     unit_label: str = "kWh",
     missing_month_bands: Sequence[str] = (),
     date_gaps: Sequence[DateGap] = (),
+    zero_dropout_spans: Sequence[ZeroDropoutSpan] = (),
     warning_banner: str = "NOT AUDIT-READY — INSUFFICIENT BASELINE DATA",
     image_format: Literal["png", "svg"] = "png",
     dpi: int = 180,
@@ -388,10 +393,54 @@ def generate_exploratory_raw_trend_chart(
             color="#F59E0B",
             alpha=0.16,
             linewidth=0.0,
-            label="Missing Date Gap" if not day_gap_label_used else None,
+            label="Missing Date Gap (NaN)" if not day_gap_label_used else None,
             zorder=1,
         )
         day_gap_label_used = True
+
+    dropout_label_used = False
+    suspected_label_used = False
+    seasonal_label_used = False
+    for span in zero_dropout_spans:
+        if span.classification == "meter_dropout_zero_filled":
+            ax.axvspan(
+                _date_num(span.span_start),
+                _date_num(span.span_end),
+                facecolor=_ZERO_DROPOUT_COLOR,
+                alpha=0.18,
+                hatch="..",
+                edgecolor=_ZERO_DROPOUT_COLOR,
+                linewidth=0.8,
+                label="Zero-Filled Meter Dropout" if not dropout_label_used else None,
+                zorder=2,
+            )
+            dropout_label_used = True
+        elif span.classification == "suspected_meter_dropout":
+            ax.axvspan(
+                _date_num(span.span_start),
+                _date_num(span.span_end),
+                facecolor=_SUSPECTED_DROPOUT_COLOR,
+                alpha=0.16,
+                hatch="xx",
+                edgecolor=_SUSPECTED_DROPOUT_COLOR,
+                linewidth=0.8,
+                label="Suspected Zero Dropout" if not suspected_label_used else None,
+                zorder=2,
+            )
+            suspected_label_used = True
+        else:
+            ax.axvspan(
+                _date_num(span.span_start),
+                _date_num(span.span_end),
+                facecolor=_VALID_SEASONAL_ZERO_COLOR,
+                alpha=0.12,
+                edgecolor=_VALID_SEASONAL_ZERO_COLOR,
+                linewidth=0.6,
+                linestyle="--",
+                label="Valid Seasonal Zero" if not seasonal_label_used else None,
+                zorder=2,
+            )
+            seasonal_label_used = True
 
     ax.plot(
         obs_dates,
@@ -493,6 +542,13 @@ def generate_exploratory_raw_trend_chart(
         subtitle_parts.insert(0, f"Site: {site_id}")
     if missing_month_bands:
         subtitle_parts.append(f"Missing months: {', '.join(missing_month_bands)}")
+    if zero_dropout_spans:
+        dropout_n = sum(1 for s in zero_dropout_spans if s.classification != "valid_seasonal_zero")
+        seasonal_n = sum(1 for s in zero_dropout_spans if s.classification == "valid_seasonal_zero")
+        if dropout_n:
+            subtitle_parts.append(f"Zero-dropout spans: {dropout_n}")
+        if seasonal_n:
+            subtitle_parts.append(f"Valid seasonal zero spans: {seasonal_n}")
     ax.set_title("  |  ".join(subtitle_parts), fontsize=8.3, color="#7F1D1D", pad=22)
 
     ax.legend(

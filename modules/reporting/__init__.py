@@ -1,11 +1,18 @@
-"""Reporting module: deterministic charts, 1-page reports, PDF export, and grounding verifier."""
+"""Reporting module: deterministic charts, EN/FR reports, PDF/RETScreen/bundle exports."""
 
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
     generate_exploratory_raw_trend_chart,
     generate_nre_residuals_chart,
 )
+from modules.reporting.evidence_bundle import build_audit_evidence_bundle
+from modules.reporting.i18n import (
+    build_compliance_checklist,
+    resolve_safe_logo_path,
+    validate_accent_color,
+)
 from modules.reporting.pdf_export import export_executive_pdf
+from modules.reporting.retscreen import export_retscreen_handoff
 from modules.reporting.service import (
     build_executive_report,
     build_exploratory_trend_payload,
@@ -31,10 +38,13 @@ __all__ = [
     "GroundingVerificationResult",
     "GroundingViolation",
     "assert_report_grounded",
+    "build_audit_evidence_bundle",
+    "build_compliance_checklist",
     "build_executive_report",
     "build_exploratory_trend_payload",
     "build_grounded_claims",
     "export_executive_pdf",
+    "export_retscreen_handoff",
     "format_currency",
     "format_metric_number",
     "generate_actual_vs_counterfactual_chart",
@@ -43,5 +53,7 @@ __all__ = [
     "process_report_payload",
     "render_html_report",
     "render_markdown_report",
+    "resolve_safe_logo_path",
+    "validate_accent_color",
     "verify_report_grounding",
 ]
