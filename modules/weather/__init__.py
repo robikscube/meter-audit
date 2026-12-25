@@ -29,6 +29,11 @@ from modules.weather.station_matching import (
     build_weather_series_from_hourly,
     rank_candidate_stations,
 )
+from modules.weather.summary import (
+    BASE_TEMPERATURE_C,
+    compare_weather_periods,
+    summarize_weather_period,
+)
 from modules.weather.tmy import (
     PvgisTmyClient,
     TmyHourlyPoint,
@@ -38,6 +43,7 @@ from modules.weather.tmy import (
 )
 
 __all__ = [
+    "BASE_TEMPERATURE_C",
     "CandidateStation",
     "EcccGeometClient",
     "LocationResolutionError",
@@ -54,6 +60,7 @@ __all__ = [
     "WeatherProviderError",
     "align_observation_to_hour_utc",
     "build_weather_series_from_hourly",
+    "compare_weather_periods",
     "default_cache_dir",
     "expected_hourly_timestamps",
     "fetch_tmy_weather",
@@ -69,5 +76,6 @@ __all__ = [
     "parse_noaa_isd_tmp",
     "rank_candidate_stations",
     "resolve_location",
+    "summarize_weather_period",
     "validate_timezone",
 ]
