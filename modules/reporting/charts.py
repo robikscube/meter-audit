@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import calendar
 import math
+from collections import defaultdict
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -19,16 +20,21 @@ import matplotlib.dates as mdates
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 from matplotlib.figure import Figure
+from matplotlib.ticker import FuncFormatter
 
 from contracts import (
     ChartArtifact,
     DateGap,
+    EnergyTempPoint,
     ExploratoryDataPoint,
+    ExploratoryTrendPayload,
+    Granularity,
     LocaleCode,
     NreDetectionResult,
     SavingsResult,
     ZeroDropoutSpan,
 )
+from contracts.reporting import EXPLORATORY_COMPARISON_DISCLAIMER
 
 _COUNTERFACTUAL_COLOR = "#1D4ED8"
 _ACTUAL_COLOR = "#0F766E"
@@ -83,6 +89,17 @@ def _fmt_number(value: float, locale: LocaleCode = "en") -> str:
 def _fmt_pct(value: float, locale: LocaleCode = "en") -> str:
     num = _fmt_number(value, locale=locale)
     return f"{num} %" if locale == "fr" else f"{num}%"
+
+
+def _fmt_int(value: int, locale: LocaleCode = "en") -> str:
+    thousands_sep = " " if locale == "fr" else ","
+    neg = value < 0
+    return f"{'-' if neg else ''}{_group_int(str(abs(value)), thousands_sep)}"
+
+
+_EXPLORATORY_COMPARISON_DISCLAIMER_FR = (
+    "COMPARAISON BRUTE NON NORMALISÉE — MÉTÉO NON AJUSTÉE ; ÉCONOMIES NON VÉRIFIÉES"
+)
 
 
 def generate_actual_vs_counterfactual_chart(
@@ -778,6 +795,697 @@ def generate_nre_residuals_chart(
         )
     return ChartArtifact(
         chart_type="nre_residuals",
+        file_path=str(dest),
+        mime_type=mime_type,
+        caption=caption,
+    )
+
+
+def _canonical_x_series(
+    points: Sequence[ExploratoryDataPoint],
+    *,
+    granularity: Granularity,
+    alignment_mode: Literal["calendar_month_day", "elapsed_day"],
+) -> tuple[list[float], list[float], list[float], date]:
+    """Map raw exploratory points onto a shared alignment x-axis.
+
+    Returns ``(xs, ys, temps, start_date)`` preserving chronological order and
+    inserting ``NaN`` separators if calendar-month-day wraps from Dec to Jan.
+    """
+    start_date = points[0].timestamp.astimezone(UTC).date()
+    xs: list[float] = []
+    ys: list[float] = []
+    temps: list[float] = []
+    prev_x: float | None = None
+
+    for pt in points:
+        utc_ts = pt.timestamp.astimezone(UTC)
+        if alignment_mode == "elapsed_day":
+            x_val = float((utc_ts.date() - start_date).days + 1)
+            if granularity == Granularity.HOURLY:
+                x_val += utc_ts.hour / 24.0
+        elif granularity == Granularity.MONTHLY:
+            x_val = float(utc_ts.month)
+        elif granularity == Granularity.HOURLY:
+            canonical_dt = datetime(
+                2024, utc_ts.month, utc_ts.day, utc_ts.hour, utc_ts.minute, tzinfo=UTC
+            )
+            x_val = float(mdates.date2num(canonical_dt))  # type: ignore[no-untyped-call]
+        else:
+            canonical_d = date(2024, utc_ts.month, utc_ts.day)
+            x_val = _date_num(canonical_d)
+
+        if alignment_mode == "calendar_month_day" and prev_x is not None and x_val < prev_x:
+            xs.append(math.nan)
+            ys.append(math.nan)
+            temps.append(math.nan)
+
+        xs.append(x_val)
+        ys.append(pt.observed_value if pt.observed_value is not None else math.nan)
+        temps.append(pt.temperature_c if pt.temperature_c is not None else math.nan)
+        prev_x = x_val
+
+    return xs, ys, temps, start_date
+
+
+def _aligned_span_bounds(
+    span_start: date,
+    span_end: date,
+    *,
+    granularity: Granularity,
+    alignment_mode: Literal["calendar_month_day", "elapsed_day"],
+    period_start: date,
+    max_elapsed_day: float,
+) -> list[tuple[float, float]]:
+    """Project a calendar date span onto one or more aligned x-axis segments."""
+    if alignment_mode == "elapsed_day":
+        x0 = float((span_start - period_start).days + 1)
+        x1 = float((span_end - period_start).days + 1)
+        if x1 < 1.0 or x0 > max_elapsed_day:
+            return []
+        return [(max(1.0, x0), min(max_elapsed_day, x1))]
+
+    if granularity == Granularity.MONTHLY:
+        months: list[tuple[float, float]] = []
+        cur = date(span_start.year, span_start.month, 1)
+        end_m = date(span_end.year, span_end.month, 1)
+        while cur <= end_m:
+            months.append((cur.month - 0.4, cur.month + 0.4))
+            cur = (
+                date(cur.year + 1, 1, 1)
+                if cur.month == 12
+                else date(cur.year, cur.month + 1, 1)
+            )
+        return months
+
+    if span_start.year == span_end.year:
+        x0 = _date_num(date(2024, span_start.month, span_start.day))
+        x1 = _date_num(date(2024, span_end.month, span_end.day))
+        return [(x0, x1)]
+
+    # Split across Dec 31 -> Jan 1 boundary on the canonical leap year.
+    segments: list[tuple[float, float]] = []
+    cur_start = span_start
+    while cur_start <= span_end:
+        year_end = min(span_end, date(cur_start.year, 12, 31))
+        x0 = _date_num(date(2024, cur_start.month, cur_start.day))
+        x1 = _date_num(date(2024, year_end.month, year_end.day))
+        segments.append((x0, x1))
+        cur_start = date(cur_start.year + 1, 1, 1)
+    return segments
+
+
+def generate_exploratory_pre_post_chart(
+    payload: ExploratoryTrendPayload,
+    output_path: Path | str,
+    *,
+    fmt: Literal["png", "svg"] = "png",
+    locale: LocaleCode = "en",
+    dpi: int = 180,
+) -> ChartArtifact:
+    """Render a calendar-aligned un-normalized Pre-vs-Post exploratory chart.
+
+    Plots Pre (dashed) vs. Post (solid) raw observed consumption in the top panel
+    and a synchronized Pre/Post outdoor temperature (°C) strip below, with distinct
+    missing-month and Section 9 zero-dropout bands.
+
+    **Strictly ZERO delta shading** is drawn between Pre and Post curves, and an
+    explicit un-normalized disclaimer is rendered in both EN and FR locales.
+    """
+    if fmt not in ("png", "svg"):
+        raise ValueError(f"Unsupported fmt '{fmt}'; expected 'png' or 'svg'.")
+    if dpi <= 0:
+        raise ValueError(f"dpi must be positive, got {dpi}.")
+    if not payload.post_raw_points:
+        raise ValueError(
+            "ExploratoryTrendPayload.post_raw_points must be non-empty for "
+            "generate_exploratory_pre_post_chart."
+        )
+
+    dest = Path(output_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    gran = payload.meter_profile.granularity
+    align_mode = payload.alignment_mode
+    unit = payload.meter_profile.detected_unit.value
+    disclaimer = (
+        _EXPLORATORY_COMPARISON_DISCLAIMER_FR
+        if locale == "fr"
+        else EXPLORATORY_COMPARISON_DISCLAIMER
+    )
+
+    pre_xs, pre_ys, pre_temps, pre_start = _canonical_x_series(
+        payload.raw_points, granularity=gran, alignment_mode=align_mode
+    )
+    post_xs, post_ys, post_temps, post_start = _canonical_x_series(
+        payload.post_raw_points, granularity=gran, alignment_mode=align_mode
+    )
+    max_pre_x = max((x for x in pre_xs if math.isfinite(x)), default=1.0)
+    max_post_x = max((x for x in post_xs if math.isfinite(x)), default=1.0)
+    max_elapsed = max(max_pre_x, max_post_x)
+
+    fig = Figure(figsize=(9.0, 5.4), dpi=dpi, facecolor="white")
+    gs = fig.add_gridspec(2, 1, height_ratios=[3.0, 1.35], hspace=0.14)
+    ax_energy = fig.add_subplot(gs[0])
+    ax_temp = fig.add_subplot(gs[1], sharex=ax_energy)
+    ax_energy.set_facecolor("#FFFFFF")
+    ax_temp.set_facecolor("#F8FAFC")
+
+    pre_gap_label_used = False
+    for ym in payload.missing_month_bands:
+        s_d, e_d = _month_bounds(ym)
+        for x0, x1 in _aligned_span_bounds(
+            s_d,
+            e_d,
+            granularity=gran,
+            alignment_mode=align_mode,
+            period_start=pre_start,
+            max_elapsed_day=max_elapsed,
+        ):
+            lbl = (
+                ("Mois manquant (avant)" if locale == "fr" else "Pre Missing Month")
+                if not pre_gap_label_used
+                else None
+            )
+            ax_energy.axvspan(
+                x0,
+                x1,
+                facecolor=_GAP_BAND_COLOR,
+                alpha=0.10,
+                hatch="//",
+                edgecolor="#DC2626",
+                linewidth=0.5,
+                label=lbl,
+                zorder=1,
+            )
+            ax_temp.axvspan(x0, x1, facecolor=_GAP_BAND_COLOR, alpha=0.06, zorder=1)
+            pre_gap_label_used = True
+
+    post_gap_label_used = False
+    for ym in payload.post_missing_month_bands:
+        s_d, e_d = _month_bounds(ym)
+        for x0, x1 in _aligned_span_bounds(
+            s_d,
+            e_d,
+            granularity=gran,
+            alignment_mode=align_mode,
+            period_start=post_start,
+            max_elapsed_day=max_elapsed,
+        ):
+            lbl = (
+                ("Mois manquant (après)" if locale == "fr" else "Post Missing Month")
+                if not post_gap_label_used
+                else None
+            )
+            ax_energy.axvspan(
+                x0,
+                x1,
+                facecolor="#F59E0B",
+                alpha=0.12,
+                hatch="\\\\",
+                edgecolor="#D97706",
+                linewidth=0.5,
+                label=lbl,
+                zorder=1,
+            )
+            ax_temp.axvspan(x0, x1, facecolor="#F59E0B", alpha=0.06, zorder=1)
+            post_gap_label_used = True
+
+    dropout_labels_used: set[str] = set()
+    span_groups: list[tuple[Sequence[ZeroDropoutSpan], date]] = [
+        (payload.zero_dropout_spans, pre_start),
+        (payload.post_zero_dropout_spans, post_start),
+    ]
+    for spans, p_start in span_groups:
+        for span in spans:
+            if span.classification == "meter_dropout_zero_filled":
+                color, hatch, alpha = _ZERO_DROPOUT_COLOR, "..", 0.18
+                lbl_en, lbl_fr = "Zero-Filled Meter Dropout", "Perte compteur à zéro"
+            elif span.classification == "suspected_meter_dropout":
+                color, hatch, alpha = _SUSPECTED_DROPOUT_COLOR, "xx", 0.16
+                lbl_en, lbl_fr = "Suspected Zero Dropout", "Perte à zéro suspectée"
+            else:
+                color, hatch, alpha = _VALID_SEASONAL_ZERO_COLOR, "", 0.12
+                lbl_en, lbl_fr = "Valid Seasonal Zero", "Zéro saisonnier valide"
+            for x0, x1 in _aligned_span_bounds(
+                span.span_start,
+                span.span_end,
+                granularity=gran,
+                alignment_mode=align_mode,
+                period_start=p_start,
+                max_elapsed_day=max_elapsed,
+            ):
+                lbl = (
+                    (lbl_fr if locale == "fr" else lbl_en)
+                    if span.classification not in dropout_labels_used
+                    else None
+                )
+                ax_energy.axvspan(
+                    x0,
+                    x1,
+                    facecolor=color,
+                    alpha=alpha,
+                    hatch=hatch if hatch else None,
+                    edgecolor=color,
+                    linewidth=0.7,
+                    linestyle="--" if not hatch else "-",
+                    label=lbl,
+                    zorder=2,
+                )
+                dropout_labels_used.add(span.classification)
+
+    # Pre (dashed) vs Post (solid) — STRICTLY ZERO fill_between delta shading!
+    pre_lbl = f"Avant brut ({unit})" if locale == "fr" else f"Pre Raw ({unit})"
+    post_lbl = f"Après brut ({unit})" if locale == "fr" else f"Post Raw ({unit})"
+    show_markers = len(payload.raw_points) <= 36 and len(payload.post_raw_points) <= 36
+    ax_energy.plot(
+        pre_xs,
+        pre_ys,
+        color="#475569",
+        linestyle="--",
+        linewidth=1.8,
+        marker="o" if show_markers else None,
+        markersize=3.6,
+        label=pre_lbl,
+        zorder=4,
+    )
+    ax_energy.plot(
+        post_xs,
+        post_ys,
+        color=_RAW_CONSUMPTION_COLOR,
+        linestyle="-",
+        linewidth=2.0,
+        marker="s" if show_markers else None,
+        markersize=3.6,
+        label=post_lbl,
+        zorder=5,
+    )
+
+    watermark = (
+        "COMPARAISON BRUTE NON NORMALISÉE" if locale == "fr" else "UNNORMALIZED RAW COMPARISON"
+    )
+    ax_energy.text(
+        0.5,
+        0.5,
+        watermark,
+        transform=ax_energy.transAxes,
+        ha="center",
+        va="center",
+        rotation=14,
+        fontsize=13.5,
+        fontweight="bold",
+        color=_WATERMARK_COLOR,
+        alpha=0.18,
+        zorder=7,
+    )
+
+    ax_energy.set_ylabel(
+        f"Consommation brute ({unit})" if locale == "fr" else f"Raw Energy ({unit})",
+        fontsize=9.0,
+        color=_TEXT_COLOR,
+        labelpad=7,
+    )
+    ax_energy.tick_params(axis="y", labelsize=8.0, colors=_MUTED_TEXT_COLOR)
+    ax_energy.tick_params(axis="x", labelbottom=False)
+    ax_energy.grid(axis="y", color=_GRID_COLOR, linewidth=0.8, zorder=0)
+    ax_energy.spines["top"].set_visible(False)
+    ax_energy.spines["right"].set_visible(False)
+    ax_energy.spines["left"].set_color("#CBD5E1")
+    ax_energy.spines["bottom"].set_color("#CBD5E1")
+
+    # Synchronized Pre/Post outdoor temperature (°C) strip below.
+    has_pre_temp = any(math.isfinite(v) for v in pre_temps)
+    has_post_temp = any(math.isfinite(v) for v in post_temps)
+    if has_pre_temp:
+        ax_temp.plot(
+            pre_xs,
+            pre_temps,
+            color="#64748B",
+            linestyle="--",
+            linewidth=1.4,
+            label="Temp. avant (°C)" if locale == "fr" else "Pre Temp (°C)",
+            zorder=4,
+        )
+    if has_post_temp:
+        ax_temp.plot(
+            post_xs,
+            post_temps,
+            color="#EA580C",
+            linestyle="-",
+            linewidth=1.5,
+            label="Temp. après (°C)" if locale == "fr" else "Post Temp (°C)",
+            zorder=5,
+        )
+    if not has_pre_temp and not has_post_temp:
+        no_temp_msg = (
+            "Données de température extérieure non jointes"
+            if locale == "fr"
+            else "Outdoor temperature data not attached"
+        )
+        ax_temp.text(
+            0.5,
+            0.5,
+            no_temp_msg,
+            transform=ax_temp.transAxes,
+            ha="center",
+            va="center",
+            fontsize=8.0,
+            color=_MUTED_TEXT_COLOR,
+        )
+    else:
+        ax_temp.legend(loc="upper right", frameon=False, ncol=2, fontsize=7.2)
+
+    if align_mode == "elapsed_day":
+        ax_temp.xaxis.set_major_formatter(
+            FuncFormatter(lambda val, _pos: f"D{max(1, int(round(val))):03d}")
+        )
+        x_label = "Jour écoulé" if locale == "fr" else "Elapsed Day"
+    elif gran == Granularity.MONTHLY:
+        ax_temp.set_xticks(list(range(1, 13)))
+        ax_temp.set_xticklabels([f"{m:02d}" for m in range(1, 13)], fontsize=8.0)
+        x_label = "Mois civil (MM)" if locale == "fr" else "Calendar Month (MM)"
+    else:
+        ax_temp.xaxis.set_major_locator(
+            mdates.AutoDateLocator(minticks=5, maxticks=12)  # type: ignore[no-untyped-call]
+        )
+        ax_temp.xaxis.set_major_formatter(
+            mdates.DateFormatter("%m-%d")  # type: ignore[no-untyped-call]
+        )
+        x_label = "Mois-jour civil (MM-DD)" if locale == "fr" else "Calendar Month-Day (MM-DD)"
+
+    ax_temp.set_xlabel(x_label, fontsize=8.5, color=_TEXT_COLOR)
+    ax_temp.set_ylabel("Temp. (°C)" if locale == "fr" else "Temp (°C)", fontsize=8.5)
+    ax_temp.tick_params(axis="x", rotation=20, labelsize=7.8, colors=_MUTED_TEXT_COLOR)
+    ax_temp.tick_params(axis="y", labelsize=7.8, colors=_MUTED_TEXT_COLOR)
+    ax_temp.grid(axis="y", color=_GRID_COLOR, linewidth=0.7, zorder=0)
+    ax_temp.spines["top"].set_visible(False)
+    ax_temp.spines["right"].set_visible(False)
+    ax_temp.spines["left"].set_color("#CBD5E1")
+    ax_temp.spines["bottom"].set_color("#CBD5E1")
+
+    fig.text(
+        0.5,
+        0.968,
+        disclaimer,
+        ha="center",
+        va="top",
+        fontsize=9.3,
+        fontweight="bold",
+        color="#FFFFFF",
+        bbox={
+            "boxstyle": "round,pad=0.30",
+            "facecolor": "#B91C1C",
+            "edgecolor": "#7F1D1D",
+            "linewidth": 0.9,
+        },
+    )
+    subtitle = (
+        f"Site : {payload.site_id}  |  Alignement : {align_mode}  |  Aucun ombrage d'écart"
+        if locale == "fr"
+        else f"Site: {payload.site_id}  |  Alignment: {align_mode}  |  No delta shading"
+    )
+    ax_energy.set_title(subtitle, fontsize=8.2, color="#7F1D1D", pad=22)
+
+    handles, legend_labels = ax_energy.get_legend_handles_labels()
+    ax_energy.legend(
+        handles,
+        legend_labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.11),
+        ncol=min(max(len(handles), 1), 4),
+        frameon=False,
+        fontsize=7.3,
+    )
+
+    footer = (
+        "Aucune économie, ligne contrefactuelle ni régression météo n'est tracée. "
+        "Fournir un historique complet pour obtenir un bilan vérifié."
+        if locale == "fr"
+        else "Zero savings, counterfactual baselines, or delta shading are plotted. "
+        "Upload complete baseline data to generate verified weather-normalized savings."
+    )
+    fig.text(0.5, 0.015, footer, ha="center", va="bottom", fontsize=7.6, color="#7F1D1D")
+    fig.subplots_adjust(left=0.10, right=0.96, top=0.81, bottom=0.13)
+
+    mime_type = _write_figure(fig, dest, fmt, dpi)
+    if locale == "fr":
+        caption = (
+            f"Comparaison brute alignée avant/après ({unit}) et température extérieure (°C) — "
+            f"{disclaimer}. Aucun ombrage d'écart n'est tracé."
+        )
+    else:
+        caption = (
+            f"Calendar-aligned Pre vs. Post raw comparison ({unit}) and outdoor temperature (°C) — "
+            f"{disclaimer}. No delta shading is plotted."
+        )
+    return ChartArtifact(
+        chart_type="exploratory_pre_post_comparison",
+        file_path=str(dest),
+        mime_type=mime_type,
+        caption=caption,
+    )
+
+
+def generate_energy_vs_temp_chart(
+    *,
+    points: Sequence[EnergyTempPoint],
+    output_path: Path | str,
+    title: str | None = None,
+    fmt: Literal["png", "svg"] = "png",
+    locale: LocaleCode = "en",
+    audit_ready: bool = True,
+    unit_label: str = "kWh",
+    dpi: int = 180,
+) -> ChartArtifact:
+    """Render a deterministic Pre-vs-Post Energy-vs-Temperature scatter overlay.
+
+    Plots observed Pre and Post readings against outdoor air temperature (°C).
+    Overlays the sorted ``opendsm`` counterfactual curve **only when
+    ``audit_ready=True``** and non-null ``counterfactual_value`` points are
+    present. In exploratory mode (``audit_ready=False``), strictly **no
+    regression or counterfactual line** is plotted.
+    """
+    if fmt not in ("png", "svg"):
+        raise ValueError(f"Unsupported fmt '{fmt}'; expected 'png' or 'svg'.")
+    if dpi <= 0:
+        raise ValueError(f"dpi must be positive, got {dpi}.")
+    if not points:
+        raise ValueError("points must contain at least one EnergyTempPoint observation.")
+
+    dest = Path(output_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    pre_temps = [
+        pt.temperature_c
+        for pt in points
+        if pt.period == "pre" and pt.temperature_c is not None and pt.observed_value is not None
+    ]
+    pre_vals = [
+        pt.observed_value
+        for pt in points
+        if pt.period == "pre" and pt.temperature_c is not None and pt.observed_value is not None
+    ]
+    post_temps = [
+        pt.temperature_c
+        for pt in points
+        if pt.period == "post" and pt.temperature_c is not None and pt.observed_value is not None
+    ]
+    post_vals = [
+        pt.observed_value
+        for pt in points
+        if pt.period == "post" and pt.temperature_c is not None and pt.observed_value is not None
+    ]
+
+    cf_by_temp: dict[float, list[float]] = defaultdict(list)
+    if audit_ready:
+        for pt in points:
+            if (
+                pt.period == "post"
+                and pt.temperature_c is not None
+                and pt.counterfactual_value is not None
+            ):
+                cf_by_temp[pt.temperature_c].append(pt.counterfactual_value)
+    cf_sorted_temps = sorted(cf_by_temp)
+    cf_sorted_vals = [sum(cf_by_temp[t]) / len(cf_by_temp[t]) for t in cf_sorted_temps]
+
+    fig = Figure(figsize=(8.4, 4.5), dpi=dpi, facecolor="white")
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#FFFFFF")
+
+    if pre_temps:
+        ax.scatter(
+            pre_temps,
+            pre_vals,
+            color="#475569",
+            marker="o",
+            s=28,
+            alpha=0.68,
+            edgecolors="#334155",
+            linewidths=0.6,
+            label="Observations avant" if locale == "fr" else "Pre Observations",
+            zorder=3,
+        )
+    if post_temps:
+        ax.scatter(
+            post_temps,
+            post_vals,
+            color=_ACTUAL_COLOR,
+            marker="s",
+            s=26,
+            alpha=0.78,
+            edgecolors="#115E59",
+            linewidths=0.5,
+            label="Observations après" if locale == "fr" else "Post Observations",
+            zorder=4,
+        )
+    if audit_ready and cf_sorted_temps:
+        ax.plot(
+            cf_sorted_temps,
+            cf_sorted_vals,
+            color=_COUNTERFACTUAL_COLOR,
+            linestyle="-",
+            linewidth=2.2,
+            label=(
+                "Courbe contrefactuelle opendsm"
+                if locale == "fr"
+                else "opendsm Counterfactual Curve"
+            ),
+            zorder=5,
+        )
+
+    if not pre_temps and not post_temps and not (audit_ready and cf_sorted_temps):
+        msg = (
+            "Aucune observation température/énergie valide"
+            if locale == "fr"
+            else "No valid temperature/energy observations available"
+        )
+        ax.text(
+            0.5,
+            0.5,
+            msg,
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            fontsize=9.0,
+            color=_MUTED_TEXT_COLOR,
+        )
+
+    if not audit_ready:
+        watermark = (
+            "EXPLORATOIRE — AUCUNE RÉGRESSION"
+            if locale == "fr"
+            else "EXPLORATORY — NO REGRESSION MODEL"
+        )
+        ax.text(
+            0.5,
+            0.5,
+            watermark,
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            rotation=15,
+            fontsize=13.0,
+            fontweight="bold",
+            color=_WATERMARK_COLOR,
+            alpha=0.18,
+            zorder=7,
+        )
+
+    default_title = (
+        "Énergie vs température extérieure (avant/après)"
+        if locale == "fr"
+        else "Energy vs. Outdoor Temperature (Pre vs. Post)"
+    )
+    fig.suptitle(
+        title if title is not None else default_title,
+        fontsize=11.0,
+        fontweight="bold",
+        color=_TEXT_COLOR,
+        y=0.96,
+    )
+
+    if audit_ready:
+        subtitle = (
+            "Courbe contrefactuelle issue directement d'opendsm"
+            if locale == "fr"
+            else "Counterfactual curve forwarded directly from opendsm"
+        )
+        subtitle_color = _MUTED_TEXT_COLOR
+    else:
+        subtitle = (
+            "Mode exploratoire uniquement — aucune droite de régression tracée"
+            if locale == "fr"
+            else "Exploratory mode only — no regression or counterfactual line plotted"
+        )
+        subtitle_color = "#7F1D1D"
+    ax.set_title(subtitle, fontsize=8.3, color=subtitle_color, pad=18)
+
+    ax.set_xlabel(
+        "Température extérieure (°C)" if locale == "fr" else "Outdoor Temperature (°C)",
+        fontsize=9.0,
+        color=_TEXT_COLOR,
+    )
+    ax.set_ylabel(
+        f"Énergie ({unit_label})" if locale == "fr" else f"Energy ({unit_label})",
+        fontsize=9.0,
+        color=_TEXT_COLOR,
+    )
+    ax.tick_params(labelsize=8.2, colors=_MUTED_TEXT_COLOR)
+    ax.grid(color=_GRID_COLOR, linewidth=0.75, zorder=0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#CBD5E1")
+    ax.spines["bottom"].set_color("#CBD5E1")
+
+    handles, legend_labels = ax.get_legend_handles_labels()
+    if handles:
+        ax.legend(
+            handles,
+            legend_labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 1.09),
+            ncol=min(len(handles), 3),
+            frameon=False,
+            fontsize=8.0,
+        )
+
+    pre_n = _fmt_int(len(pre_temps), locale)
+    post_n = _fmt_int(len(post_temps), locale)
+    if audit_ready and cf_sorted_temps:
+        cf_n = _fmt_int(len(cf_sorted_temps), locale)
+        footer = (
+            f"Observations : avant={pre_n}, après={post_n}, points contrefactuels={cf_n}"
+            if locale == "fr"
+            else f"Observations: pre={pre_n}, post={post_n}, counterfactual points={cf_n}"
+        )
+    else:
+        footer = (
+            f"Observations brutes : avant={pre_n}, après={post_n} (aucune courbe ajustée)"
+            if locale == "fr"
+            else f"Raw observations: pre={pre_n}, post={post_n} (no fitted curve)"
+        )
+    fig.text(0.5, 0.015, footer, ha="center", va="bottom", fontsize=7.8, color=_MUTED_TEXT_COLOR)
+    fig.subplots_adjust(left=0.10, right=0.96, top=0.79, bottom=0.15)
+
+    mime_type = _write_figure(fig, dest, fmt, dpi)
+    if audit_ready:
+        caption = (
+            f"Nuage de points énergie vs température extérieure ({unit_label}) — "
+            "observations avant, après et courbe contrefactuelle opendsm vérifiée."
+            if locale == "fr"
+            else f"Energy vs. outdoor temperature scatter ({unit_label}) — "
+            "Pre observations, Post observations, and verified opendsm counterfactual curve."
+        )
+    else:
+        caption = (
+            f"Nuage de points exploratoire énergie vs température extérieure ({unit_label}) — "
+            "observations brutes avant et après uniquement ; aucune droite de régression."
+            if locale == "fr"
+            else f"Exploratory energy vs. outdoor temperature scatter ({unit_label}) — "
+            "raw Pre and Post observations only; no regression line."
+        )
+    return ChartArtifact(
+        chart_type="energy_vs_temperature_scatter",
         file_path=str(dest),
         mime_type=mime_type,
         caption=caption,

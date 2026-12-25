@@ -15,6 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from contracts import (
+    AuditComparisonPayload,
     ChartArtifact,
     ComplianceChecklistItem,
     DualFuelAccountResult,
@@ -551,6 +552,7 @@ def render_markdown_report(
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
     compliance_checklist: Sequence[ComplianceChecklistItem] = (),
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> str:
     """Render a deterministic, plain-language EN/FR executive M&V Markdown report."""
     unit = savings.unit.value
@@ -795,6 +797,59 @@ def render_markdown_report(
             lines.append(f"![{chart.caption}]({chart.file_path})")
             lines.append("")
 
+    if audit_comparison is not None:
+        pre_ws = audit_comparison.pre_weather_summary
+        post_ws = audit_comparison.post_weather_summary
+        wc = audit_comparison.weather_comparison
+
+        def _fmt_opt(val: float | None, suffix: str = "") -> str:
+            if val is None:
+                return "N/A"
+            return f"{format_metric_number(val, locale)}{suffix}"
+
+        lines.extend(
+            [
+                f"## {t(locale, 'weather_comparison_heading')}",
+                "",
+                f"- **{t(locale, 'reporting_span')}:** "
+                f"{format_metric_number(audit_comparison.reporting_span_days, locale)} "
+                f"{t(locale, 'days')}",
+            ]
+        )
+        if audit_comparison.is_partial_reporting_period and audit_comparison.partial_reporting_note:
+            lines.append(
+                f"- **{t(locale, 'partial_period_notice')}:** "
+                f"{audit_comparison.partial_reporting_note}"
+            )
+        lines.extend(
+            [
+                "",
+                f"| {t(locale, 'metric')} | {t(locale, 'period_pre')} "
+                f"| {t(locale, 'period_post')} | {t(locale, 'delta_post_minus_pre')} |",
+                "| :--- | :--- | :--- | :--- |",
+                f"| {t(locale, 'mean_temp')} "
+                f"| {_fmt_opt(pre_ws.mean_temp_c)} "
+                f"| {_fmt_opt(post_ws.mean_temp_c)} "
+                f"| {_fmt_opt(wc.mean_temp_delta_c)} |",
+                f"| {t(locale, 'hdd_18')} "
+                f"| {_fmt_opt(pre_ws.hdd_18c)} "
+                f"| {_fmt_opt(post_ws.hdd_18c)} "
+                f"| {_fmt_opt(wc.hdd_18c_delta)} |",
+                f"| {t(locale, 'cdd_18')} "
+                f"| {_fmt_opt(pre_ws.cdd_18c)} "
+                f"| {_fmt_opt(post_ws.cdd_18c)} "
+                f"| {_fmt_opt(wc.cdd_18c_delta)} |",
+                f"| {t(locale, 'coverage_pct')} "
+                f"| {_format_pct(pre_ws.coverage_pct, locale)} "
+                f"| {_format_pct(post_ws.coverage_pct, locale)} | — |",
+                "",
+                f"- **Note:** {t(locale, 'weather_delta_note')}",
+                "",
+            ]
+        )
+        if locale == "en":
+            lines.extend([f"- **Summary:** {wc.summary_note}", ""])
+
     lines.extend(
         [
             f"## {t(locale, 'period_comparison')}",
@@ -987,6 +1042,7 @@ def render_html_report(
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
     compliance_checklist: Sequence[ComplianceChecklistItem] = (),
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> str:
     """Render a self-contained, XSS-safe, print-ready EN/FR HTML5 executive M&V report."""
     esc = _esc
@@ -1340,6 +1396,60 @@ def render_html_report(
             f'<section class="section"><h2>{esc(chart_heading)}</h2>'
             + "".join(figures)
             + "</section>"
+        )
+
+    weather_cmp_html = ""
+    if audit_comparison is not None:
+        pre_ws = audit_comparison.pre_weather_summary
+        post_ws = audit_comparison.post_weather_summary
+        wc = audit_comparison.weather_comparison
+
+        def _esc_opt(val: float | None) -> str:
+            if val is None:
+                return "N/A"
+            return esc(format_metric_number(val, locale))
+
+        partial_callout = ""
+        if audit_comparison.is_partial_reporting_period and audit_comparison.partial_reporting_note:
+            partial_callout = (
+                f'<div class="callout"><strong>{esc(t(locale, "partial_period_notice"))}:</strong> '
+                f"{esc(audit_comparison.partial_reporting_note)}</div>"
+            )
+        summary_html = (
+            f'<p class="meta">{esc(wc.summary_note)}</p>' if locale == "en" else ""
+        )
+        weather_cmp_html = (
+            '<section class="section">'
+            f"<h2>{esc(t(locale, 'weather_comparison_heading'))}</h2>"
+            f'<p class="meta">{esc(t(locale, "reporting_span"))}: '
+            f"{esc(format_metric_number(audit_comparison.reporting_span_days, locale))} "
+            f"{esc(t(locale, 'days'))} — {esc(t(locale, 'weather_delta_note'))}</p>"
+            f"{partial_callout}"
+            "<table><thead><tr>"
+            f"<th>{esc(t(locale, 'metric'))}</th>"
+            f'<th class="num">{esc(t(locale, "period_pre"))}</th>'
+            f'<th class="num">{esc(t(locale, "period_post"))}</th>'
+            f'<th class="num">{esc(t(locale, "delta_post_minus_pre"))}</th>'
+            "</tr></thead><tbody>"
+            f"<tr><td>{esc(t(locale, 'mean_temp'))}</td>"
+            f'<td class="num">{_esc_opt(pre_ws.mean_temp_c)}</td>'
+            f'<td class="num">{_esc_opt(post_ws.mean_temp_c)}</td>'
+            f'<td class="num">{_esc_opt(wc.mean_temp_delta_c)}</td></tr>'
+            f"<tr><td>{esc(t(locale, 'hdd_18'))}</td>"
+            f'<td class="num">{_esc_opt(pre_ws.hdd_18c)}</td>'
+            f'<td class="num">{_esc_opt(post_ws.hdd_18c)}</td>'
+            f'<td class="num">{_esc_opt(wc.hdd_18c_delta)}</td></tr>'
+            f"<tr><td>{esc(t(locale, 'cdd_18'))}</td>"
+            f'<td class="num">{_esc_opt(pre_ws.cdd_18c)}</td>'
+            f'<td class="num">{_esc_opt(post_ws.cdd_18c)}</td>'
+            f'<td class="num">{_esc_opt(wc.cdd_18c_delta)}</td></tr>'
+            f"<tr><td>{esc(t(locale, 'coverage_pct'))}</td>"
+            f'<td class="num">{esc(_format_pct(pre_ws.coverage_pct, locale))}</td>'
+            f'<td class="num">{esc(_format_pct(post_ws.coverage_pct, locale))}</td>'
+            '<td class="num">—</td></tr>'
+            "</tbody></table>"
+            f"{summary_html}"
+            "</section>"
         )
 
     monthly_rows_html = "".join(
@@ -1794,6 +1904,7 @@ def render_html_report(
 
     {dual_fuel_html}
     {slope_break_html}
+    {weather_cmp_html}
 
     <section class="section">
       <h2>{esc(t(locale, "period_comparison"))}</h2>

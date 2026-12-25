@@ -31,6 +31,7 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
 )
 
 from contracts import (
+    AuditComparisonPayload,
     ChartArtifact,
     DualFuelAccountResult,
     ExecutiveReportPayload,
@@ -43,6 +44,7 @@ from contracts import (
 )
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
+    generate_energy_vs_temp_chart,
     generate_nre_residuals_chart,
 )
 from modules.reporting.i18n import (
@@ -87,6 +89,7 @@ def _resolve_png_chart(
     *,
     locale: LocaleCode = "en",
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> Path | None:
     """Return a readable PNG path for embedding, re-rendering SVG/missing assets."""
     src = Path(chart.file_path)
@@ -113,6 +116,22 @@ def _resolve_png_chart(
             site_id=payload.site_id,
             locale=locale,
             image_format="png",
+        )
+        return fallback
+
+    if (
+        chart.chart_type == "energy_vs_temperature_scatter"
+        and audit_comparison is not None
+        and audit_comparison.energy_vs_temp_points
+    ):
+        fallback = tmp_dir / f"{payload.report_id}_energy_vs_temp.png"
+        generate_energy_vs_temp_chart(
+            points=audit_comparison.energy_vs_temp_points,
+            output_path=fallback,
+            fmt="png",
+            locale=locale,
+            audit_ready=True,
+            unit_label=payload.savings.unit.value,
         )
         return fallback
 
@@ -162,6 +181,7 @@ def export_executive_pdf(
     output_path: Path | str,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
     locale: LocaleCode | None = None,
     branding: ReportBrandingConfig | None = None,
     dual_fuel_summary: DualFuelAccountResult | None = None,
@@ -212,6 +232,7 @@ def export_executive_pdf(
     verification = verify_report_grounding(
         payload,
         nre_result=nre_result,
+        audit_comparison=audit_comparison,
         locale=payload.locale,
     )
     if not verification.passed:
@@ -574,6 +595,7 @@ def export_executive_pdf(
                 tmp_dir,
                 locale=effective_locale,
                 nre_result=nre_result,
+                audit_comparison=audit_comparison,
             )
             if png_path is not None:
                 chart_items.append((png_path, chart.caption))
@@ -948,6 +970,95 @@ def export_executive_pdf(
                 )
             )
             story.append(flag_tbl)
+
+        if audit_comparison is not None:
+            pre_ws = audit_comparison.pre_weather_summary
+            post_ws = audit_comparison.post_weather_summary
+            wc = audit_comparison.weather_comparison
+
+            def _pdf_opt(val: float | None) -> str:
+                if val is None:
+                    return "N/A"
+                return format_metric_number(val, effective_locale)
+
+            story.append(
+                Paragraph(
+                    _esc(t(effective_locale, "weather_comparison_heading").upper()),
+                    section_style,
+                )
+            )
+            if (
+                audit_comparison.is_partial_reporting_period
+                and audit_comparison.partial_reporting_note
+            ):
+                p_text = (
+                    f"<b>{_esc(t(effective_locale, 'partial_period_notice'))}:</b> "
+                    f"{_esc(audit_comparison.partial_reporting_note)}"
+                )
+                p_tbl = Table([[Paragraph(p_text, cell_style)]], colWidths=[content_width])
+                p_tbl.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, -1), _WARN_BG),
+                            ("LINEBEFORE", (0, 0), (0, -1), 2.5, _WARN_FG),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ]
+                    )
+                )
+                story.append(p_tbl)
+                story.append(Spacer(1, 4))
+
+            span_str = format_metric_number(audit_comparison.reporting_span_days, effective_locale)
+            story.append(
+                Paragraph(
+                    f"{_esc(t(effective_locale, 'reporting_span'))}: "
+                    f"{span_str} "
+                    f"{_esc(t(effective_locale, 'days'))}  |  "
+                    f"{_esc(t(effective_locale, 'weather_delta_note'))}",
+                    meta_style,
+                )
+            )
+            story.append(Spacer(1, 3))
+            wc_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "metric")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "period_pre")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "period_post")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "delta_post_minus_pre")), cell_bold_style),
+                ],
+                [
+                    t(effective_locale, "mean_temp"),
+                    _pdf_opt(pre_ws.mean_temp_c),
+                    _pdf_opt(post_ws.mean_temp_c),
+                    _pdf_opt(wc.mean_temp_delta_c),
+                ],
+                [
+                    t(effective_locale, "hdd_18"),
+                    _pdf_opt(pre_ws.hdd_18c),
+                    _pdf_opt(post_ws.hdd_18c),
+                    _pdf_opt(wc.hdd_18c_delta),
+                ],
+                [
+                    t(effective_locale, "cdd_18"),
+                    _pdf_opt(pre_ws.cdd_18c),
+                    _pdf_opt(post_ws.cdd_18c),
+                    _pdf_opt(wc.cdd_18c_delta),
+                ],
+                [
+                    t(effective_locale, "coverage_pct"),
+                    _format_pct(pre_ws.coverage_pct, effective_locale),
+                    _format_pct(post_ws.coverage_pct, effective_locale),
+                    "—",
+                ],
+            ]
+            wc_tbl = Table(
+                wc_data,
+                colWidths=[2.4 * inch, 1.7 * inch, 1.7 * inch, 1.7 * inch],
+            )
+            wc_tbl.setStyle(sub_tbl_style)
+            story.append(wc_tbl)
 
         # 7. Period-by-Period Comparison Table
         story.append(

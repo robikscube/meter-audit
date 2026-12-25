@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Literal
 
 from contracts import (
+    AuditComparisonPayload,
     ChartArtifact,
+    ComparisonAlignmentMode,
     DateGap,
     DualFuelAccountResult,
     ExecutiveReportPayload,
@@ -20,15 +22,20 @@ from contracts import (
     ManualNraEntry,
     MeterProfile,
     NreDetectionResult,
+    PeriodWeatherSummary,
     ReportBrandingConfig,
     SavingsResult,
     SlopeBreakDiagnostic,
+    WeatherComparisonSummary,
     WeatherSeries,
     ZeroDropoutClassification,
     ZeroDropoutSpan,
 )
+from contracts.reporting import EXPLORATORY_COMPARISON_DISCLAIMER
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
+    generate_energy_vs_temp_chart,
+    generate_exploratory_pre_post_chart,
     generate_exploratory_raw_trend_chart,
     generate_nre_residuals_chart,
 )
@@ -195,6 +202,42 @@ def _build_remediation_summary(
     return " ".join(parts)
 
 
+def _build_raw_points(
+    meter_profile: MeterProfile,
+    weather_series: WeatherSeries | None,
+    zero_spans: tuple[ZeroDropoutSpan, ...],
+) -> tuple[ExploratoryDataPoint, ...]:
+    if meter_profile.normalized_series is None:
+        raise ValueError(
+            "meter_profile.normalized_series is required to build ExploratoryTrendPayload."
+        )
+    by_date_hour: dict[tuple[date, int], float | None] = {}
+    by_date: dict[date, float | None] = {}
+    gran = meter_profile.granularity
+    if weather_series is not None:
+        for wp in weather_series.points:
+            utc_ts = wp.timestamp.astimezone(UTC)
+            by_date_hour[(utc_ts.date(), utc_ts.hour)] = wp.temperature_c
+            if gran != Granularity.HOURLY or utc_ts.date() not in by_date:
+                by_date[utc_ts.date()] = wp.temperature_c
+
+    def _temp_for(ts: datetime) -> float | None:
+        utc_ts = ts.astimezone(UTC)
+        if gran == Granularity.HOURLY and (utc_ts.date(), utc_ts.hour) in by_date_hour:
+            return by_date_hour[(utc_ts.date(), utc_ts.hour)]
+        return by_date.get(utc_ts.date())
+
+    return tuple(
+        ExploratoryDataPoint(
+            timestamp=pt.timestamp,
+            observed_value=pt.value,
+            temperature_c=_temp_for(pt.timestamp),
+            zero_classification=_classify_point_zero(pt.timestamp.date(), zero_spans),
+        )
+        for pt in meter_profile.normalized_series.points
+    )
+
+
 def build_exploratory_trend_payload(
     *,
     payload_id: str,
@@ -202,14 +245,24 @@ def build_exploratory_trend_payload(
     meter_profile: MeterProfile,
     output_dir: Path | str | None = None,
     weather_series: WeatherSeries | None = None,
+    post_meter_profile: MeterProfile | None = None,
+    post_weather_series: WeatherSeries | None = None,
+    pre_weather_summary: PeriodWeatherSummary | None = None,
+    post_weather_summary: PeriodWeatherSummary | None = None,
+    weather_comparison: WeatherComparisonSummary | None = None,
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
+    locale: LocaleCode = "en",
     generated_at: datetime | None = None,
     chart_format: Literal["png", "svg"] = "png",
     include_chart: bool = True,
 ) -> ExploratoryTrendPayload:
     """Build a strictly non-audit-ready ``ExploratoryTrendPayload`` for partial data.
 
-    Contains ZERO savings, counterfactual, cost, carbon, or baseline regression fields.
-    Distinctly surfaces ``zero_dropout_spans`` separately from explicit ``NaN`` gaps.
+    Contains ZERO savings, counterfactual, cost, carbon, delta, or baseline
+    regression fields. Distinctly surfaces ``zero_dropout_spans`` separately
+    from explicit ``NaN`` gaps. When ``post_meter_profile`` is supplied, attaches
+    dual-period raw points with ``EXPLORATORY_COMPARISON_DISCLAIMER`` and renders
+    the un-normalized ``exploratory_pre_post_comparison`` chart.
     """
     if meter_profile.sufficiency.passed:
         raise ValueError(
@@ -220,46 +273,56 @@ def build_exploratory_trend_payload(
         raise ValueError(
             "meter_profile.normalized_series is required to build ExploratoryTrendPayload."
         )
+    if post_meter_profile is not None and post_meter_profile.normalized_series is None:
+        raise ValueError(
+            "post_meter_profile.normalized_series is required when post_meter_profile is provided."
+        )
 
     timestamp = generated_at if generated_at is not None else datetime.now(tz=UTC)
 
-    temp_by_date: dict[date, float | None] = {}
-    if weather_series is not None:
-        for wp in weather_series.points:
-            temp_by_date[wp.timestamp.date()] = wp.temperature_c
-
     zero_spans = meter_profile.zero_dropout_spans or meter_profile.sufficiency.zero_dropout_spans
-
-    raw_points = tuple(
-        ExploratoryDataPoint(
-            timestamp=pt.timestamp,
-            observed_value=pt.value,
-            temperature_c=temp_by_date.get(pt.timestamp.date()),
-            zero_classification=_classify_point_zero(pt.timestamp.date(), zero_spans),
-        )
-        for pt in meter_profile.normalized_series.points
-    )
-
+    raw_points = _build_raw_points(meter_profile, weather_series, zero_spans)
     missing_months, date_gaps = _derive_missing_months_and_gaps(meter_profile, raw_points)
     remediation = _build_remediation_summary(
         meter_profile, missing_months, date_gaps, zero_dropout_spans=zero_spans
     )
 
-    chart: ChartArtifact | None = None
-    if include_chart and output_dir is not None:
-        chart_path = Path(output_dir) / f"{payload_id}_exploratory_raw_trend.{chart_format}"
-        chart = generate_exploratory_raw_trend_chart(
-            raw_points,
-            chart_path,
-            site_id=site_id,
-            unit_label=meter_profile.detected_unit.value,
-            missing_month_bands=missing_months,
-            date_gaps=date_gaps,
-            zero_dropout_spans=zero_spans,
-            image_format=chart_format,
-        )
+    post_raw_points: tuple[ExploratoryDataPoint, ...] = ()
+    post_missing_months: tuple[str, ...] = ()
+    post_date_gaps: tuple[DateGap, ...] = ()
+    post_zero_spans: tuple[ZeroDropoutSpan, ...] = ()
+    comparison_disclaimer: (
+        Literal["UNNORMALIZED RAW COMPARISON — WEATHER NOT ADJUSTED; NOT VERIFIED SAVINGS"] | None
+    ) = None
 
-    return ExploratoryTrendPayload(
+    if post_meter_profile is not None:
+        post_zero_spans = (
+            post_meter_profile.zero_dropout_spans
+            or post_meter_profile.sufficiency.zero_dropout_spans
+        )
+        post_raw_points = _build_raw_points(
+            post_meter_profile, post_weather_series, post_zero_spans
+        )
+        post_missing_months, post_date_gaps = _derive_missing_months_and_gaps(
+            post_meter_profile, post_raw_points
+        )
+        comparison_disclaimer = (
+            "UNNORMALIZED RAW COMPARISON — WEATHER NOT ADJUSTED; NOT VERIFIED SAVINGS"
+        )
+        remediation = f"{remediation} {EXPLORATORY_COMPARISON_DISCLAIMER}."
+
+    eff_pre_weather = (
+        pre_weather_summary
+        if pre_weather_summary is not None
+        else (weather_comparison.pre if weather_comparison is not None else None)
+    )
+    eff_post_weather = (
+        post_weather_summary
+        if post_weather_summary is not None
+        else (weather_comparison.post if weather_comparison is not None else None)
+    )
+
+    payload = ExploratoryTrendPayload(
         payload_id=payload_id,
         site_id=site_id,
         generated_at=timestamp,
@@ -268,9 +331,46 @@ def build_exploratory_trend_payload(
         missing_month_bands=missing_months,
         date_gaps=date_gaps,
         zero_dropout_spans=zero_spans,
+        post_meter_profile=post_meter_profile,
+        post_raw_points=post_raw_points,
+        post_missing_month_bands=post_missing_months,
+        post_date_gaps=post_date_gaps,
+        post_zero_dropout_spans=post_zero_spans,
+        pre_weather_summary=eff_pre_weather,
+        post_weather_summary=eff_post_weather,
+        weather_comparison=weather_comparison,
+        alignment_mode=alignment_mode,
+        comparison_disclaimer=comparison_disclaimer,
         remediation_summary=remediation,
-        chart=chart,
+        chart=None,
     )
+
+    if include_chart and output_dir is not None:
+        if post_meter_profile is not None:
+            chart_path = (
+                Path(output_dir) / f"{payload_id}_exploratory_pre_post_comparison.{chart_format}"
+            )
+            chart = generate_exploratory_pre_post_chart(
+                payload,
+                chart_path,
+                fmt=chart_format,
+                locale=locale,
+            )
+        else:
+            chart_path = Path(output_dir) / f"{payload_id}_exploratory_raw_trend.{chart_format}"
+            chart = generate_exploratory_raw_trend_chart(
+                raw_points,
+                chart_path,
+                site_id=site_id,
+                unit_label=meter_profile.detected_unit.value,
+                missing_month_bands=missing_months,
+                date_gaps=date_gaps,
+                zero_dropout_spans=zero_spans,
+                image_format=chart_format,
+            )
+        payload = payload.model_copy(update={"chart": chart})
+
+    return payload
 
 
 def build_executive_report(
@@ -285,6 +385,7 @@ def build_executive_report(
     chart_format: Literal["png", "svg"] = "png",
     embed_charts_in_html: bool = True,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
     locale: LocaleCode = "en",
     branding: ReportBrandingConfig | None = None,
     dual_fuel_summary: DualFuelAccountResult | None = None,
@@ -325,6 +426,19 @@ def build_executive_report(
             image_format=chart_format,
         )
         chart_list.append(nre_chart)
+    if audit_comparison is not None and any(
+        pt.temperature_c is not None for pt in audit_comparison.energy_vs_temp_points
+    ):
+        evt_path = out_dir / f"{report_id}_energy_vs_temp.{chart_format}"
+        evt_chart = generate_energy_vs_temp_chart(
+            points=audit_comparison.energy_vs_temp_points,
+            output_path=evt_path,
+            fmt=chart_format,
+            locale=locale,
+            audit_ready=True,
+            unit_label=savings.unit.value,
+        )
+        chart_list.append(evt_chart)
     charts: tuple[ChartArtifact, ...] = tuple(chart_list)
 
     compliance_checklist = build_compliance_checklist(
@@ -356,6 +470,7 @@ def build_executive_report(
             manual_nra_entries=effective_nra,
             slope_break_diagnostic=effective_sb,
             compliance_checklist=compliance_checklist,
+            audit_comparison=audit_comparison,
         )
     )
     html_report = (
@@ -377,6 +492,7 @@ def build_executive_report(
             manual_nra_entries=effective_nra,
             slope_break_diagnostic=effective_sb,
             compliance_checklist=compliance_checklist,
+            audit_comparison=audit_comparison,
         )
     )
     claims = build_grounded_claims(
@@ -406,7 +522,12 @@ def build_executive_report(
         grounding_passed=False,
     )
 
-    result = verify_report_grounding(candidate, nre_result=nre_result, locale=locale)
+    result = verify_report_grounding(
+        candidate,
+        nre_result=nre_result,
+        audit_comparison=audit_comparison,
+        locale=locale,
+    )
     if strict and not result.passed:
         raise GroundingVerificationError(result)
 
@@ -443,6 +564,7 @@ def process_report_payload(
     chart_format: Literal["png", "svg"] = "png",
     embed_charts_in_html: bool = True,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
     strict: bool = True,
 ) -> ExecutiveReportPayload:
     """Process an existing ``ExecutiveReportPayload``: chart, optional re-render, verify."""
@@ -468,6 +590,20 @@ def process_report_payload(
                     site_id=payload.site_id,
                     locale=payload.locale,
                     image_format=chart_format,
+                )
+            )
+        if audit_comparison is not None and any(
+            pt.temperature_c is not None for pt in audit_comparison.energy_vs_temp_points
+        ):
+            evt_path = out_dir / f"{payload.report_id}_energy_vs_temp.{chart_format}"
+            chart_list.append(
+                generate_energy_vs_temp_chart(
+                    points=audit_comparison.energy_vs_temp_points,
+                    output_path=evt_path,
+                    fmt=chart_format,
+                    locale=payload.locale,
+                    audit_ready=True,
+                    unit_label=payload.savings.unit.value,
                 )
             )
         charts: tuple[ChartArtifact, ...] = tuple(chart_list)
@@ -500,6 +636,7 @@ def process_report_payload(
             manual_nra_entries=payload.manual_nra_entries,
             slope_break_diagnostic=payload.slope_break_diagnostic,
             compliance_checklist=checklist,
+            audit_comparison=audit_comparison,
         )
         html_report = render_html_report(
             report_id=payload.report_id,
@@ -517,6 +654,7 @@ def process_report_payload(
             manual_nra_entries=payload.manual_nra_entries,
             slope_break_diagnostic=payload.slope_break_diagnostic,
             compliance_checklist=checklist,
+            audit_comparison=audit_comparison,
         )
         claims = build_grounded_claims(
             payload.goodness_of_fit,
@@ -541,7 +679,12 @@ def process_report_payload(
         }
     )
 
-    result = verify_report_grounding(candidate, nre_result=nre_result, locale=payload.locale)
+    result = verify_report_grounding(
+        candidate,
+        nre_result=nre_result,
+        audit_comparison=audit_comparison,
+        locale=payload.locale,
+    )
     if strict and not result.passed:
         raise GroundingVerificationError(result)
 

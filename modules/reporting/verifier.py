@@ -21,7 +21,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from contracts import ExecutiveReportPayload, GroundedMetricClaim, LocaleCode, NreDetectionResult
+from contracts import (
+    AuditComparisonPayload,
+    ExecutiveReportPayload,
+    GroundedMetricClaim,
+    LocaleCode,
+    NreDetectionResult,
+)
 
 _SKIP_HTML_TAGS = frozenset({"style", "script", "svg"})
 _BLOCK_HTML_TAGS = frozenset(
@@ -65,6 +71,12 @@ _DOMAIN_CONSTANTS_RE = re.compile(
     r"|ASHRAE\s+G14"
     r"|ASHRAE\s+14"
     r"|ISO[\s_-]+50015(?::2014)?"
+    r"|base\s+18\s*°C"
+    r"|18\s*°C"
+    r"|HDD\s*18"
+    r"|CDD\s*18"
+    r"|DJC\s*18"
+    r"|DJR\s*18"
     r"|tCO2e?"
     r"|tCO₂e?"
     r"|CO2e?"
@@ -308,6 +320,7 @@ def _build_numeric_ledger(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> list[float]:
     """Collect every authorized deterministic numeric value from the payload."""
     fit = payload.goodness_of_fit
@@ -456,6 +469,29 @@ def _build_numeric_ledger(
         if rec.conversion_factor is not None:
             values.append(float(rec.conversion_factor))
 
+    if audit_comparison is not None:
+        values.append(float(audit_comparison.reporting_span_days))
+        for ws in (
+            audit_comparison.pre_weather_summary,
+            audit_comparison.post_weather_summary,
+        ):
+            values.extend([float(ws.observed_intervals), float(ws.coverage_pct)])
+            if ws.expected_intervals is not None:
+                values.append(float(ws.expected_intervals))
+            for opt_w in (
+                ws.mean_temp_c,
+                ws.min_temp_c,
+                ws.max_temp_c,
+                ws.hdd_18c,
+                ws.cdd_18c,
+            ):
+                if opt_w is not None:
+                    values.append(float(opt_w))
+        wc = audit_comparison.weather_comparison
+        for opt_d in (wc.mean_temp_delta_c, wc.hdd_18c_delta, wc.cdd_18c_delta):
+            if opt_d is not None:
+                values.append(float(opt_d))
+
     return [v for v in values if math.isfinite(v)]
 
 
@@ -463,6 +499,7 @@ def _build_date_ledger(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     """Build sets of authorized ISO datetimes, ISO dates, and YYYY-MM periods."""
     datetimes: set[str] = set()
@@ -509,6 +546,17 @@ def _build_date_ledger(
             _register_date(cp.segment_start)
             _register_date(cp.segment_end)
 
+    if audit_comparison is not None:
+        for ws in (
+            audit_comparison.pre_weather_summary,
+            audit_comparison.post_weather_summary,
+        ):
+            _register_date(ws.period_start)
+            _register_date(ws.period_end)
+        for prof in (audit_comparison.baseline_profile, audit_comparison.reporting_profile):
+            _register_date(prof.date_start)
+            _register_date(prof.date_end)
+
     return datetimes, dates, year_months
 
 
@@ -516,6 +564,7 @@ def _build_metadata_allowlist(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
 ) -> list[str]:
     """Collect verbatim metadata identifiers and upstream prose strings to exclude."""
     candidates: set[str] = {
@@ -578,6 +627,12 @@ def _build_metadata_allowlist(
             candidates.add(rec.source_field)
         if rec.target_field is not None:
             candidates.add(rec.target_field)
+
+    if audit_comparison is not None:
+        candidates.add(audit_comparison.comparison_id)
+        candidates.add(audit_comparison.weather_comparison.summary_note)
+        if audit_comparison.partial_reporting_note is not None:
+            candidates.add(audit_comparison.partial_reporting_note)
 
     filtered = [s for s in candidates if s and any(ch.isalnum() for ch in s)]
     return sorted(filtered, key=len, reverse=True)
@@ -716,6 +771,7 @@ def verify_report_grounding(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
     locale: LocaleCode | None = None,
 ) -> GroundingVerificationResult:
     """Verify that every structured claim and free-text number traces to contract JSON."""
@@ -838,11 +894,15 @@ def verify_report_grounding(
 
         verified_claims.append(claim.model_copy(update={"verified": claim_ok}))
 
-    numeric_ledger = _build_numeric_ledger(payload, nre_result=nre_result)
-    allowed_datetimes, allowed_dates, allowed_year_months = _build_date_ledger(
-        payload, nre_result=nre_result
+    numeric_ledger = _build_numeric_ledger(
+        payload, nre_result=nre_result, audit_comparison=audit_comparison
     )
-    metadata_strings = _build_metadata_allowlist(payload, nre_result=nre_result)
+    allowed_datetimes, allowed_dates, allowed_year_months = _build_date_ledger(
+        payload, nre_result=nre_result, audit_comparison=audit_comparison
+    )
+    metadata_strings = _build_metadata_allowlist(
+        payload, nre_result=nre_result, audit_comparison=audit_comparison
+    )
 
     md_num_count, md_violations = _audit_full_text(
         payload.markdown_report,
@@ -882,10 +942,16 @@ def assert_report_grounded(
     payload: ExecutiveReportPayload,
     *,
     nre_result: NreDetectionResult | None = None,
+    audit_comparison: AuditComparisonPayload | None = None,
     locale: LocaleCode | None = None,
 ) -> GroundingVerificationResult:
     """Run ``verify_report_grounding`` and raise ``GroundingVerificationError`` on failure."""
-    result = verify_report_grounding(payload, nre_result=nre_result, locale=locale)
+    result = verify_report_grounding(
+        payload,
+        nre_result=nre_result,
+        audit_comparison=audit_comparison,
+        locale=locale,
+    )
     if not result.passed:
         raise GroundingVerificationError(result)
     return result
