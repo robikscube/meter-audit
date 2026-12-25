@@ -385,6 +385,69 @@ def test_french_verifier_rejects_tampering_and_en_format_injections(
     assert any(v.offending_text == "750.0" for v in r5.violations)
 
 
+def test_french_large_savings_caption_and_diagnostic_flag_grounding(
+    tmp_path: Path,
+    sample_timestamp: datetime,
+    sample_meter_profile: MeterProfile,
+    sample_goodness_of_fit: GoodnessOfFitResult,
+) -> None:
+    """Regression test for FR chart caption thousands formatting (e.g. 5,476 vs 5 476,0)."""
+    large_savings = SavingsResult(
+        baseline_model_id="model-001",
+        reporting_start=date(2024, 1, 1),
+        reporting_end=date(2024, 12, 31),
+        unit=EnergyUnit.KWH,
+        counterfactual_kwh=35476.0,
+        actual_kwh=30000.0,
+        avoided_kwh=5476.0,
+        savings_pct=15.4358,
+        uncertainty_pct=2.5,
+        confidence_level=0.90,
+        statistically_significant=True,
+        monthly_comparison=(
+            MonthlyComparisonRow(
+                period_start=date(2024, 1, 1),
+                period_end=date(2024, 12, 31),
+                counterfactual_kwh=35476.0,
+                actual_kwh=30000.0,
+                avoided_kwh=5476.0,
+            ),
+        ),
+    )
+    fit_with_en_flag = sample_goodness_of_fit.model_copy(
+        update={"diagnostic_flags": ("Upstream note: 5,476 kWh checked.",)}
+    )
+    payload = build_executive_report(
+        report_id="report-fr-large",
+        site_id="site-rmv2-fr",
+        meter_profile=sample_meter_profile,
+        goodness_of_fit=fit_with_en_flag,
+        savings=large_savings,
+        output_dir=tmp_path / "charts",
+        generated_at=sample_timestamp,
+        locale="fr",
+        strict=True,
+    )
+    assert payload.grounding_passed is True
+    assert "5 476,0 kWh" in payload.charts[0].caption
+    assert "5,476" not in payload.charts[0].caption
+
+    pdf_path = tmp_path / "fr_large.pdf"
+    export_executive_pdf(payload, pdf_path)
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+
+    # Injecting ungrounded EN-comma '5,476' outside metadata must still fail FR verification.
+    tampered = payload.model_copy(
+        update={
+            "markdown_report": payload.markdown_report + "\n- Extra: 5,476 kWh\n",
+            "grounding_passed": False,
+        }
+    )
+    res = verify_report_grounding(tampered)
+    assert res.passed is False
+    assert any(v.offending_text == "5,476" for v in res.violations)
+
+
 def test_branding_security_validation_and_missing_logo_graceful(
     tmp_path: Path,
     sample_timestamp: datetime,

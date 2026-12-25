@@ -85,6 +85,7 @@ def _resolve_png_chart(
     payload: ExecutiveReportPayload,
     tmp_dir: Path,
     *,
+    locale: LocaleCode = "en",
     nre_result: NreDetectionResult | None = None,
 ) -> Path | None:
     """Return a readable PNG path for embedding, re-rendering SVG/missing assets."""
@@ -98,6 +99,7 @@ def _resolve_png_chart(
             payload.savings,
             fallback,
             site_id=payload.site_id,
+            locale=locale,
             image_format="png",
         )
         return fallback
@@ -109,6 +111,7 @@ def _resolve_png_chart(
             payload.savings,
             fallback,
             site_id=payload.site_id,
+            locale=locale,
             image_format="png",
         )
         return fallback
@@ -565,7 +568,13 @@ def export_executive_pdf(
         for chart in payload.charts:
             if chart.chart_type == "nre_residuals":
                 has_nre_chart = True
-            png_path = _resolve_png_chart(chart, payload, tmp_dir, nre_result=nre_result)
+            png_path = _resolve_png_chart(
+                chart,
+                payload,
+                tmp_dir,
+                locale=effective_locale,
+                nre_result=nre_result,
+            )
             if png_path is not None:
                 chart_items.append((png_path, chart.caption))
 
@@ -1061,6 +1070,7 @@ def export_executive_pdf(
                     sav,
                     nre_png,
                     site_id=payload.site_id,
+                    locale=effective_locale,
                     image_format="png",
                 )
                 nre_img = Image(str(nre_png))
