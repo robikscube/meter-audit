@@ -1,7 +1,8 @@
 """Two-tier explicit energy unit conversion registry and value sanitization.
 
 Tier 1: Exact physical energy constants (SI / NIST / US EIA).
-Tier 2: Volumetric natural gas HHV factors (NRCan / US EIA), overridable via parameters.
+Tier 2: Volumetric natural gas HHV factors (NRCan / ECCC provincial & US EIA),
+        overridable via explicit parameters.
 """
 
 from __future__ import annotations
@@ -35,6 +36,61 @@ _TIER1_TO_KWH: Final[dict[str, tuple[float, str]]] = {
     "btu": (_KWH_PER_BTU_IT, "NIST/ISO IT (1 Btu = 1.05505585262e-3 MJ)"),
     "therms": (_KWH_PER_US_THERM, "NIST/US EIA (1 US therm = 100,000 Btu_IT)"),
     "mmbtu": (1_000_000.0 * _KWH_PER_BTU_IT, "NIST/US EIA (1 MMBtu = 10 US therms)"),
+}
+
+# Tier 2: Representative Canadian provincial / national natural gas HHV values (MJ/m3)
+# Sources: NRCan / ECCC National Inventory Report & provincial LDC published ranges.
+PROVINCIAL_GAS_HHV_MJ_PER_M3: Final[dict[str, float]] = {
+    "CA": 38.50,
+    "CA-ON": 38.80,
+    "CA-QC": 38.00,
+    "CA-BC": 39.00,
+    "CA-AB": 39.20,
+    "CA-MB": 37.89,
+    "CA-SK": 38.30,
+}
+
+REGION_GAS_HHV_KWH_PER_M3: Final[dict[str, float]] = {
+    region: mj / 3.6 for region, mj in PROVINCIAL_GAS_HHV_MJ_PER_M3.items()
+}
+
+_REGION_ALIASES: Final[dict[str, str]] = {
+    "ca": "CA",
+    "can": "CA",
+    "canada": "CA",
+    "on": "CA-ON",
+    "ontario": "CA-ON",
+    "ca-on": "CA-ON",
+    "qc": "CA-QC",
+    "quebec": "CA-QC",
+    "québec": "CA-QC",
+    "ca-qc": "CA-QC",
+    "bc": "CA-BC",
+    "british columbia": "CA-BC",
+    "ca-bc": "CA-BC",
+    "ab": "CA-AB",
+    "alberta": "CA-AB",
+    "ca-ab": "CA-AB",
+    "mb": "CA-MB",
+    "manitoba": "CA-MB",
+    "ca-mb": "CA-MB",
+    "sk": "CA-SK",
+    "saskatchewan": "CA-SK",
+    "ca-sk": "CA-SK",
+    "us": "US",
+    "usa": "US",
+    "united states": "US",
+}
+
+_PROVINCIAL_CITATIONS: Final[dict[str, str]] = {
+    "CA": "NRCan representative default HHV (38.50 MJ/m3 ~= 10.6944 kWh/m3); verify utility bill",
+    "CA-ON": "Ontario representative HHV (38.80 MJ/m3 ~= 10.7778 kWh/m3); verify utility bill",
+    "CA-QC": "Quebec representative HHV (38.00 MJ/m3 ~= 10.5556 kWh/m3); verify utility bill",
+    "CA-BC": "British Columbia representative HHV (39.00 MJ/m3 ~= 10.8333 kWh/m3); "
+    "verify utility bill",
+    "CA-AB": "Alberta representative HHV (39.20 MJ/m3 ~= 10.8889 kWh/m3); verify utility bill",
+    "CA-MB": "Manitoba representative HHV (37.89 MJ/m3 ~= 10.5250 kWh/m3); verify utility bill",
+    "CA-SK": "Saskatchewan representative HHV (38.30 MJ/m3 ~= 10.6389 kWh/m3); verify utility bill",
 }
 
 # Tier 2: Default volumetric natural gas HHV factors -> kWh (always logged & overridable)
@@ -123,6 +179,54 @@ class NormalizedValuesResult:
     used_default_hhv_assumption: bool
     unparseable_count: int
     missing_sentinel_count: int
+    hhv_factor_kwh_per_unit: float | None = None
+    hhv_region: str | None = None
+
+
+def resolve_hhv_region(
+    *,
+    country_code: str | None = None,
+    region_code: str | None = None,
+) -> str | None:
+    """Normalize a country/province/region hint into a canonical HHV region code."""
+    if region_code is not None:
+        cleaned = region_code.strip().lower().replace("_", "-")
+        if cleaned in _REGION_ALIASES:
+            return _REGION_ALIASES[cleaned]
+        compact = cleaned.replace("-", " ")
+        if compact in _REGION_ALIASES:
+            return _REGION_ALIASES[compact]
+        if country_code is not None and country_code.strip().upper() == "CA":
+            prefixed = f"ca-{cleaned}"
+            if prefixed in _REGION_ALIASES:
+                return _REGION_ALIASES[prefixed]
+        return region_code.strip().upper()
+
+    if country_code is not None:
+        cleaned_cc = country_code.strip().lower()
+        return _REGION_ALIASES.get(cleaned_cc, country_code.strip().upper())
+
+    return None
+
+
+def get_regional_hhv_kwh_per_m3(
+    *,
+    country_code: str | None = None,
+    region_code: str | None = None,
+) -> tuple[float, str, str]:
+    """Return `(kwh_per_m3, canonical_region, citation)` for Canadian/default natural gas HHV."""
+    resolved = resolve_hhv_region(country_code=country_code, region_code=region_code)
+    if resolved is not None and resolved in REGION_GAS_HHV_KWH_PER_M3:
+        return (
+            REGION_GAS_HHV_KWH_PER_M3[resolved],
+            resolved,
+            _PROVINCIAL_CITATIONS[resolved],
+        )
+    return (
+        DEFAULT_NRCAN_HHV_KWH_PER_M3,
+        "CA",
+        _PROVINCIAL_CITATIONS["CA"],
+    )
 
 
 def normalize_unit_token(raw_unit: str) -> str:
@@ -156,10 +260,20 @@ def _kwh_factor(
     *,
     hhv_kwh_per_m3: float | None = None,
     therm_factor: float | None = None,
-) -> tuple[float, str, bool]:
+    country_code: str | None = None,
+    region_code: str | None = None,
+) -> tuple[float, str, bool, str | None]:
+    resolved_region = resolve_hhv_region(country_code=country_code, region_code=region_code)
+
     if canonical_unit in _TIER1_TO_KWH:
         factor, citation = _TIER1_TO_KWH[canonical_unit]
-        return factor, citation, False
+        if canonical_unit == "therms":
+            return factor, citation, False, resolved_region or "US"
+        if canonical_unit == "mmbtu":
+            return factor, citation, False, resolved_region or "US"
+        if canonical_unit in {"gj", "mj"}:
+            return factor, citation, False, resolved_region or "SI"
+        return factor, citation, False, None
 
     if canonical_unit == "m3":
         if hhv_kwh_per_m3 is not None:
@@ -169,12 +283,12 @@ def _kwh_factor(
                 hhv_kwh_per_m3,
                 f"User/utility-supplied HHV ({hhv_kwh_per_m3:.6g} kWh/m3)",
                 False,
+                resolved_region or "custom",
             )
-        return (
-            DEFAULT_NRCAN_HHV_KWH_PER_M3,
-            "NRCan representative default HHV (38.5 MJ/m3 ~= 10.6944 kWh/m3); verify utility bill",
-            True,
+        factor, reg_key, citation = get_regional_hhv_kwh_per_m3(
+            country_code=country_code, region_code=region_code
         )
+        return factor, citation, True, reg_key
 
     if canonical_unit == "ccf":
         if therm_factor is not None:
@@ -184,12 +298,14 @@ def _kwh_factor(
                 therm_factor * _KWH_PER_US_THERM,
                 f"User/utility-supplied therm factor ({therm_factor:.6g} therms/CCF)",
                 False,
+                resolved_region or "custom",
             )
         return (
             DEFAULT_EIA_THERM_FACTOR_PER_CCF * _KWH_PER_US_THERM,
             "US EIA average default HHV (1.038 therms/CCF ~= 30.4208 kWh/CCF); "
             "verify utility bill",
             True,
+            resolved_region or "US",
         )
 
     if canonical_unit == "mcf":
@@ -200,12 +316,14 @@ def _kwh_factor(
                 10.0 * therm_factor * _KWH_PER_US_THERM,
                 f"User/utility-supplied therm factor (10 x {therm_factor:.6g} therms/MCF)",
                 False,
+                resolved_region or "custom",
             )
         return (
             10.0 * DEFAULT_EIA_THERM_FACTOR_PER_CCF * _KWH_PER_US_THERM,
             "US EIA average default HHV (10.38 therms/MCF ~= 304.2078 kWh/MCF); "
             "verify utility bill",
             True,
+            resolved_region or "US",
         )
 
     raise UnsupportedUnitError(f"No conversion factor defined for unit '{canonical_unit}'.")
@@ -218,6 +336,8 @@ def convert_energy_value(
     *,
     hhv_kwh_per_m3: float | None = None,
     therm_factor: float | None = None,
+    country_code: str | None = None,
+    region_code: str | None = None,
 ) -> tuple[float, float, str]:
     """Convert an energy value from `from_unit` to `to_unit`.
 
@@ -228,11 +348,19 @@ def convert_energy_value(
 
     src = normalize_unit_token(from_unit)
     dst = normalize_unit_token(to_unit.value)
-    src_to_kwh, src_cite, _ = _kwh_factor(
-        src, hhv_kwh_per_m3=hhv_kwh_per_m3, therm_factor=therm_factor
+    src_to_kwh, src_cite, _, _ = _kwh_factor(
+        src,
+        hhv_kwh_per_m3=hhv_kwh_per_m3,
+        therm_factor=therm_factor,
+        country_code=country_code,
+        region_code=region_code,
     )
-    dst_to_kwh, dst_cite, _ = _kwh_factor(
-        dst, hhv_kwh_per_m3=hhv_kwh_per_m3, therm_factor=therm_factor
+    dst_to_kwh, dst_cite, _, _ = _kwh_factor(
+        dst,
+        hhv_kwh_per_m3=hhv_kwh_per_m3,
+        therm_factor=therm_factor,
+        country_code=country_code,
+        region_code=region_code,
     )
     factor = 1.0 if src == dst else src_to_kwh / dst_to_kwh
     citation = src_cite if dst == "kwh" else f"{src_cite} -> {dst_cite}"
@@ -286,9 +414,11 @@ def _parse_single_value_cell(raw: Any) -> tuple[float | None, str | None, str]:
 def _infer_fuel_type(
     source_units: Sequence[str],
     header_hint: str,
-    explicit_fuel: str | None,
+    explicit_fuel: FuelType | str | None,
 ) -> FuelType:
     if explicit_fuel is not None:
+        if isinstance(explicit_fuel, FuelType):
+            return explicit_fuel
         norm = explicit_fuel.strip().lower().replace("-", "_").replace(" ", "_")
         if norm in {"gas", "natural_gas", "ng"}:
             return FuelType.NATURAL_GAS
@@ -314,22 +444,28 @@ def parse_and_normalize_values(
     header_unit_hint: str | None = None,
     target_unit: EnergyUnit | None = None,
     value_header: str = "",
-    fuel_type_hint: str | None = None,
+    fuel_type_hint: FuelType | str | None = None,
     hhv_kwh_per_m3: float | None = None,
     therm_factor: float | None = None,
+    country_code: str | None = None,
+    region_code: str | None = None,
     audit: AuditTrailBuilder | None = None,
 ) -> NormalizedValuesResult:
     """Sanitize numeric values and convert row-by-row (supporting mixed units) to `target_unit`."""
     resolved_target = target_unit if target_unit is not None else EnergyUnit.KWH
     dst_canonical = normalize_unit_token(resolved_target.value)
-    dst_to_kwh, dst_cite, dst_default_hhv = _kwh_factor(
-        dst_canonical, hhv_kwh_per_m3=hhv_kwh_per_m3, therm_factor=therm_factor
+    dst_to_kwh, dst_cite, dst_default_hhv, _ = _kwh_factor(
+        dst_canonical,
+        hhv_kwh_per_m3=hhv_kwh_per_m3,
+        therm_factor=therm_factor,
+        country_code=country_code,
+        region_code=region_code,
     )
 
     normalized: list[float | None] = []
     source_units: list[str | None] = []
     conversion_counts: Counter[str] = Counter()
-    conversion_meta: dict[str, tuple[float, str, bool]] = {}
+    conversion_meta: dict[str, tuple[float, float, str, bool, str | None]] = {}
     used_default_hhv = dst_default_hhv
     missing_sentinels = 0
     unparseable = 0
@@ -371,8 +507,12 @@ def parse_and_normalize_values(
             )
 
         src_canonical = normalize_unit_token(row_unit_raw)
-        src_to_kwh, src_cite, src_default_hhv = _kwh_factor(
-            src_canonical, hhv_kwh_per_m3=hhv_kwh_per_m3, therm_factor=therm_factor
+        src_to_kwh, src_cite, src_default_hhv, src_region = _kwh_factor(
+            src_canonical,
+            hhv_kwh_per_m3=hhv_kwh_per_m3,
+            therm_factor=therm_factor,
+            country_code=country_code,
+            region_code=region_code,
         )
         factor = 1.0 if src_canonical == dst_canonical else src_to_kwh / dst_to_kwh
         converted = num * factor
@@ -389,12 +529,23 @@ def parse_and_normalize_values(
         source_units.append(src_canonical)
         conversion_counts[src_canonical] += 1
         citation = src_cite if dst_canonical == "kwh" else f"{src_cite} -> {dst_cite}"
-        conversion_meta[src_canonical] = (factor, citation, src_default_hhv)
+        conversion_meta[src_canonical] = (
+            factor,
+            src_to_kwh,
+            citation,
+            src_default_hhv,
+            src_region,
+        )
 
     non_null_units = [u for u in source_units if u is not None]
+    hhv_factor_kwh_per_unit: float | None = None
+    hhv_region: str | None = None
     if non_null_units:
         dominant_unit = Counter(non_null_units).most_common(1)[0][0]
         detected_unit = _CANONICAL_TO_ENERGY_UNIT.get(dominant_unit, resolved_target)
+        if dominant_unit in _GAS_UNITS and dominant_unit in conversion_meta:
+            hhv_factor_kwh_per_unit = conversion_meta[dominant_unit][1]
+            hhv_region = conversion_meta[dominant_unit][4]
     else:
         detected_unit = resolved_target
 
@@ -402,7 +553,7 @@ def parse_and_normalize_values(
 
     if audit is not None:
         for src_u, count in sorted(conversion_counts.items()):
-            factor, citation, is_default_hhv = conversion_meta[src_u]
+            factor, _, citation, is_default_hhv, src_region = conversion_meta[src_u]
             if src_u == dst_canonical:
                 audit.record(
                     "unit_verification",
@@ -414,11 +565,12 @@ def parse_and_normalize_values(
                 )
             else:
                 hhv_prefix = "[DEFAULT HHV ASSUMPTION] " if is_default_hhv else ""
+                region_note = f" [region={src_region}]" if src_region else ""
                 audit.record(
                     "unit_conversion",
                     (
                         f"{hhv_prefix}Converted {count} reading(s) from '{src_u}' to "
-                        f"'{resolved_target.value}' (x{factor:.6g}; {citation})."
+                        f"'{resolved_target.value}' (x{factor:.6g}{region_note}; {citation})."
                     ),
                     source_field=src_u,
                     target_field=resolved_target.value,
@@ -451,4 +603,6 @@ def parse_and_normalize_values(
         used_default_hhv_assumption=used_default_hhv,
         unparseable_count=unparseable,
         missing_sentinel_count=missing_sentinels,
+        hhv_factor_kwh_per_unit=hhv_factor_kwh_per_unit,
+        hhv_region=hhv_region,
     )

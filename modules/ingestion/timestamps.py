@@ -36,6 +36,9 @@ class AlignedRow:
     value: float | None
     is_estimated: bool
     is_conflict: bool
+    peak_kw: float | None = None
+    peak_kva: float | None = None
+    companion_values: tuple[tuple[str, float | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,7 @@ def _localize_to_utc(
     aware_count = 0
     naive_count = 0
     dst_adjusted = 0
+    ambiguous_seen: dict[pd.Timestamp, int] = defaultdict(int)
 
     for ts in parsed_list:
         if ts.tzinfo is not None and ts.utcoffset() is not None:
@@ -214,8 +218,11 @@ def _localize_to_utc(
                 localized = ts.tz_localize(tz, nonexistent="shift_forward")
                 dst_adjusted += 1
             elif "AmbiguousTimeError" in exc_name:
-                # Deterministic fall-back rule: treat first occurrence (DST active) consistently.
-                localized = ts.tz_localize(tz, ambiguous=True)
+                # Deterministic fall-back rule: first occurrence is DST active (True),
+                # second occurrence is standard time (False) so hourly AMI rows don't collide.
+                seen_idx = ambiguous_seen[ts]
+                ambiguous_seen[ts] = seen_idx + 1
+                localized = ts.tz_localize(tz, ambiguous=(seen_idx == 0))
                 dst_adjusted += 1
             else:
                 raise TimestampNormalizationError(
@@ -257,16 +264,17 @@ def _localize_to_utc(
         )
 
     if dst_adjusted > 0:
-        audit.record(
-            "dst_adjustment",
-            (
-                f"Applied deterministic DST handling (nonexistent='shift_forward', ambiguous=True) "
-                f"to {dst_adjusted} timestamp(s) in '{source_tz_name}'."
-            ),
-            source_field=source_tz_name,
-            target_field="UTC",
-            affected_rows=dst_adjusted,
-        )
+            audit.record(
+                "dst_adjustment",
+                (
+                    f"Applied deterministic DST handling (nonexistent='shift_forward', "
+                    f"sequential ambiguous fall-back disambiguation) "
+                    f"to {dst_adjusted} timestamp(s) in '{source_tz_name}'."
+                ),
+                source_field=source_tz_name,
+                target_field="UTC",
+                affected_rows=dst_adjusted,
+            )
 
     return utc_results, dst_adjusted
 
@@ -333,6 +341,10 @@ def _values_equal(a: float | None, b: float | None) -> bool:
     return abs(a - b) <= _EXACT_DUP_TOL
 
 
+_HOURLY_MIN_DAYS = 0.75 / 24.0  # 45 minutes
+_HOURLY_MAX_DAYS = 1.5 / 24.0   # 90 minutes
+
+
 def _detect_granularity(rows: Sequence[AlignedRow], has_end_timestamps: bool) -> Granularity:
     if has_end_timestamps:
         durations = [
@@ -342,14 +354,17 @@ def _detect_granularity(rows: Sequence[AlignedRow], has_end_timestamps: bool) ->
         ]
         if durations:
             median_dur = float(pd.Series(durations).median())
+            if _HOURLY_MIN_DAYS <= median_dur <= _HOURLY_MAX_DAYS:
+                return Granularity.HOURLY
             if 0.5 <= median_dur <= 2.0:
                 return Granularity.DAILY
             if 20.0 <= median_dur <= 70.0:
                 return Granularity.MONTHLY
-            if median_dur < 0.5:
+            if median_dur < _HOURLY_MIN_DAYS:
                 raise TimestampNormalizationError(
-                    f"Unsupported sub-daily granularity (median interval {median_dur:.3f} days). "
-                    "V1 supports 'daily' and 'monthly' utility meter files only."
+                    f"Unsupported sub-hourly granularity (median interval "
+                    f"{median_dur * 1440.0:.1f} min). V2.1 supports 'hourly', 'daily', and "
+                    "'monthly' utility meter files; no silent resampling is performed."
                 )
 
     if len(rows) < 2:
@@ -363,10 +378,12 @@ def _detect_granularity(rows: Sequence[AlignedRow], has_end_timestamps: bool) ->
     ]
     median_days = float(pd.Series(deltas).median())
 
-    if median_days < 0.5:
+    if _HOURLY_MIN_DAYS <= median_days <= _HOURLY_MAX_DAYS:
+        return Granularity.HOURLY
+    if median_days < _HOURLY_MIN_DAYS:
         raise TimestampNormalizationError(
-            f"Unsupported sub-daily granularity (median spacing {median_days:.3f} days, "
-            "e.g., hourly AMI). V1 supports 'daily' and 'monthly' meter files only; "
+            f"Unsupported sub-hourly granularity (median spacing {median_days * 1440.0:.1f} min). "
+            "V2.1 supports 'hourly', 'daily', and 'monthly' meter files; "
             "no silent resampling is performed."
         )
     if 0.5 <= median_days <= 2.5:
@@ -376,7 +393,7 @@ def _detect_granularity(rows: Sequence[AlignedRow], has_end_timestamps: bool) ->
 
     raise TimestampNormalizationError(
         f"Unrecognized meter granularity (median spacing {median_days:.2f} days). "
-        "Expected daily (~1 day) or monthly/billing (~28-35 days)."
+        "Expected hourly (~1 h), daily (~1 day), or monthly/billing (~28-35 days)."
     )
 
 
@@ -386,6 +403,9 @@ def normalize_timestamps_and_deduplicate(
     *,
     raw_end_timestamps: Sequence[Any] | None = None,
     estimated_flags: Sequence[bool] | None = None,
+    peak_kw_values: Sequence[float | None] | None = None,
+    peak_kva_values: Sequence[float | None] | None = None,
+    companion_row_values: Sequence[tuple[tuple[str, float | None], ...]] | None = None,
     timestamp_field: str = "timestamp",
     end_timestamp_field: str = "end_timestamp",
     source_timezone: str | None = None,
@@ -443,13 +463,36 @@ def normalize_timestamps_and_deduplicate(
     est_list = (
         list(estimated_flags) if estimated_flags is not None else [False] * len(utc_starts)
     )
+    kw_list = (
+        list(peak_kw_values) if peak_kw_values is not None else [None] * len(utc_starts)
+    )
+    kva_list = (
+        list(peak_kva_values) if peak_kva_values is not None else [None] * len(utc_starts)
+    )
+    comp_list: list[tuple[tuple[str, float | None], ...]] = (
+        list(companion_row_values)
+        if companion_row_values is not None
+        else [() for _ in utc_starts]
+    )
 
     # Group by UTC timestamp for deterministic duplicate classification.
-    grouped: dict[datetime, list[tuple[datetime | None, float | None, bool]]] = defaultdict(list)
-    for ts, end_ts, val, is_est in zip(
-        utc_starts, utc_ends, normalized_values, est_list, strict=True
+    grouped: dict[
+        datetime,
+        list[
+            tuple[
+                datetime | None,
+                float | None,
+                bool,
+                float | None,
+                float | None,
+                tuple[tuple[str, float | None], ...],
+            ]
+        ],
+    ] = defaultdict(list)
+    for ts, end_ts, val, is_est, p_kw, p_kva, comps in zip(
+        utc_starts, utc_ends, normalized_values, est_list, kw_list, kva_list, comp_list, strict=True
     ):
-        grouped[ts].append((end_ts, val, is_est))
+        grouped[ts].append((end_ts, val, is_est, p_kw, p_kva, comps))
 
     sorted_timestamps = sorted(grouped.keys())
     was_unsorted = utc_starts != sorted(utc_starts)
@@ -469,7 +512,7 @@ def normalize_timestamps_and_deduplicate(
     for ts in sorted_timestamps:
         entries = grouped[ts]
         if len(entries) == 1:
-            end_ts, val, is_est = entries[0]
+            end_ts, val, is_est, p_kw, p_kva, comps = entries[0]
             aligned_rows.append(
                 AlignedRow(
                     timestamp=ts,
@@ -477,13 +520,16 @@ def normalize_timestamps_and_deduplicate(
                     value=val,
                     is_estimated=is_est,
                     is_conflict=False,
+                    peak_kw=p_kw,
+                    peak_kva=p_kva,
+                    companion_values=comps,
                 )
             )
             continue
 
-        first_end, first_val, _ = entries[0]
+        first_end, first_val, _, first_kw, first_kva, first_comps = entries[0]
         is_exact = all(
-            e_ts == first_end and _values_equal(v, first_val) for e_ts, v, _ in entries[1:]
+            e_ts == first_end and _values_equal(v, first_val) for e_ts, v, _, _, _, _ in entries[1:]
         )
         if is_exact:
             exact_dups_removed += len(entries) - 1
@@ -494,6 +540,9 @@ def normalize_timestamps_and_deduplicate(
                     value=first_val,
                     is_estimated=any(e[2] for e in entries),
                     is_conflict=False,
+                    peak_kw=first_kw,
+                    peak_kva=first_kva,
+                    companion_values=first_comps,
                 )
             )
         else:
@@ -511,6 +560,9 @@ def normalize_timestamps_and_deduplicate(
                     value=None,
                     is_estimated=any(e[2] for e in entries),
                     is_conflict=True,
+                    peak_kw=first_kw,
+                    peak_kva=first_kva,
+                    companion_values=first_comps,
                 )
             )
 

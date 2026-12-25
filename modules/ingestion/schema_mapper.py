@@ -100,6 +100,30 @@ _QUALITY_ALIASES = (
     "flag",
 )
 _METER_ID_ALIASES = ("meter_id", "meter", "account_id", "service_id", "sp_id", "pod_id")
+_PEAK_KW_ALIASES = (
+    "peak_kw",
+    "max_kw",
+    "billed_kw",
+    "billed_demand_kw",
+    "peak_demand_kw",
+    "demand_kw",
+    "max_demand_kw",
+    "kw_peak",
+    "kw_demand",
+    "kw",
+)
+_PEAK_KVA_ALIASES = (
+    "peak_kva",
+    "max_kva",
+    "billed_kva",
+    "billed_demand_kva",
+    "peak_demand_kva",
+    "demand_kva",
+    "max_demand_kva",
+    "kva_peak",
+    "kva_demand",
+    "kva",
+)
 
 _VALUE_EXCLUSION_TOKENS = (
     "cost",
@@ -148,6 +172,8 @@ class ColumnMapping:
     quality_flag_col: str | None
     meter_id_col: str | None
     header_unit_hint: str | None
+    peak_kw_col: str | None = None
+    peak_kva_col: str | None = None
 
 
 def _norm_header(header: str) -> str:
@@ -348,6 +374,36 @@ def map_columns(
         meter_id_col = _pick_optional(
             _rank_candidates(columns, _METER_ID_ALIASES, exclude_cols=used)
         )
+    if meter_id_col is not None:
+        used.add(meter_id_col)
+
+    peak_kw_hint = hints.get("peak_kw")
+    if peak_kw_hint is not None:
+        peak_kw_col: str | None = _resolve_hint(columns, peak_kw_hint, "peak_kw")
+    else:
+        peak_kw_col = _pick_optional(
+            _rank_candidates(
+                columns,
+                _PEAK_KW_ALIASES,
+                exclude_cols=used,
+                penalize_tokens=("kwh", "kva", "kvah", "kvar", "cost", "rate", "charge", "$"),
+            )
+        )
+    if peak_kw_col is not None:
+        used.add(peak_kw_col)
+
+    peak_kva_hint = hints.get("peak_kva")
+    if peak_kva_hint is not None:
+        peak_kva_col: str | None = _resolve_hint(columns, peak_kva_hint, "peak_kva")
+    else:
+        peak_kva_col = _pick_optional(
+            _rank_candidates(
+                columns,
+                _PEAK_KVA_ALIASES,
+                exclude_cols=used,
+                penalize_tokens=("kvah", "kwh", "kvar", "cost", "rate", "charge", "$"),
+            )
+        )
 
     header_unit_hint = extract_unit_from_header(value_col)
 
@@ -399,6 +455,22 @@ def map_columns(
                 source_field=meter_id_col,
                 target_field="meter_id",
             )
+        if peak_kw_col is not None:
+            kw_desc = "explicit hint" if peak_kw_hint is not None else "header match"
+            audit.record(
+                "column_mapping",
+                f"Mapped '{peak_kw_col}' -> 'peak_kw' ({kw_desc}).",
+                source_field=peak_kw_col,
+                target_field="peak_kw",
+            )
+        if peak_kva_col is not None:
+            kva_desc = "explicit hint" if peak_kva_hint is not None else "header match"
+            audit.record(
+                "column_mapping",
+                f"Mapped '{peak_kva_col}' -> 'peak_kva' ({kva_desc}).",
+                source_field=peak_kva_col,
+                target_field="peak_kva",
+            )
 
     return ColumnMapping(
         timestamp_col=timestamp_col,
@@ -408,4 +480,6 @@ def map_columns(
         quality_flag_col=quality_col,
         meter_id_col=meter_id_col,
         header_unit_hint=header_unit_hint,
+        peak_kw_col=peak_kw_col,
+        peak_kva_col=peak_kva_col,
     )

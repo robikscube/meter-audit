@@ -145,13 +145,25 @@ def test_unsorted_rows_sorted_chronologically(tmp_path: Path) -> None:
     assert any(r.step == "chronological_sort" for r in profile.audit_trail)
 
 
-def test_hourly_ami_rejected_without_silent_resampling(tmp_path: Path) -> None:
-    rows = ["Timestamp,Usage (kWh)"]
+def test_hourly_ami_accepted_and_sub_hourly_rejected(tmp_path: Path) -> None:
+    hourly_rows = ["Timestamp,Usage (kWh)"]
     base = datetime(2024, 1, 1, 0, 0)
     for h in range(48):
-        rows.append(f"{(base + timedelta(hours=h)).isoformat()},{10.5 + h * 0.1}")
-    path = tmp_path / "hourly.csv"
-    path.write_text("\n".join(rows), encoding="utf-8")
+        hourly_rows.append(f"{(base + timedelta(hours=h)).isoformat()},{10.5 + h * 0.1}")
+    hourly_path = tmp_path / "hourly.csv"
+    hourly_path.write_text("\n".join(hourly_rows), encoding="utf-8")
 
-    with pytest.raises(TimestampNormalizationError, match="sub-daily"):
-        profile_meter_file(path)
+    hourly_profile = profile_meter_file(hourly_path, min_required_days=2)
+    assert hourly_profile.granularity == Granularity.HOURLY
+    assert hourly_profile.sufficiency.observed_hours == 48
+    assert hourly_profile.sufficiency.min_required_hours == 44  # ceil(2 * 24 * 0.90)
+    assert hourly_profile.sufficiency.passed is True
+
+    sub_rows = ["Timestamp,Usage (kWh)"]
+    for q in range(48):
+        sub_rows.append(f"{(base + timedelta(minutes=15 * q)).isoformat()},{2.5 + q * 0.05}")
+    sub_path = tmp_path / "fifteen_min.csv"
+    sub_path.write_text("\n".join(sub_rows), encoding="utf-8")
+
+    with pytest.raises(TimestampNormalizationError, match="sub-hourly"):
+        profile_meter_file(sub_path)

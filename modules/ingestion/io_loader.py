@@ -16,8 +16,13 @@ import openpyxl  # type: ignore[import-untyped]
 import pandas as pd  # type: ignore[import-untyped]
 from charset_normalizer import from_bytes
 
+from contracts import FuelType
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import FileLoadError
+from modules.ingestion.green_button import (
+    green_button_result_to_dataframe,
+    parse_green_button_xml,
+)
 from modules.ingestion.pdf_extractor import (
     VlmPageExtractor,
     extract_utility_bill_pdf,
@@ -28,6 +33,7 @@ _CSV_EXTENSIONS = {".csv", ".tsv", ".txt"}
 _OPENPYXL_EXTENSIONS = {".xlsx", ".xlsm"}
 _CALAMINE_EXTENSIONS = {".xls", ".xlsb", ".ods"}
 _PDF_EXTENSIONS = {".pdf"}
+_XML_EXTENSIONS = {".xml", ".espi"}
 _CANDIDATE_DELIMITERS = (",", ";", "\t", "|")
 
 _HEADER_DATE_TOKENS = (
@@ -101,6 +107,7 @@ class RawTable:
     excel_epoch: str | None
     skipped_preamble_rows: int
     skipped_footer_rows: int
+    inferred_fuel_type: FuelType | None = None
 
 
 def _normalize_cell_text(cell: Any) -> str:
@@ -645,14 +652,36 @@ def _load_pdf(
     )
 
 
+def _load_green_button(
+    path: Path,
+    audit: AuditTrailBuilder,
+    fuel_type: FuelType | str | None = None,
+) -> RawTable:
+    result = parse_green_button_xml(path, fuel_type=fuel_type, audit=audit)
+    df = green_button_result_to_dataframe(result)
+    return RawTable(
+        df=df,
+        file_path=str(path),
+        detected_columns=tuple(str(col) for col in df.columns),
+        encoding="utf-8",
+        delimiter=None,
+        sheet_name=None,
+        excel_epoch=None,
+        skipped_preamble_rows=0,
+        skipped_footer_rows=0,
+        inferred_fuel_type=result.fuel_type,
+    )
+
+
 def load_raw_table(
     file_path: str | Path,
     *,
     sheet_name: str | None = None,
+    fuel_type: FuelType | str | None = None,
     vlm_extractor: VlmPageExtractor | None = None,
     audit: AuditTrailBuilder | None = None,
 ) -> RawTable:
-    """Load a messy CSV/TSV, Excel, or PDF utility file into a RawTable with audit logging."""
+    """Load a messy CSV/TSV, Excel, PDF, or Green Button ESPI XML file into a RawTable."""
     path = Path(file_path)
     if not path.exists():
         raise FileLoadError(f"Meter file not found: {path}")
@@ -670,8 +699,14 @@ def load_raw_table(
         return _load_calamine(path, sheet_name, local_audit)
     if ext in _PDF_EXTENSIONS:
         return _load_pdf(path, local_audit, vlm_extractor=vlm_extractor)
+    if ext in _XML_EXTENSIONS:
+        return _load_green_button(path, local_audit, fuel_type=fuel_type)
 
     supported = sorted(
-        _CSV_EXTENSIONS | _OPENPYXL_EXTENSIONS | _CALAMINE_EXTENSIONS | _PDF_EXTENSIONS
+        _CSV_EXTENSIONS
+        | _OPENPYXL_EXTENSIONS
+        | _CALAMINE_EXTENSIONS
+        | _PDF_EXTENSIONS
+        | _XML_EXTENSIONS
     )
     raise FileLoadError(f"Unsupported file extension '{ext}'. Supported extensions: {supported}")
