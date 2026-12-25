@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from contracts import DataSufficiencyStatus, DateGap, Granularity, MeterProfile
+from contracts import DataSufficiencyStatus, DateGap, Granularity, MeterProfile, ZeroDropoutSpan
 from modules.ingestion import profile_meter_file
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -31,22 +31,76 @@ def test_syracuse_daily_341_1_before_actionable_diagnostics() -> None:
     assert suff.observed_billing_periods is None
     assert suff.min_required_billing_periods is None
 
-    # Exact leading (12 days) and trailing (11 days) null blocks preserved without imputation
-    assert suff.date_gaps == (
-        DateGap(gap_start=date(2021, 8, 2), gap_end=date(2021, 8, 13), missing_days=12),
-        DateGap(gap_start=date(2022, 6, 4), gap_end=date(2022, 6, 14), missing_days=11),
+    # Exact leading (12 days) and trailing (11 days) null blocks preserved without imputation,
+    # plus 47 exact 0.0 whole-building electricity days in 2022-04-06..2022-06-01 converted to
+    # null per PRD Section 9 / CalTRACK §2.2.1.4 (10 intervening days carry ~0.000051 kWh).
+    expected_zero_windows = (
+        (date(2022, 4, 6), date(2022, 4, 10), 5),
+        (date(2022, 4, 12), date(2022, 4, 16), 5),
+        (date(2022, 4, 18), date(2022, 4, 24), 7),
+        (date(2022, 4, 26), date(2022, 4, 30), 5),
+        (date(2022, 5, 2), date(2022, 5, 6), 5),
+        (date(2022, 5, 8), date(2022, 5, 9), 2),
+        (date(2022, 5, 11), date(2022, 5, 16), 6),
+        (date(2022, 5, 18), date(2022, 5, 19), 2),
+        (date(2022, 5, 21), date(2022, 5, 24), 4),
+        (date(2022, 5, 26), date(2022, 5, 29), 4),
+        (date(2022, 5, 31), date(2022, 6, 1), 2),
     )
+    expected_gaps = (
+        DateGap(
+            gap_start=date(2021, 8, 2),
+            gap_end=date(2021, 8, 13),
+            missing_days=12,
+            reason="explicit_missing",
+        ),
+        *(
+            DateGap(
+                gap_start=start_d,
+                gap_end=end_d,
+                missing_days=days,
+                reason="zero_electricity_to_null",
+            )
+            for start_d, end_d, days in expected_zero_windows
+        ),
+        DateGap(
+            gap_start=date(2022, 6, 4),
+            gap_end=date(2022, 6, 14),
+            missing_days=11,
+            reason="explicit_missing",
+        ),
+    )
+    expected_spans = tuple(
+        ZeroDropoutSpan(
+            span_start=start_d,
+            span_end=end_d,
+            zero_days=days,
+            classification="meter_dropout_zero_filled",
+            converted_to_null=True,
+            evidence=(
+                "Whole-building electricity exact 0.0 reading(s) nulled per CalTRACK §2.2.1.4."
+            ),
+        )
+        for start_d, end_d, days in expected_zero_windows
+    )
+
+    assert suff.observed_days == 317
+    assert suff.date_gaps == expected_gaps
+    assert suff.zero_dropout_spans == expected_spans
+    assert profile.zero_dropout_spans == expected_spans
     # Trailing calendar months required to span 365 days from 2021-08-02 -> 2022-08-01
     assert suff.missing_calendar_months == ("2022-07", "2022-08")
     assert suff.remediation_guidance is not None
     assert "2022-07" in suff.remediation_guidance
     assert "2021-08-02 to 2021-08-13" in suff.remediation_guidance
     assert "2022-06-04 to 2022-06-14" in suff.remediation_guidance
+    assert "zero_electricity_to_null" in suff.remediation_guidance
 
-    # Golden Rule: no interpolation of null overall_kwh values
+    # Golden Rule: no interpolation of explicit NaN (23) or nulled zero-dropout (47) values
     assert profile.normalized_series is not None
     null_count = sum(1 for pt in profile.normalized_series.points if pt.value is None)
-    assert null_count == 23
+    assert null_count == 70
+    assert any(r.step == "zero_electricity_to_null" for r in profile.audit_trail)
 
     # Contract JSON round-trip
     assert MeterProfile.model_validate_json(profile.model_dump_json()) == profile
