@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 12 V2.1 meter-audit tools.
+"""Thin stateless MCP server exposing the 13 V2.2 meter-audit tools.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -18,6 +18,8 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import ValidationError
 
 from contracts import (
+    MODEL_TYPE_GRANULARITY,
+    AuditComparisonPayload,
     AuditEvidenceManifest,
     BaselineModelArtifact,
     BuildAuditEvidenceBundleInput,
@@ -26,7 +28,12 @@ from contracts import (
     CalculateDualFuelSavingsOutput,
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    CompareRetrofitPeriodsInput,
+    CompareRetrofitPeriodsOutput,
+    ComparisonAlignmentMode,
     CountryCode,
+    DataSufficiencyReport,
+    DataSufficiencyStatus,
     DetectNreInput,
     DetectNreOutput,
     EmissionFactorBasis,
@@ -50,15 +57,18 @@ from contracts import (
     MeterScope,
     MeterSeries,
     ModelType,
+    NreDetectionResult,
     NreMethod,
+    PeriodWeatherSummary,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
     SavingsResult,
     TariffSchedule,
     ToolStatus,
+    WeatherComparisonSummary,
     WeatherSeries,
 )
-from modules.ingestion import profile_meter_file_tool
+from modules.ingestion import AlignedRow, assess_quality_and_sufficiency, profile_meter_file_tool
 from modules.mcp_server.security import (
     RemoteSecurityConfig,
     SecurityValidationError,
@@ -82,7 +92,6 @@ from modules.mv_engine import (
 from modules.mv_engine import (
     save_baseline_artifact,
 )
-from modules.reporting import build_exploratory_trend_payload
 from modules.weather.service import (
     fetch_tmy_weather as weather_fetch_tmy_weather,
 )
@@ -124,6 +133,233 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _error_status(status: ToolStatus) -> ToolStatus:
+    """Normalize non-error ToolStatus values when returning an error envelope."""
+    if status in {ToolStatus.ERROR, ToolStatus.VALIDATION_ERROR}:
+        return status
+    return ToolStatus.ERROR
+
+
+def _model_type_for_granularity(granularity: Granularity) -> ModelType:
+    if granularity == Granularity.MONTHLY:
+        return ModelType.CALTRACK_BILLING
+    if granularity == Granularity.HOURLY:
+        return ModelType.HOURLY_NON_SOLAR
+    return ModelType.CALTRACK_DAILY
+
+
+def _profile_input_in_sandbox(
+    request: ProfileMeterFileInput,
+    *,
+    effective_remote: bool,
+    cfg: RemoteSecurityConfig,
+    field_prefix: str = "file_path",
+    weather_override: WeatherSeries | None = None,
+) -> ProfileMeterFileOutput:
+    """Enforce remote host-path blocking and ephemeral base64 cleanup around profiling."""
+    try:
+        reject_host_path_in_remote_mode(
+            request.file_path,
+            field_name=field_prefix,
+            remote_mode=effective_remote,
+        )
+    except SecurityValidationError as exc:
+        return ProfileMeterFileOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            profile=None,
+            error_message=str(exc),
+        )
+
+    effective_weather = request.weather_series or weather_override
+    if request.inline_content_base64 is not None and request.filename is not None:
+        try:
+            with ephemeral_uploaded_file(
+                request.inline_content_base64,
+                request.filename,
+                config=cfg,
+            ) as tmp_path:
+                delegated = ProfileMeterFileInput(
+                    file_path=str(tmp_path),
+                    column_hints=request.column_hints,
+                    fuel_type=request.fuel_type,
+                    meter_scope=request.meter_scope,
+                    country_code=request.country_code,
+                    region_code=request.region_code,
+                    weather_series=effective_weather,
+                    companion_value_columns=request.companion_value_columns,
+                )
+                return profile_meter_file_tool(delegated)
+        except SecurityValidationError as exc:
+            return ProfileMeterFileOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                profile=None,
+                error_message=str(exc),
+            )
+
+    delegated = (
+        request.model_copy(update={"weather_series": effective_weather})
+        if request.weather_series is None and effective_weather is not None
+        else request
+    )
+    return profile_meter_file_tool(delegated)
+
+
+def _wrap_series_as_profile(
+    series: MeterSeries,
+    *,
+    label: str,
+    weather_series: WeatherSeries | None = None,
+) -> MeterProfile:
+    """Delegate sufficiency screening of an inline MeterSeries to modules.ingestion."""
+    rows = tuple(
+        AlignedRow(
+            timestamp=pt.timestamp,
+            end_timestamp=pt.end_timestamp,
+            value=pt.value,
+            is_estimated=pt.is_estimated,
+            is_conflict=False,
+            peak_kw=pt.peak_kw,
+            peak_kva=pt.peak_kva,
+        )
+        for pt in series.points
+    )
+    assessment = assess_quality_and_sufficiency(
+        rows,
+        series.granularity,
+        fuel_type=series.fuel_type,
+        meter_scope=series.meter_scope,
+        weather_series=weather_series,
+    )
+    normalized = series.model_copy(update={"points": assessment.points})
+    peak_kws = [pt.peak_kw for pt in assessment.points if pt.peak_kw is not None]
+    peak_kvas = [pt.peak_kva for pt in assessment.points if pt.peak_kva is not None]
+    return MeterProfile(
+        file_path=f"inline://{label}",
+        detected_columns=("timestamp", "value"),
+        mapped_timestamp_column="timestamp",
+        mapped_value_column="value",
+        detected_peak_kw=max(peak_kws) if peak_kws else None,
+        detected_peak_kva=max(peak_kvas) if peak_kvas else None,
+        meter_scope=series.meter_scope,
+        detected_unit=series.unit,
+        granularity=series.granularity,
+        date_start=assessment.date_start,
+        date_end=assessment.date_end,
+        total_intervals=assessment.total_intervals,
+        missing_interval_count=assessment.missing_interval_count,
+        outlier_timestamps=assessment.outlier_timestamps,
+        zero_dropout_spans=assessment.zero_dropout_spans,
+        sufficiency=assessment.sufficiency,
+        audit_trail=series.audit_trail,
+        normalized_series=normalized,
+    )
+
+
+def _mark_profile_insufficient(profile: MeterProfile, reason: str) -> MeterProfile:
+    """Return a copy of profile marked failed when OpenDSM rejects baseline sufficiency."""
+    if not profile.sufficiency.passed:
+        return profile
+    suff_data = profile.sufficiency.model_dump()
+    suff_data.update(
+        {
+            "status": DataSufficiencyStatus.FAIL,
+            "passed": False,
+            "reasons": (reason,),
+            "remediation_guidance": profile.sufficiency.remediation_guidance or reason,
+        }
+    )
+    failed_suff = DataSufficiencyReport.model_validate(suff_data)
+    return profile.model_copy(update={"sufficiency": failed_suff})
+
+
+def _summarize_and_compare_weather(
+    pre_weather: WeatherSeries | None,
+    post_weather: WeatherSeries | None,
+) -> tuple[
+    PeriodWeatherSummary | None,
+    PeriodWeatherSummary | None,
+    WeatherComparisonSummary | None,
+]:
+    """Lazily delegate weather summaries and comparison to modules.weather."""
+    if pre_weather is None and post_weather is None:
+        return None, None, None
+    summarize_fn = _lazy_import_attr("modules.weather", "summarize_weather_period")
+    pre_summary = (
+        cast(PeriodWeatherSummary, summarize_fn(pre_weather))
+        if pre_weather is not None
+        else None
+    )
+    post_summary = (
+        cast(PeriodWeatherSummary, summarize_fn(post_weather))
+        if post_weather is not None
+        else None
+    )
+    comparison: WeatherComparisonSummary | None = None
+    if pre_weather is not None and post_weather is not None:
+        compare_fn = _lazy_import_attr("modules.weather", "compare_weather_periods")
+        comparison = cast(WeatherComparisonSummary, compare_fn(pre_weather, post_weather))
+    return pre_summary, post_summary, comparison
+
+
+def _call_exploratory_trend(
+    *,
+    payload_id: str,
+    site_id: str,
+    meter_profile: MeterProfile,
+    weather_series: WeatherSeries | None = None,
+    post_meter_profile: MeterProfile | None = None,
+    post_weather_series: WeatherSeries | None = None,
+    pre_weather_summary: PeriodWeatherSummary | None = None,
+    post_weather_summary: PeriodWeatherSummary | None = None,
+    weather_comparison: WeatherComparisonSummary | None = None,
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
+) -> ExploratoryTrendPayload:
+    kwargs: dict[str, Any] = {
+        "payload_id": payload_id,
+        "site_id": site_id,
+        "meter_profile": meter_profile,
+        "weather_series": weather_series,
+        "include_chart": False,
+    }
+    if post_meter_profile is not None:
+        kwargs["post_meter_profile"] = post_meter_profile
+    if post_weather_series is not None:
+        kwargs["post_weather_series"] = post_weather_series
+    if pre_weather_summary is not None:
+        kwargs["pre_weather_summary"] = pre_weather_summary
+    if post_weather_summary is not None:
+        kwargs["post_weather_summary"] = post_weather_summary
+    if weather_comparison is not None:
+        kwargs["weather_comparison"] = weather_comparison
+    if alignment_mode != "calendar_month_day":
+        kwargs["alignment_mode"] = alignment_mode
+
+    build_fn = _lazy_import_attr("modules.reporting", "build_exploratory_trend_payload")
+    return cast(ExploratoryTrendPayload, build_fn(**kwargs))
+
+
+def _fetch_period_weather(
+    *,
+    provided: WeatherSeries | None,
+    location: LocationQuery | None,
+    profile: MeterProfile,
+    enable_station_matching: bool,
+) -> FetchWeatherOutput | None:
+    if provided is not None:
+        return FetchWeatherOutput(status=ToolStatus.OK, weather_series=provided)
+    if location is None:
+        return None
+    weather_req = FetchWeatherInput(
+        location=location,
+        start_date=profile.date_start,
+        end_date=profile.date_end,
+        granularity=profile.granularity,
+    )
+    if enable_station_matching:
+        return weather_fetch_with_cascade(weather_req)
+    return weather_fetch_weather(weather_req)
+
+
 def create_mcp_server(
     *,
     name: str = "meter-audit",
@@ -131,7 +367,7 @@ def create_mcp_server(
     remote_mode: bool = False,
     security_config: RemoteSecurityConfig | None = None,
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 12 V2.1 tools bound to ``contracts/``."""
+    """Build a stateless ``MCPServer`` exposing the 13 V2.2 tools bound to ``contracts/``."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     cfg = (
         RemoteSecurityConfig(
@@ -196,32 +432,12 @@ def create_mcp_server(
                 error_message=str(exc),
             )
 
-        if request.inline_content_base64 is not None and request.filename is not None:
-            try:
-                with ephemeral_uploaded_file(
-                    request.inline_content_base64,
-                    request.filename,
-                    config=cfg,
-                ) as tmp_path:
-                    delegated = ProfileMeterFileInput(
-                        file_path=str(tmp_path),
-                        column_hints=request.column_hints,
-                        fuel_type=request.fuel_type,
-                        meter_scope=request.meter_scope,
-                        country_code=request.country_code,
-                        region_code=request.region_code,
-                        weather_series=request.weather_series,
-                        companion_value_columns=request.companion_value_columns,
-                    )
-                    return profile_meter_file_tool(delegated)
-            except SecurityValidationError as exc:
-                return ProfileMeterFileOutput(
-                    status=ToolStatus.VALIDATION_ERROR,
-                    profile=None,
-                    error_message=str(exc),
-                )
-
-        return profile_meter_file_tool(request)
+        return _profile_input_in_sandbox(
+            request,
+            effective_remote=effective_remote,
+            cfg=cfg,
+            field_prefix="file_path",
+        )
 
     @server.tool()
     def fetch_weather(
@@ -466,14 +682,492 @@ def create_mcp_server(
         site_id: str,
         meter_profile: MeterProfile,
         weather_series: WeatherSeries | None = None,
+        post_meter_profile: MeterProfile | None = None,
+        post_weather_series: WeatherSeries | None = None,
+        alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
     ) -> ExploratoryTrendPayload:
-        """Build a non-audit-ready ExploratoryTrendPayload for insufficient baseline data."""
-        return build_exploratory_trend_payload(
+        """Build a non-audit-ready ExploratoryTrendPayload (single- or dual-period)."""
+        pre_summary, post_summary, weather_comparison = _summarize_and_compare_weather(
+            weather_series, post_weather_series
+        )
+        return _call_exploratory_trend(
             payload_id=payload_id,
             site_id=site_id,
             meter_profile=meter_profile,
             weather_series=weather_series,
-            include_chart=False,
+            post_meter_profile=post_meter_profile,
+            post_weather_series=post_weather_series,
+            pre_weather_summary=pre_summary,
+            post_weather_summary=post_summary,
+            weather_comparison=weather_comparison,
+            alignment_mode=alignment_mode,
+        )
+
+    @server.tool()
+    def compare_retrofit_periods(
+        pre_profile_input: ProfileMeterFileInput | None = None,
+        post_profile_input: ProfileMeterFileInput | None = None,
+        pre_meter_series: MeterSeries | None = None,
+        post_meter_series: MeterSeries | None = None,
+        site_id: str | None = None,
+        pre_weather_series: WeatherSeries | None = None,
+        post_weather_series: WeatherSeries | None = None,
+        location: LocationQuery | None = None,
+        enable_station_matching: bool = False,
+        model_type: ModelType | None = None,
+        alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
+        rate_per_kwh: float | None = None,
+        co2_factor_kg_per_kwh: float | None = None,
+        tariff_schedule: TariffSchedule | None = None,
+        emission_region_code: str | None = None,
+        emission_factor_basis: EmissionFactorBasis = "average",
+        baseline_peak_kw: float | None = None,
+        reporting_peak_kw: float | None = None,
+        baseline_peak_kva: float | None = None,
+        reporting_peak_kva: float | None = None,
+        manual_nra_entries: tuple[ManualNraEntry, ...] = (),
+        check_cold_climate_slope_break: bool = False,
+        run_nre_detection: bool = False,
+        nre_method: NreMethod = "pelt_l2",
+        nre_penalty_multiplier: float = 3.0,
+    ) -> CompareRetrofitPeriodsOutput:
+        """Compare Pre and Post retrofit periods with strict XOR audit/exploratory output."""
+        try:
+            if pre_profile_input is not None:
+                reject_host_path_in_remote_mode(
+                    pre_profile_input.file_path,
+                    field_name="pre_profile_input.file_path",
+                    remote_mode=effective_remote,
+                )
+            if post_profile_input is not None:
+                reject_host_path_in_remote_mode(
+                    post_profile_input.file_path,
+                    field_name="post_profile_input.file_path",
+                    remote_mode=effective_remote,
+                )
+            request = CompareRetrofitPeriodsInput(
+                pre_profile_input=pre_profile_input,
+                post_profile_input=post_profile_input,
+                pre_meter_series=pre_meter_series,
+                post_meter_series=post_meter_series,
+                site_id=site_id,
+                pre_weather_series=pre_weather_series,
+                post_weather_series=post_weather_series,
+                location=location,
+                enable_station_matching=enable_station_matching,
+                model_type=model_type,
+                alignment_mode=alignment_mode,
+                rate_per_kwh=rate_per_kwh,
+                co2_factor_kg_per_kwh=co2_factor_kg_per_kwh,
+                tariff_schedule=tariff_schedule,
+                emission_region_code=emission_region_code,
+                emission_factor_basis=emission_factor_basis,
+                baseline_peak_kw=baseline_peak_kw,
+                reporting_peak_kw=reporting_peak_kw,
+                baseline_peak_kva=baseline_peak_kva,
+                reporting_peak_kva=reporting_peak_kva,
+                manual_nra_entries=manual_nra_entries,
+                check_cold_climate_slope_break=check_cold_climate_slope_break,
+                run_nre_detection=run_nre_detection,
+                nre_method=nre_method,
+                nre_penalty_multiplier=nre_penalty_multiplier,
+            )
+        except (SecurityValidationError, ValidationError) as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=str(exc),
+            )
+
+        # 1. Profile Pre & Post (or wrap inline MeterSeries via modules.ingestion).
+        # Note: profile_meter_file_tool returns status=INSUFFICIENT_DATA with a populated
+        # MeterProfile when sufficiency fails; both Pre and Post must continue so Pre
+        # can fail closed into dual-period ExploratoryTrendPayload and partial Post stays
+        # audit-ready when Pre passes.
+        if request.pre_profile_input is not None:
+            pre_prof_out = _profile_input_in_sandbox(
+                request.pre_profile_input,
+                effective_remote=effective_remote,
+                cfg=cfg,
+                field_prefix="pre_profile_input.file_path",
+                weather_override=request.pre_weather_series,
+            )
+            if (
+                pre_prof_out.status not in {ToolStatus.OK, ToolStatus.INSUFFICIENT_DATA}
+                or pre_prof_out.profile is None
+            ):
+                return CompareRetrofitPeriodsOutput(
+                    status=_error_status(pre_prof_out.status),
+                    audit_ready=False,
+                    error_message=pre_prof_out.error_message or "Pre-period profiling failed.",
+                )
+            pre_profile = pre_prof_out.profile
+        else:
+            assert request.pre_meter_series is not None
+            try:
+                pre_profile = _wrap_series_as_profile(
+                    request.pre_meter_series,
+                    label="pre",
+                    weather_series=request.pre_weather_series,
+                )
+            except (ValidationError, ValueError) as exc:
+                return CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.VALIDATION_ERROR,
+                    audit_ready=False,
+                    error_message=f"Invalid pre_meter_series: {exc}",
+                )
+
+        if request.post_profile_input is not None:
+            post_prof_out = _profile_input_in_sandbox(
+                request.post_profile_input,
+                effective_remote=effective_remote,
+                cfg=cfg,
+                field_prefix="post_profile_input.file_path",
+                weather_override=request.post_weather_series,
+            )
+            if (
+                post_prof_out.status not in {ToolStatus.OK, ToolStatus.INSUFFICIENT_DATA}
+                or post_prof_out.profile is None
+            ):
+                return CompareRetrofitPeriodsOutput(
+                    status=_error_status(post_prof_out.status),
+                    audit_ready=False,
+                    error_message=post_prof_out.error_message or "Post-period profiling failed.",
+                )
+            post_profile = post_prof_out.profile
+        else:
+            assert request.post_meter_series is not None
+            try:
+                post_profile = _wrap_series_as_profile(
+                    request.post_meter_series,
+                    label="post",
+                    weather_series=request.post_weather_series,
+                )
+            except (ValidationError, ValueError) as exc:
+                return CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.VALIDATION_ERROR,
+                    audit_ready=False,
+                    error_message=f"Invalid post_meter_series: {exc}",
+                )
+
+        if pre_profile.granularity != post_profile.granularity:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    f"Pre granularity ({pre_profile.granularity}) must match "
+                    f"post granularity ({post_profile.granularity})."
+                ),
+            )
+        pre_series = pre_profile.normalized_series
+        post_series = post_profile.normalized_series
+        if pre_series is None or post_series is None:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.ERROR,
+                audit_ready=False,
+                error_message="Normalized meter series missing from profiled Pre/Post inputs.",
+            )
+
+        selected_model_type = request.model_type or _model_type_for_granularity(
+            pre_profile.granularity
+        )
+        expected_granularity = MODEL_TYPE_GRANULARITY[selected_model_type]
+        if pre_profile.granularity != expected_granularity:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    f"model_type '{selected_model_type}' requires granularity "
+                    f"'{expected_granularity}', got '{pre_profile.granularity}'."
+                ),
+            )
+
+        resolved_site_id = request.site_id or pre_series.site_id
+        span_key = (
+            f"{resolved_site_id}-{pre_profile.date_start.isoformat()}"
+            f"-{post_profile.date_end.isoformat()}"
+        )
+
+        # 2. Fetch/align Pre & Post weather and compute weather summaries/comparison.
+        try:
+            pre_w_out = _fetch_period_weather(
+                provided=request.pre_weather_series,
+                location=request.location,
+                profile=pre_profile,
+                enable_station_matching=request.enable_station_matching,
+            )
+            post_w_out = _fetch_period_weather(
+                provided=request.post_weather_series,
+                location=request.location,
+                profile=post_profile,
+                enable_station_matching=request.enable_station_matching,
+            )
+        except ValidationError as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=str(exc),
+            )
+
+        if pre_w_out is not None and (
+            pre_w_out.status != ToolStatus.OK or pre_w_out.weather_series is None
+        ):
+            return CompareRetrofitPeriodsOutput(
+                status=_error_status(pre_w_out.status),
+                audit_ready=False,
+                error_message=pre_w_out.error_message or "Pre-period weather fetch failed.",
+            )
+        if post_w_out is not None and (
+            post_w_out.status != ToolStatus.OK or post_w_out.weather_series is None
+        ):
+            return CompareRetrofitPeriodsOutput(
+                status=_error_status(post_w_out.status),
+                audit_ready=False,
+                error_message=post_w_out.error_message or "Post-period weather fetch failed.",
+            )
+
+        pre_weather = pre_w_out.weather_series if pre_w_out is not None else None
+        post_weather = post_w_out.weather_series if post_w_out is not None else None
+
+        if pre_weather is not None and pre_weather.granularity != pre_profile.granularity:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    f"pre_weather_series granularity ({pre_weather.granularity}) must match "
+                    f"pre meter granularity ({pre_profile.granularity})."
+                ),
+            )
+        if post_weather is not None and post_weather.granularity != post_profile.granularity:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    f"post_weather_series granularity ({post_weather.granularity}) must match "
+                    f"post meter granularity ({post_profile.granularity})."
+                ),
+            )
+
+        try:
+            pre_w_summary, post_w_summary, w_comparison = _summarize_and_compare_weather(
+                pre_weather, post_weather
+            )
+        except (AttributeError, ImportError) as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.ERROR,
+                audit_ready=False,
+                error_message=f"weather summary helpers unavailable: {exc}",
+            )
+
+        # 3. Fail closed to dual-period exploratory output if Pre sufficiency failed.
+        if not pre_profile.sufficiency.passed:
+            try:
+                exploratory = _call_exploratory_trend(
+                    payload_id=f"exp-{span_key}",
+                    site_id=resolved_site_id,
+                    meter_profile=pre_profile,
+                    weather_series=pre_weather,
+                    post_meter_profile=post_profile,
+                    post_weather_series=post_weather,
+                    pre_weather_summary=pre_w_summary,
+                    post_weather_summary=post_w_summary,
+                    weather_comparison=w_comparison,
+                    alignment_mode=request.alignment_mode,
+                )
+            except (AttributeError, ImportError, TypeError, ValueError) as exc:
+                return CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.ERROR,
+                    audit_ready=False,
+                    error_message=f"Failed to build exploratory comparison payload: {exc}",
+                )
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                audit_ready=False,
+                audit_comparison=None,
+                exploratory_trend=exploratory,
+                baseline_model=None,
+            )
+
+        if (
+            pre_weather is None
+            or post_weather is None
+            or pre_w_summary is None
+            or post_w_summary is None
+            or w_comparison is None
+        ):
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    "Provide both pre_weather_series and post_weather_series, "
+                    "or a location to fetch historical weather for both periods."
+                ),
+            )
+
+        # 4. Fit Pre baseline via OpenDSM (auto-selected model_type if None).
+        try:
+            fit_req = FitBaselineInput(
+                meter_series=pre_series,
+                weather_series=pre_weather,
+                baseline_start=pre_profile.date_start,
+                baseline_end=pre_profile.date_end,
+                model_type=selected_model_type,
+            )
+        except ValidationError as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=str(exc),
+            )
+
+        fit_out = mv_fit_baseline(fit_req)
+        if fit_out.status == ToolStatus.INSUFFICIENT_DATA:
+            failed_pre = _mark_profile_insufficient(
+                pre_profile,
+                fit_out.error_message or "Pre-period baseline failed OpenDSM sufficiency checks.",
+            )
+            try:
+                exploratory = _call_exploratory_trend(
+                    payload_id=f"exp-{span_key}",
+                    site_id=resolved_site_id,
+                    meter_profile=failed_pre,
+                    weather_series=pre_weather,
+                    post_meter_profile=post_profile,
+                    post_weather_series=post_weather,
+                    pre_weather_summary=pre_w_summary,
+                    post_weather_summary=post_w_summary,
+                    weather_comparison=w_comparison,
+                    alignment_mode=request.alignment_mode,
+                )
+            except (AttributeError, ImportError, TypeError, ValueError) as exc:
+                return CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.ERROR,
+                    audit_ready=False,
+                    error_message=f"Failed to build exploratory comparison payload: {exc}",
+                )
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                audit_ready=False,
+                audit_comparison=None,
+                exploratory_trend=exploratory,
+                baseline_model=None,
+            )
+
+        if fit_out.status != ToolStatus.OK or fit_out.baseline_model is None:
+            return CompareRetrofitPeriodsOutput(
+                status=_error_status(fit_out.status),
+                audit_ready=False,
+                error_message=fit_out.error_message or "Baseline model fitting failed.",
+            )
+
+        model_artifact = fit_out.baseline_model
+
+        # 5. Evaluate fit -> calculate savings -> optional NRE -> counterfactual scatter -> payload.
+        eval_out = mv_evaluate_fit(
+            EvaluateFitInput(
+                baseline_model_id=model_artifact.baseline_model_id,
+                baseline_model=model_artifact,
+            )
+        )
+        if eval_out.status != ToolStatus.OK or eval_out.fit_result is None:
+            return CompareRetrofitPeriodsOutput(
+                status=_error_status(eval_out.status),
+                audit_ready=False,
+                error_message=eval_out.error_message or "Goodness-of-fit evaluation failed.",
+            )
+
+        try:
+            sav_req = CalculateSavingsInput(
+                baseline_model_id=model_artifact.baseline_model_id,
+                baseline_model=model_artifact,
+                post_meter_series=post_series,
+                post_weather_series=post_weather,
+                rate_per_kwh=request.rate_per_kwh,
+                co2_factor_kg_per_kwh=request.co2_factor_kg_per_kwh,
+                tariff_schedule=request.tariff_schedule,
+                emission_region_code=request.emission_region_code,
+                baseline_peak_kw=request.baseline_peak_kw,
+                reporting_peak_kw=request.reporting_peak_kw,
+                baseline_peak_kva=request.baseline_peak_kva,
+                reporting_peak_kva=request.reporting_peak_kva,
+                emission_factor_basis=request.emission_factor_basis,
+                manual_nra_entries=request.manual_nra_entries,
+                check_cold_climate_slope_break=request.check_cold_climate_slope_break,
+            )
+        except ValidationError as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=str(exc),
+            )
+
+        sav_out = mv_calculate_savings(sav_req)
+        if sav_out.status != ToolStatus.OK or sav_out.savings is None:
+            return CompareRetrofitPeriodsOutput(
+                status=_error_status(sav_out.status),
+                audit_ready=False,
+                error_message=sav_out.error_message or "Savings calculation failed.",
+            )
+
+        nre_result: NreDetectionResult | None = None
+        if request.run_nre_detection:
+            nre_out = mv_detect_nre(
+                DetectNreInput(
+                    baseline_model_id=model_artifact.baseline_model_id,
+                    baseline_model=model_artifact,
+                    post_meter_series=post_series,
+                    post_weather_series=post_weather,
+                    method=request.nre_method,
+                    penalty_multiplier=request.nre_penalty_multiplier,
+                )
+            )
+            if nre_out.status != ToolStatus.OK or nre_out.nre_result is None:
+                return CompareRetrofitPeriodsOutput(
+                    status=_error_status(nre_out.status),
+                    audit_ready=False,
+                    error_message=nre_out.error_message or "NRE detection failed.",
+                )
+            nre_result = nre_out.nre_result
+
+        try:
+            predict_cf = _lazy_import_attr("modules.mv_engine", "predict_counterfactual_points")
+            post_cf_points = predict_cf(model_artifact, post_series, post_weather)
+            build_cmp = _lazy_import_attr("modules.reporting", "build_audit_comparison_payload")
+            comparison_payload = build_cmp(
+                comparison_id=f"cmp-{span_key}",
+                site_id=resolved_site_id,
+                baseline_profile=pre_profile,
+                reporting_profile=post_profile,
+                pre_weather_summary=pre_w_summary,
+                post_weather_summary=post_w_summary,
+                weather_comparison=w_comparison,
+                goodness_of_fit=eval_out.fit_result,
+                savings=sav_out.savings,
+                pre_weather_series=pre_weather,
+                post_energy_temp_points=post_cf_points,
+                nre_result=nre_result,
+                alignment_mode=request.alignment_mode,
+            )
+        except (AttributeError, ImportError, TypeError, ValueError) as exc:
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.ERROR,
+                audit_ready=False,
+                error_message=f"Failed to build audit comparison payload: {exc}",
+            )
+
+        if artifact_dir is not None:
+            safe_model_path = _resolve_artifact_path(
+                artifact_dir, model_artifact.baseline_model_id
+            )
+            if safe_model_path is not None:
+                save_baseline_artifact(model_artifact, safe_model_path)
+
+        return CompareRetrofitPeriodsOutput(
+            status=ToolStatus.OK,
+            audit_ready=True,
+            audit_comparison=cast(AuditComparisonPayload, comparison_payload),
+            exploratory_trend=None,
+            baseline_model=model_artifact,
         )
 
     @server.tool()
