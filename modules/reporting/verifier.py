@@ -1,6 +1,6 @@
 """Strict automated number-grounding verifier for executive M&V reports.
 
-Enforces the Golden Rule (AGENTS.md): every numeric claim in a user-facing
+Enforces deterministic M&V integrity: every numeric claim in a user-facing
 report must trace verbatim to deterministic contract outputs from
 ``evaluate_fit``, ``calculate_savings``, and ``meter_profile``.
 

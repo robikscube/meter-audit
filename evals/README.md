@@ -1,6 +1,6 @@
 # Real-Data Evaluation Suite (`evals/`)
 
-V1 Pilot MVP acceptance harness for Evals 1–4 (see [prd.md](../prd.md#6-real-data-evaluation-suite--v1-acceptance-criteria) and [evals_research.md](../docs/research/evals_research.md)).
+Real-data acceptance harness for Evals 1–6 using public building datasets.
 
 ## Hard Rules
 - **Zero synthetic building savings numbers.** Every fetch script downloads real public data into gitignored `evals/datasets/raw/` and prepares daily/monthly CSVs in gitignored `evals/datasets/cache/`.

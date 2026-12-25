@@ -1,8 +1,7 @@
 """Idempotent compatibility loader for ``opendsm 1.2.7`` on Python 3.13 / NumPy 2.5.
 
 All deterministic M&V calculations are performed exclusively by ``opendsm``.
-This module applies two minimal, strictly scoped runtime compatibility shims
-documented in ``docs/research/mv_engine_research.md`` (Section 3.5):
+This module applies two minimal, strictly scoped runtime compatibility shims:
 
 1. ``multimethod 2.1`` + ``scikit-fda 0.10.1`` metaclass conflict during eager
    ``opendsm`` imports (``subtype`` vs. ``typing_extensions._ProtocolMeta``).

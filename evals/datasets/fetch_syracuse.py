@@ -3,7 +3,7 @@
 Source: Nature Scientific Data (2025), doi:10.1038/s41597-025-05166-7
 Figshare deposit: doi:10.6084/m9.figshare.27155988.v1 (16 CSV files, 1-min resolution).
 
-Important caveat verified in docs/research/evals_research.md:
+Dataset caveat:
 All 8 dormitory units (341_1..341_8) in Figshare 27155988 underwent the Summer 2022
 retrofit. Raw files are segregated into ``before/`` and ``after/`` subdirectories by
 Figshare file ID because both periods reuse identical filenames. For zero-synthetic

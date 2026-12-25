@@ -1,8 +1,7 @@
 """Pinned upstream dataset manifests and shared download/timestamp helpers.
 
 All URLs, Figshare file IDs, byte sizes, and MD5 checksums were verified live
-against Figshare API v2, GitHub REST API, and Zenodo REST API. See
-``docs/research/evals_research.md`` for full provenance and caveats.
+against Figshare API v2, GitHub REST API, and Zenodo REST API.
 """
 
 from __future__ import annotations
