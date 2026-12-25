@@ -17,7 +17,7 @@ from evals.contracts_adapter import (
     SavingsData,
     load_live_pipeline_adapter,
 )
-from evals.datasets.manifest import CACHE_ROOT, OUTPUTS_ROOT
+from evals.datasets.manifest import CACHE_ROOT, OUTPUTS_ROOT, RAW_ROOT
 from evals.grounding import GroundingAuditResult, audit_report_grounding
 from evals.metrics import (
     BDG2EvalRun,
@@ -29,6 +29,10 @@ from evals.metrics import (
     evaluate_syracuse_eval1,
     evaluate_v2_nre_eval6,
     evaluate_v2_partial_data_ux_eval5,
+)
+from evals.v2_1_evals import (
+    run_eval7_hourly_and_zero_dropout,
+    run_eval8_dual_fuel_bilingual_bundle,
 )
 
 
@@ -572,11 +576,14 @@ def run_eval_suite(
     *,
     adapter: MV2PipelineAdapter | None = None,
     cache_dir: Path = CACHE_ROOT,
+    raw_dir: Path = RAW_ROOT,
     selected: str = "all",
+    include_v2_1: bool | None = None,
     reference_fn: Callable[[Path, Path], tuple[GoodnessOfFitData, SavingsData]] | None = None,
 ) -> SuiteReport:
-    """Execute selected Evals 1–6 against ``adapter`` and return a structured report."""
+    """Execute selected Evals 1–8 against ``adapter`` and return a structured report."""
     active_adapter = adapter if adapter is not None else load_live_pipeline_adapter()
+    run_v2_1 = (adapter is None) if include_v2_1 is None else include_v2_1
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
 
@@ -606,6 +613,12 @@ def run_eval_suite(
             results.append(_run_v2_partial_ux(active_adapter, cache_dir))
         if selected == "v2_nre":
             results.append(_run_v2_nre(active_adapter, cache_dir, report_queue))
+        if selected == "v2_1_hourly_zero":
+            results.append(
+                run_eval7_hourly_and_zero_dropout(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
+        if selected == "v2_1_bilingual_bundle":
+            results.append(run_eval8_dual_fuel_bilingual_bundle(cache_dir=cache_dir))
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):
@@ -615,6 +628,11 @@ def run_eval_suite(
         assert partial_res is not None and nre_res is not None
         results.append(partial_res)
         results.append(nre_res)
+        if run_v2_1:
+            results.append(
+                run_eval7_hourly_and_zero_dropout(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
+            results.append(run_eval8_dual_fuel_bilingual_bundle(cache_dir=cache_dir))
 
     passed = bool(results) and all(r.passed for r in results)
     return SuiteReport(passed=passed, results=tuple(results), grounding_audits=audits)
@@ -622,15 +640,26 @@ def run_eval_suite(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run V1 & V2 real-data eval suite (Evals 1–6)."
+        description="Run V1, V2 & V2.1 real-data eval suite (Evals 1–8)."
     )
     parser.add_argument(
         "--eval",
         dest="selected",
-        choices=("all", "syracuse", "bdg2", "parity", "grounding", "v2_partial_ux", "v2_nre"),
+        choices=(
+            "all",
+            "syracuse",
+            "bdg2",
+            "parity",
+            "grounding",
+            "v2_partial_ux",
+            "v2_nre",
+            "v2_1_hourly_zero",
+            "v2_1_bilingual_bundle",
+        ),
         default="all",
     )
     parser.add_argument("--cache-dir", type=Path, default=CACHE_ROOT)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_ROOT)
     parser.add_argument("--output", type=Path, default=OUTPUTS_ROOT / "latest_eval.json")
     return parser.parse_args(argv)
 
@@ -638,7 +667,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
-        report = run_eval_suite(cache_dir=args.cache_dir, selected=args.selected)
+        report = run_eval_suite(
+            cache_dir=args.cache_dir,
+            raw_dir=args.raw_dir,
+            selected=args.selected,
+        )
     except PipelineNotAvailableError as exc:
         print(json.dumps({"passed": False, "error": str(exc)}, indent=2))
         return 2

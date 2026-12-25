@@ -264,7 +264,7 @@ def test_remote_mode_rejects_host_paths_and_traversal(bad_path: str) -> None:
 
 
 def test_local_mode_allows_normal_paths_but_rejects_null_bytes() -> None:
-    reject_host_path_in_remote_mode("/tmp/meter.csv", field_name="file_path", remote_mode=False)
+    reject_host_path_in_remote_mode("/data/meter.csv", field_name="file_path", remote_mode=False)
     with pytest.raises(SecurityValidationError):
         reject_host_path_in_remote_mode("meter.csv\x00", field_name="file_path", remote_mode=False)
     with pytest.raises(SecurityValidationError):
