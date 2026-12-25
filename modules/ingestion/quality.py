@@ -36,6 +36,8 @@ _MAD_SCALE_FACTOR = 0.6745
 _IQR_MULTIPLIER = 1.5
 _FLATLINE_RUN_LENGTH = 3
 _ZERO_RUN_MIN_DAYS = 3
+_COMPANION_DROPOUT_FLOOR_KWH = 1e-4
+_COMPANION_ACTIVE_MEDIAN_MIN_KWH = 0.1
 _COLD_HEATING_THRESHOLD_C = 10.0
 _WARM_SEASON_THRESHOLD_C = 15.0
 _MAX_BILLING_PERIOD_DAYS = 70
@@ -267,7 +269,7 @@ def _detect_zero_dropouts(
     companion_daily: dict[str, dict[date, list[float]]] = {
         name: defaultdict(list) for name in companion_names
     }
-    companion_ever_positive: dict[str, bool] = {name: False for name in companion_names}
+    companion_active_values: dict[str, list[float]] = {name: [] for name in companion_names}
 
     for d, idxs in day_to_indices.items():
         valid_vals: list[float] = []
@@ -283,9 +285,10 @@ def _detect_zero_dropouts(
         for i in idxs:
             for c_name, c_val in rows[i].companion_values:
                 if c_val is not None:
-                    companion_daily[c_name][d].append(float(c_val))
-                    if c_val > 0.0:
-                        companion_ever_positive[c_name] = True
+                    fval = float(c_val)
+                    companion_daily[c_name][d].append(fval)
+                    if fval > _COMPANION_DROPOUT_FLOOR_KWH:
+                        companion_active_values[c_name].append(fval)
 
     active_dates.sort()
     weather_daily = _build_daily_weather_map(weather_series)
@@ -323,23 +326,31 @@ def _detect_zero_dropouts(
     for span_start, span_end, run_dates in candidate_runs:
         zero_day_count = len(run_dates)
 
-        # (a) Cross-channel baseload check
-        dropped_companions: list[str] = []
+        # (a) Cross-channel baseload check (ADC zero-floor applies to companion channels only)
+        dropped_companions: list[tuple[str, float, float]] = []
         for c_name in companion_names:
-            if not companion_ever_positive[c_name]:
+            active_vals = companion_active_values[c_name]
+            if not active_vals:
+                continue
+            active_median = float(np.median(np.array(active_vals, dtype=np.float64)))
+            if active_median < _COMPANION_ACTIVE_MEDIAN_MIN_KWH:
                 continue
             obs_days = [d for d in run_dates if companion_daily[c_name].get(d)]
             if not obs_days:
                 continue
-            if all(
-                all(val == 0.0 for val in companion_daily[c_name][d]) for d in obs_days
-            ):
-                dropped_companions.append(c_name)
+            span_vals = [val for d in obs_days for val in companion_daily[c_name][d]]
+            if all(val <= _COMPANION_DROPOUT_FLOOR_KWH for val in span_vals):
+                dropped_companions.append((c_name, active_median, max(span_vals)))
 
         if dropped_companions:
+            companion_details = "; ".join(
+                f"{c_name} (active_median={med:.4f} kWh, max={s_max:.6f} kWh)"
+                for c_name, med, s_max in dropped_companions
+            )
             evidence = (
-                f"Cross-channel baseload dropout: companion channel(s) "
-                f"{', '.join(dropped_companions)} also read exact 0.0 across "
+                f"Cross-channel baseload dropout: companion channel(s) {companion_details} "
+                f"remained <= 1e-4 kWh "
+                f"(active_median >= {_COMPANION_ACTIVE_MEDIAN_MIN_KWH:g} kWh) across "
                 f"{span_start.isoformat()} to {span_end.isoformat()} ({zero_day_count} days)."
             )
             spans.append(
