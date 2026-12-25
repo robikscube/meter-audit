@@ -1,0 +1,1336 @@
+{
+  "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily",
+        "hourly"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "LocationQuery": {
+      "additionalProperties": false,
+      "description": "Geographic lookup input: either (latitude, longitude) or postal_code.",
+      "properties": {
+        "country_code": {
+          "default": "US",
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Country Code",
+          "type": "string"
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 90.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latitude"
+        },
+        "longitude": {
+          "anyOf": [
+            {
+              "ge": -180.0,
+              "le": 180.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Longitude"
+        },
+        "postal_code": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postal Code"
+        }
+      },
+      "title": "LocationQuery",
+      "type": "object"
+    },
+    "ManualNraEntry": {
+      "additionalProperties": false,
+      "description": "Auditable manual Non-Routine Adjustment (NRA) site-event log entry.",
+      "properties": {
+        "category": {
+          "enum": [
+            "occupancy_change",
+            "schedule_change",
+            "equipment_addition",
+            "equipment_removal",
+            "floor_area_change",
+            "weather_anomaly",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Date"
+        },
+        "entry_id": {
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "estimated_impact_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Impact Note"
+        },
+        "event_date": {
+          "format": "date",
+          "title": "Event Date",
+          "type": "string"
+        },
+        "reported_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported By"
+        }
+      },
+      "required": [
+        "entry_id",
+        "event_date",
+        "category",
+        "description"
+      ],
+      "title": "ManualNraEntry",
+      "type": "object"
+    },
+    "MeterPoint": {
+      "additionalProperties": false,
+      "description": "Single meter reading interval.",
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Timestamp"
+        },
+        "is_estimated": {
+          "default": false,
+          "title": "Is Estimated",
+          "type": "boolean"
+        },
+        "is_outlier": {
+          "default": false,
+          "title": "Is Outlier",
+          "type": "boolean"
+        },
+        "peak_kva": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kva"
+        },
+        "peak_kw": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kw"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "timestamp",
+        "value"
+      ],
+      "title": "MeterPoint",
+      "type": "object"
+    },
+    "MeterSeries": {
+      "additionalProperties": false,
+      "description": "Normalized, timezone-aware meter consumption time series.",
+      "properties": {
+        "audit_trail": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TransformationRecord"
+          },
+          "title": "Audit Trail",
+          "type": "array"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "hhv_factor_kwh_per_unit": {
+          "anyOf": [
+            {
+              "gt": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hhv Factor Kwh Per Unit"
+        },
+        "hhv_region": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hhv Region"
+        },
+        "meter_scope": {
+          "default": "whole_building",
+          "enum": [
+            "whole_building",
+            "submeter"
+          ],
+          "title": "Meter Scope",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MeterPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.2.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "series_id": {
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "source_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnergyUnit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "series_id",
+        "site_id",
+        "fuel_type",
+        "granularity",
+        "unit",
+        "points"
+      ],
+      "title": "MeterSeries",
+      "type": "object"
+    },
+    "ModelType": {
+      "description": "Supported OpenDSM baseline model families.",
+      "enum": [
+        "caltrack_billing",
+        "caltrack_daily",
+        "hourly_non_solar"
+      ],
+      "title": "ModelType",
+      "type": "string"
+    },
+    "ProfileMeterFileInput": {
+      "additionalProperties": false,
+      "description": "Input contract for MCP tool `profile_meter_file`.",
+      "properties": {
+        "column_hints": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Hints"
+        },
+        "companion_value_columns": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Companion Value Columns"
+        },
+        "country_code": {
+          "anyOf": [
+            {
+              "maxLength": 2,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Country Code"
+        },
+        "file_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Path"
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filename"
+        },
+        "fuel_type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FuelType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "inline_content_base64": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inline Content Base64"
+        },
+        "meter_scope": {
+          "default": "whole_building",
+          "enum": [
+            "whole_building",
+            "submeter"
+          ],
+          "title": "Meter Scope",
+          "type": "string"
+        },
+        "region_code": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Code"
+        },
+        "weather_series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeatherSeries"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ProfileMeterFileInput",
+      "type": "object"
+    },
+    "TariffSchedule": {
+      "additionalProperties": false,
+      "description": "URDB-aligned electricity tariff with TOU rates and demand charges.",
+      "properties": {
+        "carbon_levy_per_unit": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Carbon Levy Per Unit",
+          "type": "number"
+        },
+        "carbon_levy_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnergyUnit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "country_code": {
+          "anyOf": [
+            {
+              "maxLength": 2,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Country Code"
+        },
+        "currency": {
+          "default": "USD",
+          "enum": [
+            "USD",
+            "CAD"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "demand_unit": {
+          "default": "kw",
+          "enum": [
+            "kw",
+            "kva"
+          ],
+          "title": "Demand Unit",
+          "type": "string"
+        },
+        "fixed_monthly_charge": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Fixed Monthly Charge",
+          "type": "number"
+        },
+        "flat_demand_rate_per_kva": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Flat Demand Rate Per Kva",
+          "type": "number"
+        },
+        "flat_demand_rate_per_kw": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Flat Demand Rate Per Kw",
+          "type": "number"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "power_factor_default": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Power Factor Default"
+        },
+        "province_or_state": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Province Or State"
+        },
+        "rate_class": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate Class"
+        },
+        "schema_version": {
+          "default": "2.2.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "default": "custom",
+          "enum": [
+            "custom",
+            "openei_urdb",
+            "canadian_provincial_template"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tariff_id": {
+          "minLength": 1,
+          "title": "Tariff Id",
+          "type": "string"
+        },
+        "tou_periods": {
+          "items": {
+            "$ref": "#/$defs/TouPeriodRate"
+          },
+          "minItems": 1,
+          "title": "Tou Periods",
+          "type": "array"
+        },
+        "urdb_label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Urdb Label"
+        },
+        "utility_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Name"
+        }
+      },
+      "required": [
+        "tariff_id",
+        "name",
+        "tou_periods"
+      ],
+      "title": "TariffSchedule",
+      "type": "object"
+    },
+    "TouPeriodRate": {
+      "additionalProperties": false,
+      "description": "Single Time-of-Use (TOU) energy and optional demand charge rate period.",
+      "properties": {
+        "demand_rate_per_kva": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Demand Rate Per Kva",
+          "type": "number"
+        },
+        "demand_rate_per_kw": {
+          "default": 0.0,
+          "ge": 0.0,
+          "title": "Demand Rate Per Kw",
+          "type": "number"
+        },
+        "energy_share_weight": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Share Weight"
+        },
+        "months": {
+          "default": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Months",
+          "type": "array"
+        },
+        "period_name": {
+          "enum": [
+            "off_peak",
+            "mid_peak",
+            "on_peak",
+            "super_off_peak"
+          ],
+          "title": "Period Name",
+          "type": "string"
+        },
+        "rate_per_kwh": {
+          "ge": 0.0,
+          "title": "Rate Per Kwh",
+          "type": "number"
+        },
+        "weekday_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekday Hours",
+          "type": "array"
+        },
+        "weekend_hours": {
+          "default": [],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Weekend Hours",
+          "type": "array"
+        }
+      },
+      "required": [
+        "period_name",
+        "rate_per_kwh"
+      ],
+      "title": "TouPeriodRate",
+      "type": "object"
+    },
+    "TransformationRecord": {
+      "additionalProperties": false,
+      "description": "Immutable audit-trail entry documenting an ingestion normalization step.",
+      "properties": {
+        "affected_rows": {
+          "default": 0,
+          "ge": 0,
+          "title": "Affected Rows",
+          "type": "integer"
+        },
+        "conversion_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversion Factor"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "step": {
+          "minLength": 1,
+          "title": "Step",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        }
+      },
+      "required": [
+        "step",
+        "description"
+      ],
+      "title": "TransformationRecord",
+      "type": "object"
+    },
+    "WeatherPoint": {
+      "additionalProperties": false,
+      "description": "Single outdoor air temperature observation in degrees Celsius.\n\nTemperature bounds [-90, 70] \u00b0C automatically reject fill sentinels such as NASA POWER -999.",
+      "properties": {
+        "temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Temperature C"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "temperature_c"
+      ],
+      "title": "WeatherPoint",
+      "type": "object"
+    },
+    "WeatherSeries": {
+      "additionalProperties": false,
+      "description": "Aligned historical outdoor air temperature series in degrees Celsius.",
+      "properties": {
+        "end_date": {
+          "format": "date",
+          "title": "End Date",
+          "type": "string"
+        },
+        "expected_interval_count": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Interval Count"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "is_tmy": {
+          "default": false,
+          "title": "Is Tmy",
+          "type": "boolean"
+        },
+        "missing_temperature_count": {
+          "ge": 0,
+          "title": "Missing Temperature Count",
+          "type": "integer"
+        },
+        "missing_temperature_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Temperature Pct",
+          "type": "number"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/WeatherPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.2.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "start_date": {
+          "format": "date",
+          "title": "Start Date",
+          "type": "string"
+        },
+        "station": {
+          "$ref": "#/$defs/WeatherStationMetadata"
+        },
+        "timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "const": "degC",
+          "default": "degC",
+          "title": "Unit",
+          "type": "string"
+        },
+        "weather_series_id": {
+          "minLength": 1,
+          "title": "Weather Series Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "weather_series_id",
+        "granularity",
+        "station",
+        "start_date",
+        "end_date",
+        "points",
+        "missing_temperature_count",
+        "missing_temperature_pct"
+      ],
+      "title": "WeatherSeries",
+      "type": "object"
+    },
+    "WeatherStationMetadata": {
+      "additionalProperties": false,
+      "description": "Provenance metadata for the weather data provider or station.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
+        "elevation_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elevation M"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "latitude": {
+          "ge": -90.0,
+          "le": 90.0,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "ge": -180.0,
+          "le": 180.0,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "provider": {
+          "enum": [
+            "nasa_power",
+            "eeweather_noaa",
+            "noaa_ncei",
+            "eccc_geomet",
+            "meteostat",
+            "pvgis_tmy",
+            "tmy3_local"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "station_id": {
+          "minLength": 1,
+          "title": "Station Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "station_id",
+        "latitude",
+        "longitude",
+        "attribution"
+      ],
+      "title": "WeatherStationMetadata",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for V2.2 composite MCP tool `compare_retrofit_periods`.",
+  "properties": {
+    "alignment_mode": {
+      "default": "calendar_month_day",
+      "enum": [
+        "calendar_month_day",
+        "elapsed_day"
+      ],
+      "title": "Alignment Mode",
+      "type": "string"
+    },
+    "baseline_peak_kva": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Peak Kva"
+    },
+    "baseline_peak_kw": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Peak Kw"
+    },
+    "check_cold_climate_slope_break": {
+      "default": false,
+      "title": "Check Cold Climate Slope Break",
+      "type": "boolean"
+    },
+    "co2_factor_kg_per_kwh": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Co2 Factor Kg Per Kwh"
+    },
+    "emission_factor_basis": {
+      "default": "average",
+      "enum": [
+        "average",
+        "marginal"
+      ],
+      "title": "Emission Factor Basis",
+      "type": "string"
+    },
+    "emission_region_code": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emission Region Code"
+    },
+    "enable_station_matching": {
+      "default": false,
+      "title": "Enable Station Matching",
+      "type": "boolean"
+    },
+    "location": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocationQuery"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "manual_nra_entries": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ManualNraEntry"
+      },
+      "title": "Manual Nra Entries",
+      "type": "array"
+    },
+    "model_type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelType"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "nre_method": {
+      "default": "pelt_l2",
+      "enum": [
+        "pelt_l2",
+        "pelt_l1",
+        "pelt_rbf"
+      ],
+      "title": "Nre Method",
+      "type": "string"
+    },
+    "nre_penalty_multiplier": {
+      "default": 3.0,
+      "gt": 0.0,
+      "title": "Nre Penalty Multiplier",
+      "type": "number"
+    },
+    "post_meter_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeterSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "post_profile_input": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileMeterFileInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "post_weather_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeatherSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pre_meter_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeterSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pre_profile_input": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileMeterFileInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pre_weather_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeatherSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "rate_per_kwh": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rate Per Kwh"
+    },
+    "reporting_peak_kva": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reporting Peak Kva"
+    },
+    "reporting_peak_kw": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reporting Peak Kw"
+    },
+    "run_nre_detection": {
+      "default": false,
+      "title": "Run Nre Detection",
+      "type": "boolean"
+    },
+    "site_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Site Id"
+    },
+    "tariff_schedule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TariffSchedule"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "title": "CompareRetrofitPeriodsInput",
+  "type": "object"
+}

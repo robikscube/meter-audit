@@ -13,6 +13,8 @@
           "enum": [
             "actual_vs_counterfactual",
             "exploratory_raw_trend",
+            "exploratory_pre_post_comparison",
+            "energy_vs_temperature_scatter",
             "nre_residuals"
           ],
           "title": "Chart Type",
@@ -544,11 +546,12 @@
           "title": "Peak Kw Column"
         },
         "schema_version": {
-          "default": "2.1.0",
+          "default": "2.2.0",
           "enum": [
             "1.0.0",
             "2.0.0",
-            "2.1.0"
+            "2.1.0",
+            "2.2.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -648,11 +651,12 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.1.0",
+          "default": "2.2.0",
           "enum": [
             "1.0.0",
             "2.0.0",
-            "2.1.0"
+            "2.1.0",
+            "2.2.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -697,6 +701,122 @@
         "points"
       ],
       "title": "MeterSeries",
+      "type": "object"
+    },
+    "PeriodWeatherSummary": {
+      "additionalProperties": false,
+      "description": "Deterministic outdoor temperature & degree-day (18 \u00b0C) summary for a single period.",
+      "properties": {
+        "cdd_18c": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cdd 18C"
+        },
+        "coverage_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Coverage Pct",
+          "type": "number"
+        },
+        "expected_intervals": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Intervals"
+        },
+        "hdd_18c": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hdd 18C"
+        },
+        "max_temp_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Temp C"
+        },
+        "mean_temp_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Temp C"
+        },
+        "min_temp_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Temp C"
+        },
+        "observed_intervals": {
+          "ge": 0,
+          "title": "Observed Intervals",
+          "type": "integer"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "observed_intervals",
+        "coverage_pct"
+      ],
+      "title": "PeriodWeatherSummary",
       "type": "object"
     },
     "TransformationRecord": {
@@ -765,6 +885,66 @@
       "title": "TransformationRecord",
       "type": "object"
     },
+    "WeatherComparisonSummary": {
+      "additionalProperties": false,
+      "description": "Pre-vs-Post weather severity comparison (deltas are post - pre; zero kWh math).",
+      "properties": {
+        "cdd_18c_delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cdd 18C Delta"
+        },
+        "hdd_18c_delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hdd 18C Delta"
+        },
+        "mean_temp_delta_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Temp Delta C"
+        },
+        "post": {
+          "$ref": "#/$defs/PeriodWeatherSummary"
+        },
+        "pre": {
+          "$ref": "#/$defs/PeriodWeatherSummary"
+        },
+        "summary_note": {
+          "minLength": 1,
+          "title": "Summary Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pre",
+        "post",
+        "summary_note"
+      ],
+      "title": "WeatherComparisonSummary",
+      "type": "object"
+    },
     "ZeroDropoutSpan": {
       "additionalProperties": false,
       "description": "Contiguous zero-consumption span with deterministic dropout classification.",
@@ -818,6 +998,15 @@
   "additionalProperties": false,
   "description": "Structurally separate non-audit trend payload for insufficient baseline data.\n\nContains ONLY raw observed consumption, outdoor air temperature, missing-month\nbands, date gaps, and remediation guidance. Contains ZERO savings, counterfactual,\ncost, carbon, or baseline regression fields (enforced by ``extra='forbid'``).",
   "properties": {
+    "alignment_mode": {
+      "default": "calendar_month_day",
+      "enum": [
+        "calendar_month_day",
+        "elapsed_day"
+      ],
+      "title": "Alignment Mode",
+      "type": "string"
+    },
     "audit_status": {
       "const": "NOT_AUDIT_READY",
       "default": "NOT_AUDIT_READY",
@@ -834,6 +1023,19 @@
         }
       ],
       "default": null
+    },
+    "comparison_disclaimer": {
+      "anyOf": [
+        {
+          "const": "UNNORMALIZED RAW COMPARISON \u2014 WEATHER NOT ADJUSTED; NOT VERIFIED SAVINGS",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Comparison Disclaimer"
     },
     "date_gaps": {
       "default": [],
@@ -872,6 +1074,73 @@
       "title": "Payload Id",
       "type": "string"
     },
+    "post_date_gaps": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DateGap"
+      },
+      "title": "Post Date Gaps",
+      "type": "array"
+    },
+    "post_meter_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeterProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "post_missing_month_bands": {
+      "default": [],
+      "items": {
+        "maxLength": 7,
+        "minLength": 7,
+        "type": "string"
+      },
+      "title": "Post Missing Month Bands",
+      "type": "array"
+    },
+    "post_raw_points": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExploratoryDataPoint"
+      },
+      "title": "Post Raw Points",
+      "type": "array"
+    },
+    "post_weather_summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PeriodWeatherSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "post_zero_dropout_spans": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ZeroDropoutSpan"
+      },
+      "title": "Post Zero Dropout Spans",
+      "type": "array"
+    },
+    "pre_weather_summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PeriodWeatherSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "raw_points": {
       "items": {
         "$ref": "#/$defs/ExploratoryDataPoint"
@@ -886,11 +1155,12 @@
       "type": "string"
     },
     "schema_version": {
-      "default": "2.1.0",
+      "default": "2.2.0",
       "enum": [
         "1.0.0",
         "2.0.0",
-        "2.1.0"
+        "2.1.0",
+        "2.2.0"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -905,6 +1175,17 @@
       "default": "NOT AUDIT-READY \u2014 INSUFFICIENT BASELINE DATA",
       "title": "Warning Banner",
       "type": "string"
+    },
+    "weather_comparison": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeatherComparisonSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "zero_dropout_spans": {
       "default": [],

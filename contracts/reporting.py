@@ -9,11 +9,13 @@ from pydantic import Field, StrictBool, model_validator
 from contracts.base import (
     SCHEMA_VERSION,
     AwareDatetime,
+    ComparisonAlignmentMode,
     ContractModel,
     FiniteFloat,
     LocaleCode,
     NonNegativeFloat,
     NonNegativeInt,
+    PositiveInt,
     SchemaVersion,
     Sha256Hex,
     StrictNonEmptyStr,
@@ -26,8 +28,14 @@ from contracts.mv import (
     DualFuelAccountResult,
     GoodnessOfFitResult,
     ManualNraEntry,
+    NreDetectionResult,
     SavingsResult,
     SlopeBreakDiagnostic,
+)
+from contracts.weather import PeriodWeatherSummary, WeatherComparisonSummary
+
+EXPLORATORY_COMPARISON_DISCLAIMER = (
+    "UNNORMALIZED RAW COMPARISON — WEATHER NOT ADJUSTED; NOT VERIFIED SAVINGS"
 )
 
 
@@ -88,10 +96,43 @@ class GroundedMetricClaim(ContractModel):
 class ChartArtifact(ContractModel):
     """Deterministic chart asset referenced by the executive or exploratory report."""
 
-    chart_type: Literal["actual_vs_counterfactual", "exploratory_raw_trend", "nre_residuals"]
+    chart_type: Literal[
+        "actual_vs_counterfactual",
+        "exploratory_raw_trend",
+        "exploratory_pre_post_comparison",
+        "energy_vs_temperature_scatter",
+        "nre_residuals",
+    ]
     file_path: StrictNonEmptyStr
     mime_type: Literal["image/png", "image/svg+xml"]
     caption: StrictNonEmptyStr
+
+
+class EnergyTempPoint(ContractModel):
+    """Single Energy-vs-Temperature scatter observation for Pre or Post comparison."""
+
+    period: Literal["pre", "post"]
+    timestamp: AwareDatetime
+    observed_value: NonNegativeFloat | None
+    temperature_c: TemperatureC | None = None
+    counterfactual_value: FiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def _validate_period_counterfactual(self) -> EnergyTempPoint:
+        if self.period == "pre" and self.counterfactual_value is not None:
+            raise ValueError("counterfactual_value must be None when period is 'pre'.")
+        return self
+
+
+class CalendarAlignedPoint(ContractModel):
+    """Single Pre-vs-Post aligned comparison point keyed by calendar month-day or elapsed day."""
+
+    alignment_key: StrictNonEmptyStr
+    pre_observed_value: NonNegativeFloat | None = None
+    post_observed_value: NonNegativeFloat | None = None
+    post_counterfactual_value: FiniteFloat | None = None
+    pre_temperature_c: TemperatureC | None = None
+    post_temperature_c: TemperatureC | None = None
 
 
 class ExploratoryDataPoint(ContractModel):
@@ -125,6 +166,18 @@ class ExploratoryTrendPayload(ContractModel):
     missing_month_bands: tuple[YearMonthStr, ...] = ()
     date_gaps: tuple[DateGap, ...] = ()
     zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = ()
+    post_meter_profile: MeterProfile | None = None
+    post_raw_points: tuple[ExploratoryDataPoint, ...] = ()
+    post_missing_month_bands: tuple[YearMonthStr, ...] = ()
+    post_date_gaps: tuple[DateGap, ...] = ()
+    post_zero_dropout_spans: tuple[ZeroDropoutSpan, ...] = ()
+    pre_weather_summary: PeriodWeatherSummary | None = None
+    post_weather_summary: PeriodWeatherSummary | None = None
+    weather_comparison: WeatherComparisonSummary | None = None
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day"
+    comparison_disclaimer: (
+        Literal["UNNORMALIZED RAW COMPARISON — WEATHER NOT ADJUSTED; NOT VERIFIED SAVINGS"] | None
+    ) = None
     remediation_summary: StrictNonEmptyStr
     chart: ChartArtifact | None = None
 
@@ -155,9 +208,81 @@ class ExploratoryTrendPayload(ContractModel):
                     "date_gaps must be strictly sorted and non-overlapping "
                     f"(gap starting {curr_gap.gap_start} overlaps/precedes {prev_gap.gap_end})."
                 )
-        if self.chart is not None and self.chart.chart_type != "exploratory_raw_trend":
+        has_post = self.post_meter_profile is not None or len(self.post_raw_points) > 0
+        if has_post and self.comparison_disclaimer != EXPLORATORY_COMPARISON_DISCLAIMER:
             raise ValueError(
-                "ExploratoryTrendPayload.chart.chart_type must be 'exploratory_raw_trend'."
+                "comparison_disclaimer must be set to "
+                f"'{EXPLORATORY_COMPARISON_DISCLAIMER}' when post data is populated."
+            )
+        if self.post_raw_points:
+            validate_strictly_increasing_timestamps(
+                [pt.timestamp for pt in self.post_raw_points],
+                label="ExploratoryTrendPayload.post_raw_points",
+            )
+        for idx in range(1, len(self.post_missing_month_bands)):
+            prev_pm = self.post_missing_month_bands[idx - 1]
+            curr_pm = self.post_missing_month_bands[idx]
+            if curr_pm <= prev_pm:
+                raise ValueError(
+                    "post_missing_month_bands must be strictly sorted and unique "
+                    f"(found '{curr_pm}' after '{prev_pm}')."
+                )
+        for idx in range(1, len(self.post_date_gaps)):
+            prev_pgap = self.post_date_gaps[idx - 1]
+            curr_pgap = self.post_date_gaps[idx]
+            if curr_pgap.gap_start <= prev_pgap.gap_end:
+                raise ValueError(
+                    "post_date_gaps must be strictly sorted and non-overlapping "
+                    f"(gap starting {curr_pgap.gap_start} overlaps/precedes {prev_pgap.gap_end})."
+                )
+        if self.chart is not None and self.chart.chart_type not in {
+            "exploratory_raw_trend",
+            "exploratory_pre_post_comparison",
+        }:
+            raise ValueError(
+                "ExploratoryTrendPayload.chart.chart_type must be 'exploratory_raw_trend' "
+                "or 'exploratory_pre_post_comparison'."
+            )
+        return self
+
+
+class AuditComparisonPayload(ContractModel):
+    """Audit-ready Pre-vs-Post retrofit comparison payload backed by verified OpenDSM output."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    comparison_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    generated_at: AwareDatetime
+    audit_status: Literal["AUDIT_READY"] = "AUDIT_READY"
+    baseline_profile: MeterProfile
+    reporting_profile: MeterProfile
+    pre_weather_summary: PeriodWeatherSummary
+    post_weather_summary: PeriodWeatherSummary
+    weather_comparison: WeatherComparisonSummary
+    goodness_of_fit: GoodnessOfFitResult
+    savings: SavingsResult
+    nre_result: NreDetectionResult | None = None
+    dual_fuel_summary: DualFuelAccountResult | None = None
+    reporting_span_days: PositiveInt
+    is_partial_reporting_period: StrictBool
+    partial_reporting_note: StrictNonEmptyStr | None = None
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day"
+    energy_vs_temp_points: tuple[EnergyTempPoint, ...] = ()
+    calendar_aligned_series: tuple[CalendarAlignedPoint, ...] = ()
+
+    @model_validator(mode="after")
+    def _validate_comparison(self) -> AuditComparisonPayload:
+        if not self.baseline_profile.sufficiency.passed:
+            raise ValueError(
+                "AuditComparisonPayload requires baseline_profile.sufficiency.passed to be True."
+            )
+        if self.goodness_of_fit.baseline_model_id != self.savings.baseline_model_id:
+            raise ValueError(
+                "goodness_of_fit.baseline_model_id must match savings.baseline_model_id."
+            )
+        if self.is_partial_reporting_period and self.partial_reporting_note is None:
+            raise ValueError(
+                "partial_reporting_note is required when is_partial_reporting_period is True."
             )
         return self
 

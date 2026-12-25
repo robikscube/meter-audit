@@ -19,6 +19,7 @@ from contracts.mv import (
     SlopeBreakDiagnostic,
 )
 from contracts.reporting import (
+    AuditComparisonPayload,
     AuditEvidenceManifest,
     ComplianceChecklistItem,
     ExecutiveReportPayload,
@@ -29,10 +30,13 @@ from contracts.tariffs import GridEmissionFactor, TariffSchedule
 from contracts.tools import (
     BuildAuditEvidenceBundleInput,
     BuildAuditEvidenceBundleOutput,
+    BuildExploratoryTrendInput,
     CalculateDualFuelSavingsInput,
     CalculateDualFuelSavingsOutput,
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    CompareRetrofitPeriodsInput,
+    CompareRetrofitPeriodsOutput,
     DetectNreInput,
     DetectNreOutput,
     EvaluateFitInput,
@@ -46,7 +50,7 @@ from contracts.tools import (
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
 )
-from contracts.weather import WeatherSeries
+from contracts.weather import PeriodWeatherSummary, WeatherComparisonSummary, WeatherSeries
 
 SCHEMA_DIR: Final[Path] = Path(__file__).resolve().parent / "schemas"
 
@@ -86,6 +90,12 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "export_retscreen_handoff_output": ExportRetscreenHandoffOutput,
     "build_audit_evidence_bundle_input": BuildAuditEvidenceBundleInput,
     "build_audit_evidence_bundle_output": BuildAuditEvidenceBundleOutput,
+    "period_weather_summary": PeriodWeatherSummary,
+    "weather_comparison_summary": WeatherComparisonSummary,
+    "audit_comparison_payload": AuditComparisonPayload,
+    "build_exploratory_trend_input": BuildExploratoryTrendInput,
+    "compare_retrofit_periods_input": CompareRetrofitPeriodsInput,
+    "compare_retrofit_periods_output": CompareRetrofitPeriodsOutput,
 }
 
 

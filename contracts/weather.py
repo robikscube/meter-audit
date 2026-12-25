@@ -115,3 +115,80 @@ class WeatherSeries(ContractModel):
                 f"computed missing percentage ({expected_pct:.4f})."
             )
         return self
+
+
+class PeriodWeatherSummary(ContractModel):
+    """Deterministic outdoor temperature & degree-day (18 °C) summary for a single period."""
+
+    period_start: StrictDate
+    period_end: StrictDate
+    observed_intervals: NonNegativeInt
+    expected_intervals: PositiveInt | None = None
+    coverage_pct: PercentageFloat
+    mean_temp_c: TemperatureC | None = None
+    min_temp_c: TemperatureC | None = None
+    max_temp_c: TemperatureC | None = None
+    hdd_18c: NonNegativeFloat | None = None
+    cdd_18c: NonNegativeFloat | None = None
+
+    @model_validator(mode="after")
+    def _validate_summary(self) -> PeriodWeatherSummary:
+        if self.period_end < self.period_start:
+            raise ValueError("period_end must be greater than or equal to period_start.")
+        if (
+            self.min_temp_c is not None
+            and self.max_temp_c is not None
+            and self.min_temp_c > self.max_temp_c
+        ):
+            raise ValueError(
+                f"min_temp_c ({self.min_temp_c}) must be <= max_temp_c ({self.max_temp_c})."
+            )
+        if (
+            self.min_temp_c is not None
+            and self.mean_temp_c is not None
+            and self.mean_temp_c < self.min_temp_c
+        ):
+            raise ValueError(
+                f"mean_temp_c ({self.mean_temp_c}) must be >= min_temp_c ({self.min_temp_c})."
+            )
+        if (
+            self.mean_temp_c is not None
+            and self.max_temp_c is not None
+            and self.mean_temp_c > self.max_temp_c
+        ):
+            raise ValueError(
+                f"mean_temp_c ({self.mean_temp_c}) must be <= max_temp_c ({self.max_temp_c})."
+            )
+        return self
+
+
+class WeatherComparisonSummary(ContractModel):
+    """Pre-vs-Post weather severity comparison (deltas are post - pre; zero kWh math)."""
+
+    pre: PeriodWeatherSummary
+    post: PeriodWeatherSummary
+    mean_temp_delta_c: FiniteFloat | None = None
+    hdd_18c_delta: FiniteFloat | None = None
+    cdd_18c_delta: FiniteFloat | None = None
+    summary_note: StrictNonEmptyStr
+
+    @model_validator(mode="after")
+    def _validate_deltas(self) -> WeatherComparisonSummary:
+        checks = (
+            (
+                "mean_temp_delta_c",
+                self.pre.mean_temp_c,
+                self.post.mean_temp_c,
+                self.mean_temp_delta_c,
+            ),
+            ("hdd_18c_delta", self.pre.hdd_18c, self.post.hdd_18c, self.hdd_18c_delta),
+            ("cdd_18c_delta", self.pre.cdd_18c, self.post.cdd_18c, self.cdd_18c_delta),
+        )
+        for field_name, pre_val, post_val, delta in checks:
+            if delta is not None and pre_val is not None and post_val is not None:
+                expected = post_val - pre_val
+                if abs(expected - delta) > 1e-3:
+                    raise ValueError(
+                        f"{field_name} ({delta}) must equal post - pre ({expected:.6f})."
+                    )
+        return self

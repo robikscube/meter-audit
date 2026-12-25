@@ -46,8 +46,8 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_bumped_to_v2() -> None:
-    assert SCHEMA_VERSION == "2.1.0"
-    assert make_meter_series().schema_version == "2.1.0"
+    assert SCHEMA_VERSION == "2.2.0"
+    assert make_meter_series().schema_version == "2.2.0"
 
 
 def test_v1_payloads_remain_valid_without_v2_fields() -> None:
@@ -327,4 +327,4 @@ def test_tariff_emission_weather_and_savings_v2_fields() -> None:
         SavingsResult.model_validate({**v2_sav.model_dump(), "co2_factor_kg_per_kwh": 0.40})
 
     # Sanity-check ExecutiveReportPayload still validates with V2+ schemas
-    assert make_goodness_of_fit().schema_version == "2.1.0"
+    assert make_goodness_of_fit().schema_version == "2.2.0"

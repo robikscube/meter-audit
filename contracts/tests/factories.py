@@ -6,15 +6,18 @@ from datetime import UTC, date, datetime
 
 from contracts import (
     AshraeG14Thresholds,
+    AuditComparisonPayload,
     AuditEvidenceFileHash,
     AuditEvidenceManifest,
     BaselineModelArtifact,
+    CalendarAlignedPoint,
     ChartArtifact,
     ComplianceChecklistItem,
     DataSufficiencyReport,
     DataSufficiencyStatus,
     DateGap,
     DualFuelAccountResult,
+    EnergyTempPoint,
     EnergyUnit,
     ExecutiveReportPayload,
     ExploratoryDataPoint,
@@ -33,12 +36,14 @@ from contracts import (
     MonthlyComparisonRow,
     NreChangePoint,
     NreDetectionResult,
+    PeriodWeatherSummary,
     ReportBrandingConfig,
     SavingsResult,
     SlopeBreakDiagnostic,
     TariffSchedule,
     TouPeriodRate,
     TransformationRecord,
+    WeatherComparisonSummary,
     WeatherPoint,
     WeatherSeries,
     WeatherStationMetadata,
@@ -565,4 +570,115 @@ def make_audit_evidence_manifest() -> AuditEvidenceManifest:
             ),
         ),
         manifest_sha256=manifest_hash,
+    )
+
+
+def make_period_weather_summary(
+    *,
+    period_start: date = date(2023, 1, 1),
+    period_end: date = date(2023, 12, 31),
+    mean_temp_c: float | None = 10.0,
+    min_temp_c: float | None = -12.0,
+    max_temp_c: float | None = 31.0,
+    hdd_18c: float | None = 3200.0,
+    cdd_18c: float | None = 280.0,
+) -> PeriodWeatherSummary:
+    return PeriodWeatherSummary(
+        period_start=period_start,
+        period_end=period_end,
+        observed_intervals=365,
+        expected_intervals=365,
+        coverage_pct=100.0,
+        mean_temp_c=mean_temp_c,
+        min_temp_c=min_temp_c,
+        max_temp_c=max_temp_c,
+        hdd_18c=hdd_18c,
+        cdd_18c=cdd_18c,
+    )
+
+
+def make_weather_comparison_summary() -> WeatherComparisonSummary:
+    pre = make_period_weather_summary(
+        period_start=date(2023, 1, 1),
+        period_end=date(2023, 12, 31),
+        mean_temp_c=10.0,
+        min_temp_c=-12.0,
+        max_temp_c=31.0,
+        hdd_18c=3200.0,
+        cdd_18c=280.0,
+    )
+    post = make_period_weather_summary(
+        period_start=date(2024, 1, 1),
+        period_end=date(2024, 12, 31),
+        mean_temp_c=11.5,
+        min_temp_c=-9.0,
+        max_temp_c=32.5,
+        hdd_18c=2900.0,
+        cdd_18c=340.0,
+    )
+    return WeatherComparisonSummary(
+        pre=pre,
+        post=post,
+        mean_temp_delta_c=1.5,
+        hdd_18c_delta=-300.0,
+        cdd_18c_delta=60.0,
+        summary_note="Post period was 1.5 C warmer on average with 300 fewer HDD18.",
+    )
+
+
+def make_audit_comparison_payload(
+    *,
+    is_partial_reporting_period: bool = False,
+    partial_reporting_note: str | None = None,
+) -> AuditComparisonPayload:
+    weather_cmp = make_weather_comparison_summary()
+    return AuditComparisonPayload(
+        comparison_id="cmp-001",
+        site_id="site-syr-01",
+        generated_at=datetime(2025, 3, 15, 12, 0, tzinfo=UTC),
+        baseline_profile=make_meter_profile(),
+        reporting_profile=make_meter_profile(),
+        pre_weather_summary=weather_cmp.pre,
+        post_weather_summary=weather_cmp.post,
+        weather_comparison=weather_cmp,
+        goodness_of_fit=make_goodness_of_fit(),
+        savings=make_savings_result(),
+        nre_result=make_nre_detection_result(),
+        reporting_span_days=182 if is_partial_reporting_period else 365,
+        is_partial_reporting_period=is_partial_reporting_period,
+        partial_reporting_note=(
+            partial_reporting_note
+            if partial_reporting_note is not None
+            else (
+                "Partial 6-month IPMVP Option C reporting period; not annualized."
+                if is_partial_reporting_period
+                else None
+            )
+        ),
+        alignment_mode="calendar_month_day",
+        energy_vs_temp_points=(
+            EnergyTempPoint(
+                period="pre",
+                timestamp=datetime(2023, 1, 15, tzinfo=UTC),
+                observed_value=48.0,
+                temperature_c=-3.2,
+            ),
+            EnergyTempPoint(
+                period="post",
+                timestamp=datetime(2024, 1, 15, tzinfo=UTC),
+                observed_value=36.5,
+                temperature_c=-2.0,
+                counterfactual_value=45.0,
+            ),
+        ),
+        calendar_aligned_series=(
+            CalendarAlignedPoint(
+                alignment_key="01-15",
+                pre_observed_value=48.0,
+                post_observed_value=36.5,
+                post_counterfactual_value=45.0,
+                pre_temperature_c=-3.2,
+                post_temperature_c=-2.0,
+            ),
+        ),
     )

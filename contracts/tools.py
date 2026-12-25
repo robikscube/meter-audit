@@ -8,6 +8,7 @@ from pydantic import StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
+    ComparisonAlignmentMode,
     ContractModel,
     CountryCode,
     EmissionFactorBasis,
@@ -37,7 +38,12 @@ from contracts.mv import (
     NreMethod,
     SavingsResult,
 )
-from contracts.reporting import AuditEvidenceManifest, ExecutiveReportPayload
+from contracts.reporting import (
+    AuditComparisonPayload,
+    AuditEvidenceManifest,
+    ExecutiveReportPayload,
+    ExploratoryTrendPayload,
+)
 from contracts.tariffs import TariffSchedule
 from contracts.weather import LocationQuery, WeatherSeries
 
@@ -425,4 +431,148 @@ class BuildAuditEvidenceBundleOutput(ContractModel):
             error_message=self.error_message,
             payload_field="manifest",
         )
+        return self
+
+
+class BuildExploratoryTrendInput(ContractModel):
+    """Input contract for MCP tool `build_exploratory_trend` (single- or dual-period)."""
+
+    payload_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    meter_profile: MeterProfile
+    weather_series: WeatherSeries | None = None
+    post_meter_profile: MeterProfile | None = None
+    post_weather_series: WeatherSeries | None = None
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day"
+
+
+class CompareRetrofitPeriodsInput(ContractModel):
+    """Input contract for V2.2 composite MCP tool `compare_retrofit_periods`."""
+
+    pre_profile_input: ProfileMeterFileInput | None = None
+    post_profile_input: ProfileMeterFileInput | None = None
+    pre_meter_series: MeterSeries | None = None
+    post_meter_series: MeterSeries | None = None
+    site_id: StrictNonEmptyStr | None = None
+    pre_weather_series: WeatherSeries | None = None
+    post_weather_series: WeatherSeries | None = None
+    location: LocationQuery | None = None
+    enable_station_matching: StrictBool = False
+    model_type: ModelType | None = None
+    alignment_mode: ComparisonAlignmentMode = "calendar_month_day"
+    rate_per_kwh: NonNegativeFloat | None = None
+    co2_factor_kg_per_kwh: NonNegativeFloat | None = None
+    tariff_schedule: TariffSchedule | None = None
+    emission_region_code: StrictNonEmptyStr | None = None
+    emission_factor_basis: EmissionFactorBasis = "average"
+    baseline_peak_kw: NonNegativeFloat | None = None
+    reporting_peak_kw: NonNegativeFloat | None = None
+    baseline_peak_kva: NonNegativeFloat | None = None
+    reporting_peak_kva: NonNegativeFloat | None = None
+    manual_nra_entries: tuple[ManualNraEntry, ...] = ()
+    check_cold_climate_slope_break: StrictBool = False
+    run_nre_detection: StrictBool = False
+    nre_method: NreMethod = "pelt_l2"
+    nre_penalty_multiplier: PositiveFloat = 3.0
+
+    @model_validator(mode="after")
+    def _validate_inputs(self) -> CompareRetrofitPeriodsInput:
+        has_pre_profile = self.pre_profile_input is not None
+        has_pre_series = self.pre_meter_series is not None
+        if has_pre_profile == has_pre_series:
+            raise ValueError(
+                "Pre period must be provided via exactly one of pre_profile_input or "
+                "pre_meter_series."
+            )
+        has_post_profile = self.post_profile_input is not None
+        has_post_series = self.post_meter_series is not None
+        if has_post_profile == has_post_series:
+            raise ValueError(
+                "Post period must be provided via exactly one of post_profile_input or "
+                "post_meter_series."
+            )
+        if (
+            self.pre_meter_series is not None
+            and self.post_meter_series is not None
+            and self.pre_meter_series.granularity != self.post_meter_series.granularity
+        ):
+            raise ValueError(
+                f"pre_meter_series granularity ({self.pre_meter_series.granularity}) must match "
+                f"post_meter_series granularity ({self.post_meter_series.granularity})."
+            )
+        if self.model_type is not None and self.pre_meter_series is not None:
+            expected_granularity = MODEL_TYPE_GRANULARITY[self.model_type]
+            if self.pre_meter_series.granularity != expected_granularity:
+                raise ValueError(
+                    f"model_type '{self.model_type}' requires granularity "
+                    f"'{expected_granularity}', got '{self.pre_meter_series.granularity}'."
+                )
+        if self.pre_weather_series is not None and self.pre_weather_series.is_tmy:
+            raise ValueError(
+                "TMY weather series (is_tmy=True) cannot be used as actual pre-period weather "
+                "in compare_retrofit_periods."
+            )
+        if self.post_weather_series is not None and self.post_weather_series.is_tmy:
+            raise ValueError(
+                "TMY weather series (is_tmy=True) cannot be used as actual post-period weather "
+                "in compare_retrofit_periods."
+            )
+        return self
+
+
+class CompareRetrofitPeriodsOutput(ContractModel):
+    """Strict XOR output envelope for V2.2 composite MCP tool `compare_retrofit_periods`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    audit_ready: StrictBool
+    audit_comparison: AuditComparisonPayload | None = None
+    exploratory_trend: ExploratoryTrendPayload | None = None
+    baseline_model: BaselineModelArtifact | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_xor_envelope(self) -> CompareRetrofitPeriodsOutput:
+        if self.status == ToolStatus.OK and self.audit_ready:
+            if self.audit_comparison is None:
+                raise ValueError(
+                    "audit_comparison must be populated when status is 'ok' "
+                    "and audit_ready is True."
+                )
+            if self.exploratory_trend is not None:
+                raise ValueError(
+                    "exploratory_trend must be None when status is 'ok' and audit_ready is True."
+                )
+            if self.error_message is not None:
+                raise ValueError("error_message must be None when status is 'ok'.")
+        elif not self.audit_ready and self.status in {
+            ToolStatus.OK,
+            ToolStatus.INSUFFICIENT_DATA,
+        }:
+            if self.exploratory_trend is None:
+                raise ValueError(
+                    "exploratory_trend must be populated when audit_ready is False "
+                    f"and status is '{self.status}'."
+                )
+            if self.audit_comparison is not None:
+                raise ValueError("audit_comparison must be None when audit_ready is False.")
+            if self.baseline_model is not None:
+                raise ValueError("baseline_model must be None when audit_ready is False.")
+            if self.error_message is not None:
+                raise ValueError(
+                    f"error_message must be None when status is '{self.status}'."
+                )
+        elif self.status in {ToolStatus.ERROR, ToolStatus.VALIDATION_ERROR}:
+            if self.error_message is None:
+                raise ValueError(f"error_message is required when status is '{self.status}'.")
+            if self.audit_comparison is not None:
+                raise ValueError(
+                    f"audit_comparison must be None when status is '{self.status}'."
+                )
+            if self.audit_ready:
+                raise ValueError(
+                    f"audit_ready must be False when status is '{self.status}'."
+                )
+        elif self.status == ToolStatus.INSUFFICIENT_DATA and self.audit_ready:
+            raise ValueError("audit_ready must be False when status is 'insufficient_data'.")
         return self

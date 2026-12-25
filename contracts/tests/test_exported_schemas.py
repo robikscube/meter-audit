@@ -11,10 +11,13 @@ import pytest
 from contracts import (
     BuildAuditEvidenceBundleInput,
     BuildAuditEvidenceBundleOutput,
+    BuildExploratoryTrendInput,
     CalculateDualFuelSavingsInput,
     CalculateDualFuelSavingsOutput,
     CalculateSavingsInput,
     CalculateSavingsOutput,
+    CompareRetrofitPeriodsInput,
+    CompareRetrofitPeriodsOutput,
     DetectNreInput,
     DetectNreOutput,
     EvaluateFitInput,
@@ -33,6 +36,7 @@ from contracts import (
 )
 from contracts.export_schemas import SCHEMA_DIR, SCHEMA_MODELS, render_schema_json
 from contracts.tests.factories import (
+    make_audit_comparison_payload,
     make_audit_evidence_manifest,
     make_baseline_artifact,
     make_compliance_checklist_item,
@@ -41,15 +45,18 @@ from contracts.tests.factories import (
     make_exploratory_trend_payload,
     make_goodness_of_fit,
     make_grid_emission_factor,
+    make_insufficient_sufficiency,
     make_location_query,
     make_manual_nra_entry,
     make_meter_profile,
     make_meter_series,
     make_nre_detection_result,
+    make_period_weather_summary,
     make_report_branding_config,
     make_savings_result,
     make_slope_break_diagnostic,
     make_tariff_schedule,
+    make_weather_comparison_summary,
     make_weather_series,
 )
 
@@ -153,6 +160,28 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         manifest=make_audit_evidence_manifest(),
         bundle_path="exports/bundle-001",
     ),
+    "period_weather_summary": make_period_weather_summary(),
+    "weather_comparison_summary": make_weather_comparison_summary(),
+    "audit_comparison_payload": make_audit_comparison_payload(),
+    "build_exploratory_trend_input": BuildExploratoryTrendInput(
+        payload_id="explore-001",
+        site_id="site-syr-01",
+        meter_profile=make_meter_profile(granularity=Granularity.DAILY).model_copy(
+            update={"sufficiency": make_insufficient_sufficiency()}
+        ),
+        weather_series=make_weather_series(granularity=Granularity.DAILY),
+    ),
+    "compare_retrofit_periods_input": CompareRetrofitPeriodsInput(
+        pre_profile_input=ProfileMeterFileInput(file_path="data/pre.csv"),
+        post_profile_input=ProfileMeterFileInput(file_path="data/post.csv"),
+        site_id="site-syr-01",
+    ),
+    "compare_retrofit_periods_output": CompareRetrofitPeriodsOutput(
+        status=ToolStatus.OK,
+        audit_ready=True,
+        audit_comparison=make_audit_comparison_payload(),
+        baseline_model=make_baseline_artifact(),
+    ),
 }
 
 
@@ -160,7 +189,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 35
+    assert len(SCHEMA_MODELS) == 41
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

@@ -1,0 +1,116 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic outdoor temperature & degree-day (18 \u00b0C) summary for a single period.",
+  "properties": {
+    "cdd_18c": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cdd 18C"
+    },
+    "coverage_pct": {
+      "ge": 0.0,
+      "le": 100.0,
+      "title": "Coverage Pct",
+      "type": "number"
+    },
+    "expected_intervals": {
+      "anyOf": [
+        {
+          "gt": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Intervals"
+    },
+    "hdd_18c": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Hdd 18C"
+    },
+    "max_temp_c": {
+      "anyOf": [
+        {
+          "ge": -90.0,
+          "le": 70.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Temp C"
+    },
+    "mean_temp_c": {
+      "anyOf": [
+        {
+          "ge": -90.0,
+          "le": 70.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mean Temp C"
+    },
+    "min_temp_c": {
+      "anyOf": [
+        {
+          "ge": -90.0,
+          "le": 70.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Temp C"
+    },
+    "observed_intervals": {
+      "ge": 0,
+      "title": "Observed Intervals",
+      "type": "integer"
+    },
+    "period_end": {
+      "format": "date",
+      "title": "Period End",
+      "type": "string"
+    },
+    "period_start": {
+      "format": "date",
+      "title": "Period Start",
+      "type": "string"
+    }
+  },
+  "required": [
+    "period_start",
+    "period_end",
+    "observed_intervals",
+    "coverage_pct"
+  ],
+  "title": "PeriodWeatherSummary",
+  "type": "object"
+}

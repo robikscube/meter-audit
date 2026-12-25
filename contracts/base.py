@@ -13,8 +13,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-SCHEMA_VERSION: Final[Literal["2.1.0"]] = "2.1.0"
-SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0"]
+SCHEMA_VERSION: Final[Literal["2.2.0"]] = "2.2.0"
+SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0", "2.2.0"]
 
 
 def _validate_finite_float(value: object) -> float:
@@ -138,6 +138,7 @@ LocaleCode = Literal["en", "fr"]
 MeterScope = Literal["whole_building", "submeter"]
 EmissionFactorBasis = Literal["average", "marginal"]
 DemandBillingUnit = Literal["kw", "kva"]
+ComparisonAlignmentMode = Literal["calendar_month_day", "elapsed_day"]
 
 AwareDatetime = Annotated[datetime, BeforeValidator(_validate_aware_datetime)]
 StrictDate = Annotated[date, BeforeValidator(_validate_strict_date)]
