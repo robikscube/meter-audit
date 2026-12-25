@@ -34,6 +34,7 @@ from evals.v2_1_evals import (
     run_eval7_hourly_and_zero_dropout,
     run_eval8_dual_fuel_bilingual_bundle,
 )
+from evals.v2_2_evals import run_eval9_pre_post_comparison
 
 
 class SuiteReport(BaseModel):
@@ -579,11 +580,13 @@ def run_eval_suite(
     raw_dir: Path = RAW_ROOT,
     selected: str = "all",
     include_v2_1: bool | None = None,
+    include_v2_2: bool | None = None,
     reference_fn: Callable[[Path, Path], tuple[GoodnessOfFitData, SavingsData]] | None = None,
 ) -> SuiteReport:
-    """Execute selected Evals 1–8 against ``adapter`` and return a structured report."""
+    """Execute selected Evals 1–9 against ``adapter`` and return a structured report."""
     active_adapter = adapter if adapter is not None else load_live_pipeline_adapter()
     run_v2_1 = (adapter is None) if include_v2_1 is None else include_v2_1
+    run_v2_2 = (adapter is None) if include_v2_2 is None else include_v2_2
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
 
@@ -619,6 +622,8 @@ def run_eval_suite(
             )
         if selected == "v2_1_bilingual_bundle":
             results.append(run_eval8_dual_fuel_bilingual_bundle(cache_dir=cache_dir))
+        if selected == "v2_2_comparison":
+            results.append(run_eval9_pre_post_comparison(cache_dir=cache_dir))
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):
@@ -633,6 +638,8 @@ def run_eval_suite(
                 run_eval7_hourly_and_zero_dropout(cache_dir=cache_dir, raw_dir=raw_dir)
             )
             results.append(run_eval8_dual_fuel_bilingual_bundle(cache_dir=cache_dir))
+        if run_v2_2:
+            results.append(run_eval9_pre_post_comparison(cache_dir=cache_dir))
 
     passed = bool(results) and all(r.passed for r in results)
     return SuiteReport(passed=passed, results=tuple(results), grounding_audits=audits)
@@ -640,7 +647,7 @@ def run_eval_suite(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run V1, V2 & V2.1 real-data eval suite (Evals 1–8)."
+        description="Run V1, V2, V2.1 & V2.2 real-data eval suite (Evals 1–9)."
     )
     parser.add_argument(
         "--eval",
@@ -655,6 +662,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "v2_nre",
             "v2_1_hourly_zero",
             "v2_1_bilingual_bundle",
+            "v2_2_comparison",
         ),
         default="all",
     )

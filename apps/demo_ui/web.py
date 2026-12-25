@@ -275,6 +275,7 @@ def _export_pdf_file(
     nre_result: Any,
     locale: LocaleCode,
     branding: ReportBrandingConfig | None,
+    audit_comparison: Any = None,
 ) -> None:
     kwargs: dict[str, Any] = {"nre_result": nre_result}
     accepted = set(inspect.signature(export_executive_pdf).parameters)
@@ -282,6 +283,8 @@ def _export_pdf_file(
         kwargs["locale"] = locale
     if "branding" in accepted:
         kwargs["branding"] = branding
+    if "audit_comparison" in accepted and audit_comparison is not None:
+        kwargs["audit_comparison"] = audit_comparison
     export_executive_pdf(payload, pdf_path, **kwargs)
 
 
@@ -328,6 +331,7 @@ def _render_pdf_from_result(
                 nre_result=result.nre_result,
                 locale=locale,
                 branding=eff_branding,
+                audit_comparison=result.audit_comparison,
             )
             pdf_bytes = pdf_path.read_bytes()
     except GroundingVerificationError as exc:
