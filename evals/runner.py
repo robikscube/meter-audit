@@ -27,6 +27,8 @@ from evals.metrics import (
     evaluate_bdg2_eval2,
     evaluate_parity_eval3,
     evaluate_syracuse_eval1,
+    evaluate_v2_nre_eval6,
+    evaluate_v2_partial_data_ux_eval5,
 )
 
 
@@ -461,6 +463,111 @@ def _run_grounding(
     )
 
 
+def _run_v2_partial_ux(
+    adapter: MV2PipelineAdapter,
+    cache_dir: Path,
+) -> EvalCaseResult:
+    """Eval 5 (V2 Section 8): Verify Syracuse fail-closed + ExploratoryTrendPayload UX."""
+    syr_manifest_path = cache_dir / "syracuse" / "manifest.json"
+    if not syr_manifest_path.exists():
+        return EvalCaseResult(
+            eval_id="eval_5_v2_partial_ux",
+            name="V2 Section 8 Partial-Data & Exploratory UX",
+            passed=False,
+            summary=f"FAIL: Missing prepared Syracuse manifest at {syr_manifest_path}.",
+            failures=("Run `python -m evals.datasets.fetch_syracuse` first.",),
+        )
+
+    syr_manifest = json.loads(syr_manifest_path.read_text(encoding="utf-8"))
+    by_unit: dict[str, dict[str, dict[str, Any]]] = {}
+    for rec in syr_manifest.get("records", []):
+        by_unit.setdefault(rec["unit_id"], {})[rec["period"]] = rec
+
+    checks: list[dict[str, Any]] = []
+    for unit_id, periods in sorted(by_unit.items()):
+        if "before" not in periods:
+            continue
+        pre_daily = Path(str(periods["before"]["daily"]["path"]))
+        pre_start = str(periods["before"]["daily"]["start"])
+        pre_end = str(periods["before"]["daily"]["end"])
+        hints = {"usage": "hvac_kwh"}
+        adapter.profile_meter_file(pre_daily, column_hints=hints)
+        pre_weather = adapter.fetch_weather("43.0392,-76.1351", pre_start, pre_end, "daily")
+        rejected = False
+        try:
+            model = adapter.fit_baseline(
+                pre_daily, pre_weather, pre_start, pre_end, "caltrack_daily"
+            )
+            rejected = not model.data_sufficiency_passed
+        except (ValueError, RuntimeError) as exc:
+            rejected = _is_sufficiency_rejection(str(exc))
+
+        exploratory = adapter.build_exploratory_trend(
+            pre_daily, pre_weather, column_hints=hints
+        )
+        checks.append(
+            {
+                "unit_id": unit_id,
+                "rejected_fail_closed": rejected,
+                "emitted_savings": False,
+                "exploratory": exploratory,
+            }
+        )
+
+    return evaluate_v2_partial_data_ux_eval5(checks)
+
+
+def _run_v2_nre(
+    adapter: MV2PipelineAdapter,
+    cache_dir: Path,
+    report_queue: list[_ReportEntry],
+) -> EvalCaseResult:
+    """Eval 6 (V2 NRE): Verify PELT detects load shift on BDG2 Rat_office_Adele."""
+    manifest_path = cache_dir / "bdg2" / "manifest.json"
+    if not manifest_path.exists():
+        return EvalCaseResult(
+            eval_id="eval_6_v2_nre",
+            name="V2 PELT NRE Change-Point Detection",
+            passed=False,
+            summary=f"FAIL: Missing prepared BDG2 manifest at {manifest_path}.",
+            failures=("Run `python -m evals.datasets.fetch_bdg2` first.",),
+        )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    staged = manifest.get("v2_nre_staging", [])
+    if not staged:
+        return EvalCaseResult(
+            eval_id="eval_6_v2_nre",
+            name="V2 PELT NRE Change-Point Detection",
+            passed=False,
+            summary="FAIL: No v2_nre_staging entries found in BDG2 manifest.",
+            failures=(
+                "Run `python -m evals.datasets.fetch_bdg2 --prep-only` to stage Rat_office_Adele.",
+            ),
+        )
+
+    rec = staged[0]
+    meta = rec["metadata"]
+    bid = str(meta["building_id"])
+    daily_2016 = Path(str(rec["daily_2016"]["path"]))
+    daily_2017 = Path(str(rec["daily_2017"]["path"]))
+    loc = f"{meta['lat']},{meta['lng']}"
+
+    adapter.profile_meter_file(daily_2016)
+    w2016 = adapter.fetch_weather(loc, "2016-01-01", "2016-12-31", "daily")
+    model = adapter.fit_baseline(daily_2016, w2016, "2016-01-01", "2016-12-31", "caltrack_daily")
+    fit = adapter.evaluate_fit(model.baseline_model_id)
+    w2017 = adapter.fetch_weather(loc, "2017-01-01", "2017-12-31", "daily")
+    sav_before = adapter.calculate_savings(model.baseline_model_id, daily_2017, w2017)
+    nre = adapter.detect_nre(model.baseline_model_id, daily_2017, w2017, method="pelt_l2")
+    sav_after = adapter.calculate_savings(model.baseline_model_id, daily_2017, w2017)
+    report = adapter.generate_report(fit, sav_after, metadata={"building_id": bid})
+    report_queue.append(
+        (f"nre_{bid}", fit, sav_after, report.content, report.extra_grounded_values)
+    )
+    return evaluate_v2_nre_eval6(bid, nre, sav_before, sav_after)
+
+
 def run_eval_suite(
     *,
     adapter: MV2PipelineAdapter | None = None,
@@ -468,7 +575,7 @@ def run_eval_suite(
     selected: str = "all",
     reference_fn: Callable[[Path, Path], tuple[GoodnessOfFitData, SavingsData]] | None = None,
 ) -> SuiteReport:
-    """Execute selected Evals 1–4 against ``adapter`` and return a structured report."""
+    """Execute selected Evals 1–6 against ``adapter`` and return a structured report."""
     active_adapter = adapter if adapter is not None else load_live_pipeline_adapter()
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
@@ -484,18 +591,30 @@ def run_eval_suite(
         results.append(syr_res)
         results.append(bdg2_res)
         results.append(_run_parity(active_adapter, cache_dir, report_queue, reference_fn))
+        nre_res = _run_v2_nre(active_adapter, cache_dir, report_queue)
+        partial_res = _run_v2_partial_ux(active_adapter, cache_dir)
     else:
+        nre_res = None
+        partial_res = None
         if selected == "syracuse":
             results.append(_run_syracuse(active_adapter, cache_dir, report_queue))
         if selected == "bdg2":
             results.append(_run_bdg2(active_adapter, cache_dir, report_queue))
         if selected == "parity":
             results.append(_run_parity(active_adapter, cache_dir, report_queue, reference_fn))
+        if selected == "v2_partial_ux":
+            results.append(_run_v2_partial_ux(active_adapter, cache_dir))
+        if selected == "v2_nre":
+            results.append(_run_v2_nre(active_adapter, cache_dir, report_queue))
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):
         grounding_res, audits = _run_grounding(report_queue)
         results.append(grounding_res)
+    if selected == "all":
+        assert partial_res is not None and nre_res is not None
+        results.append(partial_res)
+        results.append(nre_res)
 
     passed = bool(results) and all(r.passed for r in results)
     return SuiteReport(passed=passed, results=tuple(results), grounding_audits=audits)
@@ -503,12 +622,12 @@ def run_eval_suite(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run V1 Pilot MVP real-data eval suite (Evals 1–4)."
+        description="Run V1 & V2 real-data eval suite (Evals 1–6)."
     )
     parser.add_argument(
         "--eval",
         dest="selected",
-        choices=("all", "syracuse", "bdg2", "parity", "grounding"),
+        choices=("all", "syracuse", "bdg2", "parity", "grounding", "v2_partial_ux", "v2_nre"),
         default="all",
     )
     parser.add_argument("--cache-dir", type=Path, default=CACHE_ROOT)

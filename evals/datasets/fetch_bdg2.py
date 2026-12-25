@@ -23,6 +23,7 @@ from typing import Any
 from evals.datasets.manifest import (
     BDG2_DEFAULT_BUILDINGS,
     BDG2_FILES,
+    BDG2_V2_NRE_STAGING_BUILDINGS,
     BDG2_ZENODO_ARCHIVE,
     BDG2_ZENODO_CONCEPT_DOI,
     cache_dir,
@@ -133,13 +134,16 @@ def prep_bdg2_buildings(
     raw_dir_path: Path,
     out_dir: Path,
     building_ids: tuple[str, ...],
+    *,
+    nre_staging_ids: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Extract raw uncleaned hourly CSVs and Year 1/Year 2 daily/monthly aggregates."""
     meta_csv = raw_dir_path / "metadata.csv"
     weather_csv = raw_dir_path / "weather.csv"
     elec_csv = raw_dir_path / "electricity.csv"
 
-    meta = _load_metadata(meta_csv, building_ids)
+    all_ids = tuple(dict.fromkeys((*building_ids, *nre_staging_ids)))
+    meta = _load_metadata(meta_csv, all_ids)
     site_ids = {m["site_id"] for m in meta.values()}
     weather = _load_site_weather(weather_csv, site_ids)
 
@@ -147,20 +151,18 @@ def prep_bdg2_buildings(
     hourly_writers: dict[str, Any] = {}
     hourly_handles = []
     daily_by_year: dict[str, dict[str, dict[str, _AggBucket]]] = {
-        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)}
-        for bid in building_ids
+        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)} for bid in all_ids
     }
     monthly_by_year: dict[str, dict[str, dict[str, _AggBucket]]] = {
-        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)}
-        for bid in building_ids
+        bid: {"2016": defaultdict(_AggBucket), "2017": defaultdict(_AggBucket)} for bid in all_ids
     }
     stats: dict[str, dict[str, int]] = {
         bid: {"total_rows": 0, "missing_hours": 0, "zero_hours": 0, "missing_weather_hours": 0}
-        for bid in building_ids
+        for bid in all_ids
     }
 
     try:
-        for bid in building_ids:
+        for bid in all_ids:
             fh = (out_dir / f"raw_hourly_{bid}.csv").open("w", newline="", encoding="utf-8")
             hourly_handles.append(fh)
             writer = csv.writer(fh)
@@ -171,7 +173,7 @@ def prep_bdg2_buildings(
             reader = csv.DictReader(fh)
             if not reader.fieldnames or "timestamp" not in reader.fieldnames:
                 raise ValueError(f"Invalid BDG2 electricity CSV header in {elec_csv}")
-            missing_cols = [bid for bid in building_ids if bid not in reader.fieldnames]
+            missing_cols = [bid for bid in all_ids if bid not in reader.fieldnames]
             if missing_cols:
                 raise ValueError(f"BDG2 buildings absent from {elec_csv}: {missing_cols}")
 
@@ -186,7 +188,7 @@ def prep_bdg2_buildings(
                 day_key = dt.strftime("%Y-%m-%d")
                 month_key = dt.strftime("%Y-%m")
 
-                for bid in building_ids:
+                for bid in all_ids:
                     raw_val = row.get(bid, "")
                     temp = weather.get((meta[bid]["site_id"], ts_key))
                     hourly_writers[bid].writerow(
@@ -223,32 +225,33 @@ def prep_bdg2_buildings(
         for fh in hourly_handles:
             fh.close()
 
-    building_records: list[dict[str, object]] = []
-    for bid in building_ids:
-        building_records.append(
-            {
-                "metadata": meta[bid],
-                "quality_stats": stats[bid],
-                "raw_hourly_csv": str(out_dir / f"raw_hourly_{bid}.csv"),
-                "daily_2016": _write_period_csv(
-                    out_dir / f"daily_{bid}_2016.csv", "date", daily_by_year[bid]["2016"]
-                ),
-                "daily_2017": _write_period_csv(
-                    out_dir / f"daily_{bid}_2017.csv", "date", daily_by_year[bid]["2017"]
-                ),
-                "monthly_2016": _write_period_csv(
-                    out_dir / f"monthly_{bid}_2016.csv", "month", monthly_by_year[bid]["2016"]
-                ),
-                "monthly_2017": _write_period_csv(
-                    out_dir / f"monthly_{bid}_2017.csv", "month", monthly_by_year[bid]["2017"]
-                ),
-            }
-        )
+    def _build_record(bid: str) -> dict[str, object]:
+        return {
+            "metadata": meta[bid],
+            "quality_stats": stats[bid],
+            "raw_hourly_csv": str(out_dir / f"raw_hourly_{bid}.csv"),
+            "daily_2016": _write_period_csv(
+                out_dir / f"daily_{bid}_2016.csv", "date", daily_by_year[bid]["2016"]
+            ),
+            "daily_2017": _write_period_csv(
+                out_dir / f"daily_{bid}_2017.csv", "date", daily_by_year[bid]["2017"]
+            ),
+            "monthly_2016": _write_period_csv(
+                out_dir / f"monthly_{bid}_2016.csv", "month", monthly_by_year[bid]["2016"]
+            ),
+            "monthly_2017": _write_period_csv(
+                out_dir / f"monthly_{bid}_2017.csv", "month", monthly_by_year[bid]["2017"]
+            ),
+        }
+
+    building_records = [_build_record(bid) for bid in building_ids]
+    nre_staging_records = [_build_record(bid) for bid in nre_staging_ids]
 
     manifest: dict[str, object] = {
         "dataset": "bdg2",
         "zenodo_concept_doi": BDG2_ZENODO_CONCEPT_DOI,
         "buildings": building_records,
+        "v2_nre_staging": nre_staging_records,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
@@ -332,7 +335,17 @@ def fetch_and_prep_bdg2(
                     timeout_s=300,
                 )
 
-    return prep_bdg2_buildings(target_raw, target_cache, bids)
+    nre_staging_ids = (
+        tuple(b.building_id for b in BDG2_V2_NRE_STAGING_BUILDINGS)
+        if building_ids is None
+        else ()
+    )
+    return prep_bdg2_buildings(
+        target_raw,
+        target_cache,
+        bids,
+        nre_staging_ids=nre_staging_ids,
+    )
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
