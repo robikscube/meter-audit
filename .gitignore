@@ -1,0 +1,139 @@
+# =========================
+# Python / Virtual Environments / Caches
+# =========================
+.venv/
+venv/
+env/
+ENV/
+.conda/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+.hypothesis/
+.ipynb_checkpoints/
+
+# =========================
+# Node / TypeScript (MCP / UI tooling)
+# =========================
+node_modules/
+.next/
+out/
+.vite/
+*.tsbuildinfo
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# =========================
+# Secrets & Environment Files
+# =========================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# =========================
+# IDE & Editor Caches
+# =========================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.cursor/
+.windsurf/
+*.sublime-workspace
+*.sublime-project
+
+# =========================
+# OS Metadata
+# =========================
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# =========================
+# Large Raw Datasets, Archives & Generated Artifacts
+# =========================
+evals/datasets/raw/
+evals/datasets/cache/
+evals/outputs/
+data/raw/
+*.parquet
+*.feather
+*.h5
+*.hdf5
+*.zip
+*.tar.gz
+*.tgz
+*.7z
+*.sqlite
+*.sqlite3
+*.db
+*.pkl
+*.joblib
+reports/generated/
+artifacts/
+logs/
+*.log
+
+# =========================
+# AI Agent Working Files, Worktrees & Local Caches
+# =========================
+docs/
+AGENTS.md
+prd.md
+PRD.md
+CLAUDE.md
+GEMINI.md
+CODEX.md
+COPILOT.md
+CURSOR.md
+CONTEXT.md
+PLAN.md
+HANDOFF.md
+SCRATCH.md
+TODO.md
+NOTES.md
+.github/copilot-instructions.md
+.agent/
+.agents/
+.claude/
+.codex/
+.gemini/
+.antigravity/
+.aider*
+.worktrees/
+worktrees/
+wt-*/
+scratch/
+.scratch/
+tmp/
+.tmp/
+.cache/
+AGENTS.local.md
+CLAUDE.local.md
+GEMINI.local.md
+.mcp.local.json
+*.agent.tmp
+.matplotlib/
+.weather_cache/
+data/cache/
+reports/exploratory/
