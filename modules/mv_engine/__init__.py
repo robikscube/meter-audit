@@ -12,6 +12,7 @@ from modules.mv_engine.engine import (
     evaluate_fit,
     fit_baseline,
     load_baseline_artifact,
+    predict_counterfactual_points,
     save_baseline_artifact,
 )
 from modules.mv_engine.nre import detect_nre
@@ -38,6 +39,7 @@ __all__ = [
     "list_supported_emission_regions",
     "load_baseline_artifact",
     "lookup_emission_factor",
+    "predict_counterfactual_points",
     "resolve_emission_factor",
     "save_baseline_artifact",
 ]

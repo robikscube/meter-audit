@@ -23,16 +23,19 @@ from contracts import (
     CalculateSavingsInput,
     CalculateSavingsOutput,
     DataSufficiencyStatus,
+    EnergyTempPoint,
     EvaluateFitInput,
     EvaluateFitOutput,
     FitBaselineInput,
     FitBaselineOutput,
     FuelType,
     GoodnessOfFitResult,
+    MeterSeries,
     ModelType,
     MonthlyComparisonRow,
     SavingsResult,
     ToolStatus,
+    WeatherSeries,
 )
 from modules.mv_engine._data_prep import (
     build_billing_dataframe,
@@ -398,6 +401,166 @@ def _build_monthly_comparison(pred_df: pd.DataFrame) -> tuple[MonthlyComparisonR
     return tuple(rows)
 
 
+def _to_finite_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    fval = float(value)
+    return fval if math.isfinite(fval) else None
+
+
+def _build_reporting_data(
+    artifact: BaselineModelArtifact,
+    model: Any,
+    post_meter_series: MeterSeries,
+    post_weather_series: WeatherSeries,
+    runtime: OpenDSMRuntime,
+) -> tuple[Any, Any]:
+    model_tz_name = str(getattr(model, "baseline_timezone", None) or "UTC")
+    tz = resolve_timezone(model_tz_name)
+    is_electricity = post_meter_series.fuel_type == FuelType.ELECTRICITY
+
+    if artifact.model_type == ModelType.HOURLY_NON_SOLAR:
+        df, _, _ = build_hourly_dataframe(
+            post_meter_series,
+            post_weather_series,
+            None,
+            None,
+            tz,
+        )
+        return (
+            runtime.HourlyReportingData(df, is_electricity_data=is_electricity),
+            runtime.ModelChoice.HOURLY,
+        )
+    if artifact.model_type == ModelType.CALTRACK_DAILY:
+        df, _, _ = build_daily_dataframe(
+            post_meter_series,
+            post_weather_series,
+            None,
+            None,
+            tz,
+        )
+        return (
+            runtime.DailyReportingData(df, is_electricity_data=is_electricity),
+            runtime.ModelChoice.DAILY,
+        )
+    df, _, _ = build_billing_dataframe(
+        post_meter_series,
+        post_weather_series,
+        None,
+        None,
+        tz,
+    )
+    return (
+        runtime.BillingReportingData(df, is_electricity_data=is_electricity),
+        runtime.ModelChoice.BILLING,
+    )
+
+
+def predict_counterfactual_points(
+    baseline_model: BaselineModelArtifact,
+    post_meter_series: MeterSeries,
+    post_weather_series: WeatherSeries,
+) -> tuple[EnergyTempPoint, ...]:
+    """Predict post-retrofit counterfactual scatter points directly via ``opendsm``.
+
+    Never refits the baseline model or alters ``opendsm`` predictions. Enforces
+    fail-closed checks for baseline training sufficiency, metadata compatibility,
+    actual (non-TMY) reporting weather, and OpenDSM reporting disqualifications.
+    """
+    if (
+        not baseline_model.training_sufficiency.passed
+        or baseline_model.training_sufficiency.status == DataSufficiencyStatus.FAIL
+    ):
+        raise ValueError(
+            f"Baseline model '{baseline_model.baseline_model_id}' failed training sufficiency "
+            "(fail-closed guardrail). "
+            + format_sufficiency_error(baseline_model.training_sufficiency)
+        )
+
+    if post_meter_series.granularity != baseline_model.granularity:
+        raise ValueError(
+            f"post_meter_series granularity '{post_meter_series.granularity}' "
+            f"does not match baseline model granularity '{baseline_model.granularity}'."
+        )
+    if post_weather_series.granularity != baseline_model.granularity:
+        raise ValueError(
+            f"post_weather_series granularity '{post_weather_series.granularity}' "
+            f"does not match baseline model granularity '{baseline_model.granularity}'."
+        )
+    if post_meter_series.fuel_type != baseline_model.fuel_type:
+        raise ValueError(
+            f"post_meter_series fuel_type '{post_meter_series.fuel_type}' "
+            f"does not match baseline model fuel_type '{baseline_model.fuel_type}'."
+        )
+    if post_meter_series.unit != baseline_model.unit:
+        raise ValueError(
+            f"post_meter_series unit '{post_meter_series.unit}' "
+            f"does not match baseline model unit '{baseline_model.unit}'."
+        )
+    if post_weather_series.is_tmy:
+        raise ValueError(
+            "post_weather_series must contain actual historical reporting-period weather, "
+            "not TMY data (is_tmy=True)."
+        )
+
+    runtime = load_opendsm_runtime()
+    model = _deserialize_opendsm_model(baseline_model, runtime)
+    reporting_data, _ = _build_reporting_data(
+        baseline_model,
+        model,
+        post_meter_series,
+        post_weather_series,
+        runtime,
+    )
+
+    if getattr(reporting_data, "disqualification", None):
+        reasons = [format_eemeter_warning(w) for w in reporting_data.disqualification]
+        raise ValueError("; ".join(reasons))
+
+    pred_df = model.predict(reporting_data, ignore_disqualification=False)
+
+    observed_arr = pred_df["observed"].to_numpy()
+    temp_arr = pred_df["temperature"].to_numpy()
+    pred_arr = pred_df["predicted"].to_numpy()
+
+    points: list[EnergyTempPoint] = []
+    for ts, obs_raw, temp_raw, pred_raw in zip(
+        pred_df.index,
+        observed_arr,
+        temp_arr,
+        pred_arr,
+        strict=True,
+    ):
+        ts_pd = pd.Timestamp(ts)
+        ts_utc = (
+            ts_pd.tz_localize(UTC).to_pydatetime()
+            if ts_pd.tzinfo is None
+            else ts_pd.tz_convert(UTC).to_pydatetime()
+        )
+        temp_f = _to_finite_float(temp_raw)
+        temp_c = fahrenheit_to_celsius(temp_f) if temp_f is not None else None
+        if temp_c is not None and not math.isfinite(temp_c):
+            temp_c = None
+        points.append(
+            EnergyTempPoint(
+                period="post",
+                timestamp=ts_utc,
+                observed_value=_to_finite_float(obs_raw),
+                temperature_c=temp_c,
+                counterfactual_value=_to_finite_float(pred_raw),
+            )
+        )
+
+    points.sort(key=lambda pt: pt.timestamp)
+    for idx in range(1, len(points)):
+        if points[idx].timestamp <= points[idx - 1].timestamp:
+            raise ValueError(
+                "OpenDSM prediction index contains duplicate/non-increasing UTC timestamp "
+                f"at {points[idx].timestamp.isoformat()}."
+            )
+    return tuple(points)
+
+
 def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
     """Compute weather-normalized counterfactual savings and uncertainty via ``opendsm``."""
     artifact, err_status, err_msg = _resolve_artifact(
@@ -459,40 +622,13 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
     runtime = load_opendsm_runtime()
     try:
         model = _deserialize_opendsm_model(artifact, runtime)
-        model_tz_name = str(getattr(model, "baseline_timezone", None) or "UTC")
-        tz = resolve_timezone(model_tz_name)
-        is_electricity = request.post_meter_series.fuel_type == FuelType.ELECTRICITY
-
-        if artifact.model_type == ModelType.HOURLY_NON_SOLAR:
-            df, _, _ = build_hourly_dataframe(
-                request.post_meter_series,
-                request.post_weather_series,
-                None,
-                None,
-                tz,
-            )
-            reporting_data = runtime.HourlyReportingData(df, is_electricity_data=is_electricity)
-            data_frequency = runtime.ModelChoice.HOURLY
-        elif artifact.model_type == ModelType.CALTRACK_DAILY:
-            df, _, _ = build_daily_dataframe(
-                request.post_meter_series,
-                request.post_weather_series,
-                None,
-                None,
-                tz,
-            )
-            reporting_data = runtime.DailyReportingData(df, is_electricity_data=is_electricity)
-            data_frequency = runtime.ModelChoice.DAILY
-        else:
-            df, _, _ = build_billing_dataframe(
-                request.post_meter_series,
-                request.post_weather_series,
-                None,
-                None,
-                tz,
-            )
-            reporting_data = runtime.BillingReportingData(df, is_electricity_data=is_electricity)
-            data_frequency = runtime.ModelChoice.BILLING
+        reporting_data, data_frequency = _build_reporting_data(
+            artifact,
+            model,
+            request.post_meter_series,
+            request.post_weather_series,
+            runtime,
+        )
 
         if getattr(reporting_data, "disqualification", None):
             reasons = [format_eemeter_warning(w) for w in reporting_data.disqualification]
