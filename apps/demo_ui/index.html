@@ -6,8 +6,8 @@
   <title>meter-audit — Automated M&amp;V 2.0 Verifier</title>
   <style>
     :root {
-      --bg: #0f172a; --card: #1e293b; --muted: #94a3b8; --text: #f1f5f9;
-      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+      --bg: #0f172a; --card: #1e293b; --card-alt: #162033; --muted: #94a3b8; --text: #f1f5f9;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --teal: #14b8a6;
       --err-dark: #991b1b; --border: #334155;
     }
     * { box-sizing: border-box; }
@@ -16,42 +16,56 @@
       background: var(--bg); color: var(--text); line-height: 1.45;
     }
     header {
-      padding: 18px 24px; border-bottom: 1px solid var(--border);
+      padding: 16px 24px; border-bottom: 1px solid var(--border);
       display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
     }
     header h1 { margin: 0; font-size: 1.25rem; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .badge { font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; background: #0ea5e922; color: var(--accent); border: 1px solid #38bdf844; }
-    main { max-width: 1140px; margin: 0 auto; padding: 20px 24px 48px; display: grid; gap: 18px; }
+    .locale-toggle {
+      display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+      background: #0f172a;
+    }
+    .locale-toggle button {
+      width: auto; padding: 5px 12px; border: none; border-radius: 0; font-size: 0.8rem;
+      background: transparent; color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .locale-toggle button.active { background: var(--accent); color: #082f49; }
+    main { max-width: 1160px; margin: 0 auto; padding: 20px 24px 56px; display: grid; gap: 18px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-top: 12px; }
     .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
     .kpi .label { font-size: 0.75rem; color: var(--muted); }
-    .kpi .val { font-size: 1.2rem; font-weight: 700; margin-top: 4px; }
+    .kpi .val { font-size: 1.18rem; font-weight: 700; margin-top: 4px; }
     .kpi .sub { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
     label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
-    select, input, button {
-      width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
-      background: #0f172a; color: var(--text); font-size: 0.9rem;
+    select, input, textarea, button {
+      width: 100%; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.88rem; font-family: inherit;
     }
+    input[type="color"] { padding: 3px 6px; height: 38px; }
     button { background: var(--accent); color: #082f49; font-weight: 700; border: none; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.secondary { background: #334155; color: var(--text); border: 1px solid #475569; }
-    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .btn-row button { width: auto; padding: 9px 16px; }
-    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
+    button.danger-outline { background: transparent; color: #fca5a5; border: 1px solid #ef444488; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn-row button { width: auto; padding: 8px 14px; font-size: 0.84rem; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
     .pill.pass { background: #22c55e22; color: var(--ok); }
     .pill.fail { background: #ef444422; color: var(--err); }
     .pill.warn { background: #f59e0b22; color: var(--warn); }
     .pill.low { background: #f59e0b22; color: #fbbf24; }
     .pill.moderate { background: #f9731622; color: #fb923c; }
     .pill.high { background: #ef444422; color: #f87171; }
+    .pill.info { background: #14b8a622; color: #2dd4bf; }
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 8px; }
     th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--border); }
     th:first-child, td:first-child { text-align: left; }
     pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 0.78rem; }
     svg { width: 100%; height: auto; background: #0f172a; border-radius: 8px; border: 1px solid var(--border); }
-    .muted { color: var(--muted); font-size: 0.84rem; }
+    .muted { color: var(--muted); font-size: 0.83rem; }
     .error { color: #fca5a5; background: #7f1d1d44; border: 1px solid #ef444466; padding: 10px 12px; border-radius: 8px; }
     .not-audit-banner {
       background: #991b1b; color: #ffffff; border: 2px solid #f87171;
@@ -62,9 +76,52 @@
       background: #450a0a66; border: 1px solid #dc262688; border-radius: 8px;
       padding: 12px 14px; font-size: 0.86rem; margin-top: 12px;
     }
+    .dropout-box {
+      background: #1c191788; border: 1px solid #f59e0b88; border-radius: 8px;
+      padding: 12px 14px; font-size: 0.85rem; margin-top: 10px;
+    }
     .gap-chip {
       display: inline-block; background: #991b1b; color: #fecaca; border: 1px solid #f8717166;
-      padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; margin: 2px 4px 2px 0;
+      padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; margin: 2px 4px 2px 0;
+    }
+    .dropout-chip {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; margin: 2px 4px 2px 0;
+    }
+    .dropout-chip.meter_dropout_zero_filled {
+      background: #7f1d1d; color: #fee2e2; border: 1px solid #f87171;
+    }
+    .dropout-chip.suspected_meter_dropout {
+      background: #78350f; color: #fef3c7; border: 1px dashed #fbbf24;
+    }
+    .dropout-chip.valid_seasonal_zero {
+      background: #134e4a; color: #ccfbf1; border: 1px dotted #2dd4bf;
+    }
+    .warning-card {
+      margin-top: 14px; background: #451a0366; border: 1px solid #f59e0b; border-left: 5px solid #f59e0b;
+      border-radius: 10px; padding: 14px 16px;
+    }
+    .dual-fuel-card {
+      margin-top: 16px; background: #0f172a; border: 1px solid #0ea5e966; border-left: 5px solid var(--accent);
+      border-radius: 10px; padding: 14px 16px;
+    }
+    .wizard-steps {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px; margin: 14px 0 16px;
+    }
+    .wizard-step-btn {
+      background: #0f172a; color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 10px; border-radius: 8px; text-align: left; font-size: 0.82rem; font-weight: 600;
+    }
+    .wizard-step-btn.active {
+      border-color: var(--accent); color: var(--text); background: #0ea5e918;
+    }
+    .wizard-pane { display: none; }
+    .wizard-pane.active { display: block; }
+    .wizard-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 10px; flex-wrap: wrap; }
+    .wizard-nav button { width: auto; padding: 8px 18px; }
+    .nra-entry-row {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 10px;
     }
     .nre-card {
       background: #0f172a; border: 1px solid var(--border); border-radius: 8px;
@@ -82,85 +139,257 @@
       margin-top: 12px; background: #0f172a; border: 1px solid #334155;
       border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; color: #cbd5e1;
     }
+    .brand-bar {
+      display: none; margin-bottom: 10px; padding: 8px 12px; border-radius: 8px;
+      background: #0f172a; border: 1px solid var(--border); border-left: 4px solid var(--accent);
+      font-size: 0.82rem;
+    }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>meter-audit — Automated M&amp;V 2.0 Verifier</h1>
-      <div class="muted">Every certified number traces verbatim to deterministic OpenDSM MCP tool JSON outputs.</div>
+      <h1 id="hdr-title">meter-audit — Automated M&amp;V 2.0 Verifier</h1>
+      <div id="hdr-sub" class="muted">Every certified number traces verbatim to deterministic OpenDSM MCP tool JSON outputs.</div>
     </div>
-    <span class="badge">V2 Demo UI · Grounded PDF &amp; NRE Screening</span>
+    <div class="header-actions">
+      <div id="locale-toggle" class="locale-toggle" role="group" aria-label="Language selector">
+        <button type="button" data-locale="en" class="active" aria-pressed="true">EN</button>
+        <button type="button" data-locale="fr" aria-pressed="false">FR</button>
+      </div>
+      <span class="badge" id="hdr-badge">V2.1 Demo UI · Audit-Gated Exports</span>
+    </div>
   </header>
+
   <main>
+    <!-- Pre-loaded 13 real-data presets (intact & backward compatible) -->
     <section class="card">
       <div class="grid-2">
         <div>
-          <label for="preset">Pre-loaded Real Dataset (OpenDSM / BDG2 / Syracuse / RMV2.0)</label>
+          <label for="preset" id="lbl-preset">Pre-loaded Real Dataset (OpenDSM / BDG2 / Syracuse / RMV2.0)</label>
           <select id="preset"></select>
           <div id="preset-desc" class="muted" style="margin-top:6px;"></div>
         </div>
         <div class="grid-2">
           <div>
-            <label for="rate">Flat Rate ($/kWh, optional)</label>
+            <label for="rate" id="lbl-rate">Flat Rate ($/kWh, optional)</label>
             <input id="rate" type="number" step="0.01" min="0" value="0.15" />
           </div>
           <div>
-            <label for="co2">CO₂ Factor (kg/kWh, optional)</label>
+            <label for="co2" id="lbl-co2">CO₂ Factor (kg/kWh, optional)</label>
             <input id="co2" type="number" step="0.01" min="0" value="0.40" />
           </div>
         </div>
       </div>
-      <div style="margin-top:14px; max-width:240px;">
-        <button id="run-preset">Run MCP Verification</button>
+      <div style="margin-top:14px; max-width:260px;">
+        <button id="run-preset" type="button">Run MCP Verification</button>
       </div>
     </section>
 
-    <details class="card">
-      <summary style="cursor:pointer; font-weight:600;">Or upload custom Pre / Post CSV or Excel files</summary>
-      <form id="upload-form" style="margin-top:14px;" class="grid-2">
-        <div><label>Pre-Retrofit CSV/XLSX</label><input name="pre_file" type="file" accept=".csv,.xlsx,.xls" required /></div>
-        <div><label>Post-Retrofit CSV/XLSX</label><input name="post_file" type="file" accept=".csv,.xlsx,.xls" required /></div>
-        <div><label>Latitude</label><input name="latitude" type="number" step="any" placeholder="43.0392" required /></div>
-        <div><label>Longitude</label><input name="longitude" type="number" step="any" placeholder="-76.1351" required /></div>
-        <div><label>Model Type</label>
-          <select name="model_type">
-            <option value="caltrack_daily">caltrack_daily</option>
-            <option value="caltrack_billing">caltrack_billing</option>
-          </select>
+    <!-- Guided Single-Building Upload Wizard -->
+    <details class="card" id="upload-wizard">
+      <summary id="wizard-summary" style="cursor:pointer; font-weight:700;">Guided Single-Building Upload Wizard (CSV / Excel / PDF / Green Button ESPI XML)</summary>
+
+      <div class="wizard-steps" role="tablist" aria-label="Upload wizard steps">
+        <button type="button" class="wizard-step-btn active" data-step="1" role="tab" aria-selected="true" id="tab-step-1">1. Data &amp; Fuel</button>
+        <button type="button" class="wizard-step-btn" data-step="2" role="tab" aria-selected="false" id="tab-step-2">2. Location &amp; Tariff</button>
+        <button type="button" class="wizard-step-btn" data-step="3" role="tab" aria-selected="false" id="tab-step-3">3. Manual NRA Events</button>
+        <button type="button" class="wizard-step-btn" data-step="4" role="tab" aria-selected="false" id="tab-step-4">4. Report &amp; Branding</button>
+      </div>
+
+      <form id="upload-form" novalidate>
+        <!-- Step 1: Fuel & Files -->
+        <div class="wizard-pane active" data-pane="1">
+          <div class="grid-3">
+            <div>
+              <label for="wiz-fuel" id="lbl-fuel">Fuel Type</label>
+              <select id="wiz-fuel" name="fuel_type">
+                <option value="electricity">Electricity</option>
+                <option value="natural_gas">Natural Gas</option>
+                <option value="dual_fuel">Dual Fuel (Electricity + Natural Gas)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-pre-file" id="lbl-pre-file">Pre-Retrofit Meter File (.csv/.xlsx/.xls/.pdf/.xml)</label>
+              <input id="wiz-pre-file" name="pre_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" required />
+            </div>
+            <div>
+              <label for="wiz-post-file" id="lbl-post-file">Post-Retrofit Meter File (.csv/.xlsx/.xls/.pdf/.xml)</label>
+              <input id="wiz-post-file" name="post_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" required />
+            </div>
+          </div>
+
+          <div id="gas-files-row" class="grid-2" style="display:none; margin-top:12px;">
+            <div>
+              <label for="wiz-gas-pre" id="lbl-gas-pre">Companion Gas Pre-Retrofit File</label>
+              <input id="wiz-gas-pre" name="gas_pre_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" />
+            </div>
+            <div>
+              <label for="wiz-gas-post" id="lbl-gas-post">Companion Gas Post-Retrofit File</label>
+              <input id="wiz-gas-post" name="gas_post_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" />
+            </div>
+          </div>
+          <div class="muted" style="margin-top:8px;" id="hint-upload">
+            Accepted formats: CSV, Excel (.xlsx/.xls), PDF utility bill, Green Button ESPI XML. Max 25 MiB per file.
+          </div>
         </div>
-        <div style="display:flex; align-items:end;"><button type="submit">Verify Uploaded Files</button></div>
+
+        <!-- Step 2: Location, Model & Tariff -->
+        <div class="wizard-pane" data-pane="2">
+          <div class="grid-3">
+            <div>
+              <label for="wiz-postal" id="lbl-postal">US ZIP or Canadian FSA Postal Code</label>
+              <input id="wiz-postal" name="postal_code" type="text" placeholder="13210 or M5V 2T6 / H3B 1A7" />
+            </div>
+            <div>
+              <label for="wiz-lat" id="lbl-lat">Latitude (optional if postal set)</label>
+              <input id="wiz-lat" name="latitude" type="number" step="any" placeholder="43.0392" />
+            </div>
+            <div>
+              <label for="wiz-lon" id="lbl-lon">Longitude (optional if postal set)</label>
+              <input id="wiz-lon" name="longitude" type="number" step="any" placeholder="-76.1351" />
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-top:12px;">
+            <div>
+              <label for="wiz-model" id="lbl-model">Baseline Model Type</label>
+              <select id="wiz-model" name="model_type">
+                <option value="caltrack_daily">caltrack_daily</option>
+                <option value="caltrack_billing">caltrack_billing</option>
+                <option value="hourly_non_solar">hourly_non_solar</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-tariff" id="lbl-tariff">Canadian / US Tariff Preset</label>
+              <select id="wiz-tariff" name="tariff_template_id">
+                <option value="">Flat rate fallback (manual $/kWh)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-region" id="lbl-region">Grid Emission Region (eGRID / ECCC NIR)</label>
+              <select id="wiz-region" name="emission_region_code">
+                <option value="">Manual CO₂ factor</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-top:12px;">
+            <div>
+              <label for="wiz-basis" id="lbl-basis">Emission Factor Basis</label>
+              <select id="wiz-basis" name="emission_factor_basis">
+                <option value="average">average</option>
+                <option value="marginal">marginal</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-peak-kw-pre">Baseline / Reporting Peak kW (optional)</label>
+              <div class="grid-2" style="gap:6px;">
+                <input id="wiz-peak-kw-pre" name="baseline_peak_kw" type="number" step="any" min="0" placeholder="Pre kW" />
+                <input id="wiz-peak-kw-post" name="reporting_peak_kw" type="number" step="any" min="0" placeholder="Post kW" />
+              </div>
+            </div>
+            <div>
+              <label for="wiz-peak-kva-pre">Baseline / Reporting Peak kVA (optional)</label>
+              <div class="grid-2" style="gap:6px;">
+                <input id="wiz-peak-kva-pre" name="baseline_peak_kva" type="number" step="any" min="0" placeholder="Pre kVA" />
+                <input id="wiz-peak-kva-post" name="reporting_peak_kva" type="number" step="any" min="0" placeholder="Post kVA" />
+              </div>
+            </div>
+          </div>
+          <div id="tariff-availability-note" class="muted" style="margin-top:8px;"></div>
+        </div>
+
+        <!-- Step 3: Manual NRA Site Events -->
+        <div class="wizard-pane" data-pane="3">
+          <div class="muted" style="margin-bottom:10px;" id="nra-help">
+            Optionally attach auditable Manual Non-Routine Adjustment (NRA) site-event records to the executive report appendix.
+          </div>
+          <div id="nra-entries-container"></div>
+          <button type="button" id="add-nra-btn" class="secondary" style="width:auto; padding:7px 14px;">+ Add NRA Site Event</button>
+        </div>
+
+        <!-- Step 4: Locale, Branding & Review -->
+        <div class="wizard-pane" data-pane="4">
+          <div class="grid-2">
+            <div>
+              <label for="wiz-locale" id="lbl-locale">Report &amp; Export Locale (EN / FR)</label>
+              <select id="wiz-locale" name="locale">
+                <option value="en">English (EN)</option>
+                <option value="fr">Français (FR)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-accent" id="lbl-accent">Brand Accent Color (#RRGGBB, optional)</label>
+              <input id="wiz-accent" type="text" placeholder="#38bdf8" pattern="^#[0-9A-Fa-f]{6}$" />
+            </div>
+            <div>
+              <label for="wiz-firm" id="lbl-firm">White-Label Firm Name (optional)</label>
+              <input id="wiz-firm" type="text" placeholder="e.g., NorthGrid Energy Audits" />
+            </div>
+            <div>
+              <label for="wiz-auditor" id="lbl-auditor">Auditor Name (optional)</label>
+              <input id="wiz-auditor" type="text" placeholder="e.g., Alex Tremblay, P.Eng., CEM" />
+            </div>
+            <div>
+              <label for="wiz-contact" id="lbl-contact">Auditor Contact (optional)</label>
+              <input id="wiz-contact" type="text" placeholder="audits@example.com" />
+            </div>
+          </div>
+          <div id="wizard-review" class="provenance-box" style="margin-top:14px;"></div>
+        </div>
+
+        <div class="wizard-nav">
+          <button type="button" id="wiz-prev" class="secondary" disabled>← Previous</button>
+          <div class="muted" id="wiz-step-indicator">Step 1 of 4</div>
+          <div class="btn-row">
+            <button type="button" id="wiz-next" class="secondary">Next →</button>
+            <button type="submit" id="wiz-submit">Verify Uploaded Files</button>
+          </div>
+        </div>
       </form>
     </details>
 
     <div id="status-box" style="display:none;"></div>
 
-    <!-- Section 8: Non-Audit-Ready Exploratory Trend View (Insufficient Baseline Data) -->
+    <!-- Section 8 & 9: Non-Audit-Ready Exploratory Trend View (Insufficient Baseline Data) -->
     <section id="exploratory-section" class="card" style="display:none; border-color:#dc2626;">
       <div id="not-audit-banner" class="not-audit-banner" role="alert" aria-live="assertive">
         NOT AUDIT-READY — INSUFFICIENT BASELINE DATA
       </div>
+      <div id="not-audit-sub-fr" class="muted" style="text-align:center; margin-top:6px; display:none;">
+        NON PRÊT POUR L'AUDIT — DONNÉES DE RÉFÉRENCE INSUFFISANTES
+      </div>
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:14px;">
         <div>
           <h2 id="exp-title" style="margin:0; font-size:1.05rem;"></h2>
-          <div class="muted">Raw observed consumption and outdoor temperature only — zero savings, counterfactual baseline, cost, or CO₂ values are emitted.</div>
+          <div class="muted" id="exp-subtitle">Raw observed consumption and outdoor temperature only — zero savings, counterfactual baseline, cost, or CO₂ values are emitted.</div>
         </div>
         <div class="btn-row">
           <button id="exp-btn-certified-report" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Certified Report (Disabled)</button>
           <button id="exp-btn-export-pdf" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Export Certified PDF (Disabled)</button>
+          <button id="exp-btn-evidence-bundle" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Evidence Bundle .zip (Disabled)</button>
+          <button id="exp-btn-retscreen" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">RETScreen Export (Disabled)</button>
         </div>
       </div>
 
       <div id="exp-kpis" class="kpis"></div>
 
       <div class="remediation-box">
-        <div><strong>Missing Calendar Months:</strong> <span id="exp-missing-months"></span></div>
-        <div style="margin-top:6px;"><strong>Date Gaps:</strong> <span id="exp-date-gaps"></span></div>
-        <div style="margin-top:6px;"><strong>Remediation Guidance:</strong> <span id="exp-remediation"></span></div>
+        <div><strong id="lbl-missing-months">Missing Calendar Months:</strong> <span id="exp-missing-months"></span></div>
+        <div style="margin-top:6px;"><strong id="lbl-date-gaps">Explicit NaN Date Gaps:</strong> <span id="exp-date-gaps"></span></div>
+        <div style="margin-top:6px;"><strong id="lbl-remediation">Remediation Guidance:</strong> <span id="exp-remediation"></span></div>
       </div>
 
-      <h3 style="font-size:0.95rem; margin:16px 0 8px;">Exploratory Raw Consumption &amp; Outdoor Temperature Trend</h3>
-      <svg id="exploratory-chart" viewBox="0 0 860 300" aria-label="Exploratory raw consumption and temperature chart with missing-month gap bands"></svg>
+      <!-- Section 9: Zero-Dropout & Seasonal Zero Classification Panel -->
+      <div id="exp-zero-dropout-box" class="dropout-box">
+        <div style="font-weight:700; margin-bottom:6px;" id="lbl-zero-dropout">Zero-Dropout &amp; Meter-Outage Diagnostics (Section 9)</div>
+        <div><strong>Zero-Filled / Suspected Dropouts (Nulled):</strong> <span id="exp-dropout-spans"></span></div>
+        <div style="margin-top:6px;"><strong>Valid Seasonal Zeros (Preserved):</strong> <span id="exp-seasonal-zero-spans"></span></div>
+      </div>
+
+      <h3 style="font-size:0.95rem; margin:16px 0 8px;" id="lbl-exp-chart-title">Exploratory Raw Consumption &amp; Outdoor Temperature Trend</h3>
+      <svg id="exploratory-chart" viewBox="0 0 860 320" aria-label="Exploratory raw consumption and temperature chart with missing-month and zero-dropout gap bands"></svg>
 
       <h3 style="font-size:0.95rem; margin:18px 0 6px;">MCP Tool Execution Trace</h3>
       <div id="exp-trace"></div>
@@ -172,18 +401,50 @@
 
     <!-- Audit-Ready Results Section -->
     <section id="results" class="card" style="display:none;">
+      <div id="brand-bar" class="brand-bar"></div>
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <h2 id="res-title" style="margin:0; font-size:1.1rem;"></h2>
         <div class="btn-row">
           <span id="g14-pill" class="pill"></span>
           <button id="export-pdf-btn" type="button">Download Certified PDF</button>
+          <button id="export-bundle-btn" type="button" class="secondary">Evidence Bundle (.zip)</button>
+          <button id="export-retscreen-csv-btn" type="button" class="secondary">RETScreen (.csv)</button>
+          <button id="export-retscreen-xlsx-btn" type="button" class="secondary">RETScreen (.xlsx)</button>
         </div>
       </div>
-      <div id="pdf-status" class="muted" style="margin-top:6px; display:none;"></div>
+      <div id="export-status" class="muted" style="margin-top:6px; display:none;"></div>
+
+      <!-- Cold-Climate Heat-Pump -15 °C Slope-Break Diagnostic Warning Card (flag-only) -->
+      <div id="slope-break-card" class="warning-card" style="display:none;" role="alert">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <strong id="slope-break-title">Cold-Climate Heat-Pump Slope-Break Warning (-15 °C)</strong>
+          <span class="pill warn">Flag-Only Diagnostic</span>
+        </div>
+        <div id="slope-break-body" class="muted" style="margin-top:6px;"></div>
+        <div id="slope-break-meta" class="nre-meta"></div>
+      </div>
+
       <div id="kpis" class="kpis"></div>
       <div id="provenance-box" class="provenance-box" style="display:none;"></div>
 
-      <h3 style="font-size:0.95rem; margin:18px 0 8px;">Actual vs. Counterfactual Baseline</h3>
+      <!-- Dual-Fuel Net Site Accounting Summary Card -->
+      <section id="dual-fuel-section" class="dual-fuel-card" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <h3 style="margin:0; font-size:0.98rem;" id="lbl-dual-fuel-title">Dual-Fuel Net Site Accounting Summary</h3>
+          <span id="df-currency-pill" class="pill info">USD</span>
+        </div>
+        <div id="df-kpis" class="kpis"></div>
+        <div style="overflow-x:auto; margin-top:10px;">
+          <table id="df-table">
+            <thead><tr>
+              <th>Fuel Stream</th><th>Counterfactual (kWh)</th><th>Actual (kWh)</th><th>Avoided (kWh)</th><th>Savings (%)</th><th>Cost Saved</th><th>CO₂e Saved (kg)</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 8px;" id="lbl-chart-title">Actual vs. Counterfactual Baseline</h3>
       <svg id="chart" viewBox="0 0 820 260" aria-label="Actual vs counterfactual baseline chart"></svg>
 
       <!-- Interactive NRE Change-Point Drill-Down Section -->
@@ -197,10 +458,24 @@
         <div id="nre-cards" style="margin-top:10px;"></div>
       </section>
 
-      <h3 style="font-size:0.95rem; margin:18px 0 6px;">Monthly Comparison Table</h3>
+      <!-- Manual NRA Site-Events Appendix -->
+      <section id="nra-manual-section" style="display:none; margin-top:20px;">
+        <h3 style="font-size:0.95rem; margin:0 0 6px;">Manual Non-Routine Adjustment (NRA) Site-Event Log</h3>
+        <div style="overflow-x:auto;">
+          <table id="nra-manual-table">
+            <thead><tr>
+              <th>Date</th><th>Category</th><th>Description</th><th>Reported By</th><th>Impact Note</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;" id="lbl-monthly-title">Monthly Comparison Table</h3>
       <div style="overflow-x:auto;"><table id="monthly-table"><thead><tr>
         <th>Period</th><th>Counterfactual (kWh)</th><th>Actual (kWh)</th><th>Avoided (kWh)</th>
       </tr></thead><tbody></tbody></table></div>
+
       <h3 style="font-size:0.95rem; margin:18px 0 6px;">MCP Tool Execution Trace</h3>
       <div id="trace"></div>
       <details style="margin-top:16px;">
@@ -211,11 +486,217 @@
   </main>
 
   <script>
-    const fmt = (n, d = 2) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+    const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(Number(n))) ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+
+    const I18N = {
+      en: {
+        hdrTitle: 'meter-audit — Automated M&V 2.0 Verifier',
+        hdrSub: 'Every certified number traces verbatim to deterministic OpenDSM MCP tool JSON outputs.',
+        hdrBadge: 'V2.1 Demo UI · Audit-Gated Exports',
+        lblPreset: 'Pre-loaded Real Dataset (OpenDSM / BDG2 / Syracuse / RMV2.0)',
+        lblRate: 'Flat Rate ($/kWh, optional)',
+        lblCo2: 'CO₂ Factor (kg/kWh, optional)',
+        runPreset: 'Run MCP Verification',
+        wizardSummary: 'Guided Single-Building Upload Wizard (CSV / Excel / PDF / Green Button ESPI XML)',
+        tab1: '1. Data & Fuel',
+        tab2: '2. Location & Tariff',
+        tab3: '3. Manual NRA Events',
+        tab4: '4. Report & Branding',
+        prev: '← Previous',
+        next: 'Next →',
+        submit: 'Verify Uploaded Files',
+        exportPdf: 'Download Certified PDF',
+        exportBundle: 'Evidence Bundle (.zip)',
+        exportRsCsv: 'RETScreen (.csv)',
+        exportRsXlsx: 'RETScreen (.xlsx)',
+        lblMissingMonths: 'Missing Calendar Months:',
+        lblDateGaps: 'Explicit NaN Date Gaps:',
+        lblRemediation: 'Remediation Guidance:',
+        lblZeroDropout: 'Zero-Dropout & Meter-Outage Diagnostics (Section 9)',
+        lblChartTitle: 'Actual vs. Counterfactual Baseline',
+        lblMonthlyTitle: 'Monthly Comparison Table',
+        lblDualFuelTitle: 'Dual-Fuel Net Site Accounting Summary',
+        slopeBreakTitle: 'Cold-Climate Heat-Pump Slope-Break Warning (-15 °C)',
+        expSubtitle: 'Raw observed consumption and outdoor temperature only — zero savings, counterfactual baseline, cost, or CO₂ values are emitted.',
+      },
+      fr: {
+        hdrTitle: 'meter-audit — Vérificateur automatisé M&V 2.0',
+        hdrSub: 'Chaque chiffre certifié provient textuellement des sorties JSON déterministes des outils MCP OpenDSM.',
+        hdrBadge: 'IU Démo V2.1 · Exports soumis à audit',
+        lblPreset: 'Jeu de données réel préchargé (OpenDSM / BDG2 / Syracuse / RMV2.0)',
+        lblRate: 'Tarif fixe ($/kWh, optionnel)',
+        lblCo2: 'Facteur CO₂ (kg/kWh, optionnel)',
+        runPreset: 'Lancer la vérification MCP',
+        wizardSummary: 'Assistant de téléversement guidé (CSV / Excel / PDF / XML Green Button ESPI)',
+        tab1: '1. Données et combustible',
+        tab2: '2. Lieu et tarif',
+        tab3: '3. Événements NRA manuels',
+        tab4: '4. Rapport et image',
+        prev: '← Précédent',
+        next: 'Suivant →',
+        submit: 'Vérifier les fichiers',
+        exportPdf: 'Télécharger PDF certifié',
+        exportBundle: 'Dossier de preuves (.zip)',
+        exportRsCsv: 'RETScreen (.csv)',
+        exportRsXlsx: 'RETScreen (.xlsx)',
+        lblMissingMonths: 'Mois calendaires manquants :',
+        lblDateGaps: 'Lacunes explicites NaN :',
+        lblRemediation: 'Recommandations de remédiation :',
+        lblZeroDropout: 'Diagnostics de zéros / pannes de compteur (Section 9)',
+        lblChartTitle: 'Consommation réelle vs. référence contrefactuelle',
+        lblMonthlyTitle: 'Tableau comparatif mensuel',
+        lblDualFuelTitle: 'Bilan net multi-énergies du site',
+        slopeBreakTitle: 'Alerte de rupture de pente thermopompe climat froid (-15 °C)',
+        expSubtitle: 'Consommation brute observée et température extérieure uniquement — aucune économie, référence, coût ou CO₂ n’est émis.',
+      },
+    };
+
+    let currentLocale = 'en';
+    let currentStep = 1;
     let presets = [];
     let lastAuditResult = null;
     let lastDatasetId = null;
+    let nraCounter = 0;
+
+    function setLocale(loc) {
+      currentLocale = (loc === 'fr') ? 'fr' : 'en';
+      document.documentElement.lang = currentLocale;
+      const t = I18N[currentLocale];
+      document.querySelectorAll('#locale-toggle button').forEach(btn => {
+        const active = btn.dataset.locale === currentLocale;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      const wizLoc = document.getElementById('wiz-locale');
+      if (wizLoc) wizLoc.value = currentLocale;
+      document.getElementById('hdr-title').textContent = t.hdrTitle;
+      document.getElementById('hdr-sub').textContent = t.hdrSub;
+      document.getElementById('hdr-badge').textContent = t.hdrBadge;
+      document.getElementById('lbl-preset').textContent = t.lblPreset;
+      document.getElementById('lbl-rate').textContent = t.lblRate;
+      document.getElementById('lbl-co2').textContent = t.lblCo2;
+      document.getElementById('run-preset').textContent = t.runPreset;
+      document.getElementById('wizard-summary').textContent = t.wizardSummary;
+      document.getElementById('tab-step-1').textContent = t.tab1;
+      document.getElementById('tab-step-2').textContent = t.tab2;
+      document.getElementById('tab-step-3').textContent = t.tab3;
+      document.getElementById('tab-step-4').textContent = t.tab4;
+      document.getElementById('wiz-prev').textContent = t.prev;
+      document.getElementById('wiz-next').textContent = t.next;
+      document.getElementById('wiz-submit').textContent = t.submit;
+      document.getElementById('export-pdf-btn').textContent = t.exportPdf;
+      document.getElementById('export-bundle-btn').textContent = t.exportBundle;
+      document.getElementById('export-retscreen-csv-btn').textContent = t.exportRsCsv;
+      document.getElementById('export-retscreen-xlsx-btn').textContent = t.exportRsXlsx;
+      document.getElementById('lbl-missing-months').textContent = t.lblMissingMonths;
+      document.getElementById('lbl-date-gaps').textContent = t.lblDateGaps;
+      document.getElementById('lbl-remediation').textContent = t.lblRemediation;
+      document.getElementById('lbl-zero-dropout').textContent = t.lblZeroDropout;
+      document.getElementById('lbl-chart-title').textContent = t.lblChartTitle;
+      document.getElementById('lbl-monthly-title').textContent = t.lblMonthlyTitle;
+      document.getElementById('lbl-dual-fuel-title').textContent = t.lblDualFuelTitle;
+      document.getElementById('slope-break-title').textContent = t.slopeBreakTitle;
+      document.getElementById('exp-subtitle').textContent = t.expSubtitle;
+      document.getElementById('not-audit-sub-fr').style.display = currentLocale === 'fr' ? 'block' : 'none';
+      updateWizardReview();
+    }
+
+    function setWizardStep(step) {
+      currentStep = Math.max(1, Math.min(4, step));
+      document.querySelectorAll('.wizard-step-btn').forEach(btn => {
+        const active = Number(btn.dataset.step) === currentStep;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.wizard-pane').forEach(p => {
+        p.classList.toggle('active', Number(p.dataset.pane) === currentStep);
+      });
+      document.getElementById('wiz-prev').disabled = currentStep === 1;
+      document.getElementById('wiz-next').style.display = currentStep === 4 ? 'none' : 'inline-block';
+      document.getElementById('wiz-step-indicator').textContent = `Step ${currentStep} of 4`;
+      if (currentStep === 4) updateWizardReview();
+    }
+
+    function collectBranding() {
+      const firm = document.getElementById('wiz-firm').value.trim();
+      if (!firm) return null;
+      const accent = document.getElementById('wiz-accent').value.trim();
+      return {
+        firm_name: firm,
+        auditor_name: document.getElementById('wiz-auditor').value.trim() || null,
+        auditor_contact: document.getElementById('wiz-contact').value.trim() || null,
+        accent_color_hex: HEX_RE.test(accent) ? accent : null,
+      };
+    }
+
+    function collectManualNraEntries() {
+      const rows = Array.from(document.querySelectorAll('#nra-entries-container .nra-entry-row'));
+      const out = [];
+      rows.forEach((row, idx) => {
+        const eventDate = row.querySelector('.nra-date').value.trim();
+        const desc = row.querySelector('.nra-desc').value.trim();
+        if (!eventDate || !desc) return;
+        out.push({
+          entry_id: `nra-${idx + 1}`,
+          event_date: eventDate,
+          end_date: row.querySelector('.nra-end-date').value.trim() || null,
+          category: row.querySelector('.nra-category').value,
+          description: desc,
+          reported_by: row.querySelector('.nra-reported-by').value.trim() || null,
+          estimated_impact_note: row.querySelector('.nra-impact').value.trim() || null,
+        });
+      });
+      return out;
+    }
+
+    function updateWizardReview() {
+      const el = document.getElementById('wizard-review');
+      if (!el) return;
+      const fuel = document.getElementById('wiz-fuel').value;
+      const postal = document.getElementById('wiz-postal').value.trim();
+      const lat = document.getElementById('wiz-lat').value.trim();
+      const lon = document.getElementById('wiz-lon').value.trim();
+      const tariff = document.getElementById('wiz-tariff').value || 'flat_rate';
+      const region = document.getElementById('wiz-region').value || 'manual';
+      const basis = document.getElementById('wiz-basis').value;
+      const nraCount = collectManualNraEntries().length;
+      const locLabel = (lat && lon) ? `${lat}, ${lon}` : (postal || 'Not set');
+      el.innerHTML =
+        `<strong>Review:</strong> Fuel=<code>${esc(fuel)}</code> · Location=<code>${esc(locLabel)}</code> · `
+        + `Tariff=<code>${esc(tariff)}</code> · Emissions=<code>${esc(region)} (${esc(basis)})</code> · `
+        + `NRA events=<code>${nraCount}</code> · Locale=<code>${esc(currentLocale.toUpperCase())}</code>`;
+    }
+
+    function addNraRow() {
+      nraCounter += 1;
+      const container = document.getElementById('nra-entries-container');
+      const row = document.createElement('div');
+      row.className = 'nra-entry-row';
+      row.dataset.nraId = String(nraCounter);
+      row.innerHTML =
+        `<div class="grid-3">`
+        + `<div><label>Event Date *</label><input class="nra-date" type="date" /></div>`
+        + `<div><label>End Date (optional)</label><input class="nra-end-date" type="date" /></div>`
+        + `<div><label>Category</label><select class="nra-category">`
+        + `<option value="occupancy_change">occupancy_change</option>`
+        + `<option value="schedule_change">schedule_change</option>`
+        + `<option value="equipment_addition">equipment_addition</option>`
+        + `<option value="equipment_removal">equipment_removal</option>`
+        + `<option value="floor_area_change">floor_area_change</option>`
+        + `<option value="weather_anomaly">weather_anomaly</option>`
+        + `<option value="other">other</option>`
+        + `</select></div></div>`
+        + `<div class="grid-3" style="margin-top:8px;">`
+        + `<div><label>Description *</label><input class="nra-desc" type="text" placeholder="e.g., New server rack installed" /></div>`
+        + `<div><label>Reported By (optional)</label><input class="nra-reported-by" type="text" placeholder="Facility manager" /></div>`
+        + `<div><label>Impact Note (optional)</label><input class="nra-impact" type="text" placeholder="Est. +5 kW continuous" /></div>`
+        + `</div>`
+        + `<div style="margin-top:8px; text-align:right;"><button type="button" class="danger-outline remove-nra-btn" style="width:auto; padding:4px 12px; font-size:0.78rem;">Remove</button></div>`;
+      row.querySelector('.remove-nra-btn').onclick = () => row.remove();
+      container.appendChild(row);
+    }
 
     async function loadPresets() {
       const resp = await fetch('/api/datasets');
@@ -245,6 +726,35 @@
       updateDesc();
     }
 
+    async function loadTariffsAndRegions() {
+      try {
+        const resp = await fetch('/api/tariffs');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const tSel = document.getElementById('wiz-tariff');
+        const templates = data.canadian_tariff_templates || [];
+        templates.forEach(id => {
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = id;
+          tSel.appendChild(opt);
+        });
+        document.getElementById('tariff-availability-note').textContent = templates.length
+          ? `${templates.length} Canadian provincial tariff templates loaded from mv_engine (ON TOU/ULO, Class A/B, QC Rate G/M/DT, BC/AB).`
+          : 'Provincial tariff templates will activate automatically when modules.mv_engine V2.1 templates are loaded; flat rate fallback is active.';
+
+        const rSel = document.getElementById('wiz-region');
+        (data.emission_regions || []).forEach(code => {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = code;
+          rSel.appendChild(opt);
+        });
+      } catch (_err) {
+        // Leave default fallback options.
+      }
+    }
+
     function renderTrace(targetId, trace) {
       document.getElementById(targetId).innerHTML = (trace || []).map(t => {
         const cls = t.status === 'ok' ? 'pass' : (t.status === 'insufficient_data' ? 'fail' : 'warn');
@@ -252,11 +762,22 @@
       }).join('');
     }
 
+    function getZeroDropoutSpans(exp) {
+      if (Array.isArray(exp.zero_dropout_spans) && exp.zero_dropout_spans.length) return exp.zero_dropout_spans;
+      if (exp.meter_profile && Array.isArray(exp.meter_profile.zero_dropout_spans) && exp.meter_profile.zero_dropout_spans.length) {
+        return exp.meter_profile.zero_dropout_spans;
+      }
+      if (exp.meter_profile && exp.meter_profile.sufficiency && Array.isArray(exp.meter_profile.sufficiency.zero_dropout_spans)) {
+        return exp.meter_profile.sufficiency.zero_dropout_spans;
+      }
+      return [];
+    }
+
     function renderExploratoryChart(exp) {
       const svg = document.getElementById('exploratory-chart');
       const pts = exp.raw_points || [];
       if (!pts.length) { svg.innerHTML = ''; return; }
-      const W = 860, H = 300, padL = 62, padR = 56, padT = 26, padB = 54;
+      const W = 860, H = 320, padL = 62, padR = 56, padT = 26, padB = 72;
       const plotW = W - padL - padR, plotH = H - padT - padB;
 
       const msList = pts.map(p => Date.parse(p.timestamp));
@@ -265,6 +786,11 @@
         const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
         bandMs.push(Date.UTC(y, m - 1, 1), Date.UTC(y, m, 0));
       });
+      const zeroSpans = getZeroDropoutSpans(exp);
+      zeroSpans.forEach(s => {
+        bandMs.push(Date.parse(s.span_start), Date.parse(s.span_end));
+      });
+
       const minT = Math.min(...msList, ...bandMs);
       const maxT = Math.max(...msList, ...bandMs);
       const spanT = Math.max(maxT - minT, 86400000);
@@ -281,14 +807,38 @@
       const spanTemp = Math.max(maxTemp - minTemp, 1);
       const yTemp = t => padT + plotH - ((t - minTemp) / spanTemp) * plotH;
 
-      const parts = [];
-      // Shaded missing-month gap bands
+      const parts = [
+        `<defs>`,
+        `<pattern id="hatch-dropout" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">`,
+        `<line x1="0" y1="0" x2="0" y2="8" stroke="#f97316" stroke-width="2" stroke-opacity="0.55" />`,
+        `</pattern>`,
+        `</defs>`,
+      ];
+
+      // 1. Shaded explicit missing-month gap bands
       (exp.missing_month_bands || []).forEach(ym => {
         const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
         const x1 = x(Date.UTC(y, m - 1, 1));
         const x2 = x(Date.UTC(y, m, 0));
         parts.push(`<rect x="${x1}" y="${padT}" width="${Math.max(x2 - x1, 4)}" height="${plotH}" fill="#ef4444" fill-opacity="0.22" stroke="#ef4444" stroke-dasharray="4,3"/>`);
-        parts.push(`<text x="${(x1 + x2) / 2}" y="${padT + 14}" fill="#fca5a5" font-size="9" font-weight="700" text-anchor="middle">MISSING ${esc(ym)}</text>`);
+        parts.push(`<text x="${(x1 + x2) / 2}" y="${padT + 14}" fill="#fca5a5" font-size="9" font-weight="700" text-anchor="middle">NaN ${esc(ym)}</text>`);
+      });
+
+      // 2. Section 9 Zero-Dropout & Valid Seasonal Zero bands (distinct pattern + stroke + label for WCAG 1.4.1)
+      zeroSpans.forEach(s => {
+        const x1 = x(Date.parse(s.span_start));
+        const x2 = x(Date.parse(s.span_end));
+        const w = Math.max(x2 - x1, 6);
+        if (s.classification === 'meter_dropout_zero_filled') {
+          parts.push(`<rect x="${x1}" y="${padT}" width="${w}" height="${plotH}" fill="url(#hatch-dropout)" stroke="#f97316" stroke-width="1.4"><title>meter_dropout_zero_filled: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+          parts.push(`<text x="${x1 + w / 2}" y="${padT + 26}" fill="#fed7aa" font-size="8.5" font-weight="700" text-anchor="middle">DROPOUT ${esc(s.zero_days)}d</text>`);
+        } else if (s.classification === 'suspected_meter_dropout') {
+          parts.push(`<rect x="${x1}" y="${padT}" width="${w}" height="${plotH}" fill="#f59e0b" fill-opacity="0.18" stroke="#fbbf24" stroke-dasharray="6,3" stroke-width="1.4"><title>suspected_meter_dropout: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+          parts.push(`<text x="${x1 + w / 2}" y="${padT + 26}" fill="#fef08a" font-size="8.5" font-weight="700" text-anchor="middle">SUSPECT 0 ${esc(s.zero_days)}d</text>`);
+        } else {
+          parts.push(`<rect x="${x1}" y="${padT}" width="${w}" height="${plotH}" fill="#14b8a6" fill-opacity="0.12" stroke="#2dd4bf" stroke-dasharray="2,3" stroke-width="1.2"><title>valid_seasonal_zero: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+          parts.push(`<text x="${x1 + w / 2}" y="${padT + 38}" fill="#99f6e4" font-size="8" font-weight="600" text-anchor="middle">SEASONAL 0</text>`);
+        }
       });
 
       // Axes & horizontal grid
@@ -332,13 +882,12 @@
         if (tseg.length) parts.push(`<polyline fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3,3" points="${tseg.join(' ')}"/>`);
       }
 
-      // Month ticks along x-axis
-      const tickCount = 6;
-      for (let i = 0; i <= tickCount; i++) {
-        const ms = minT + (spanT / tickCount) * i;
+      // Month ticks
+      for (let i = 0; i <= 6; i++) {
+        const ms = minT + (spanT / 6) * i;
         const d = new Date(ms);
         const lbl = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-        parts.push(`<text x="${x(ms)}" y="${H - 30}" fill="#94a3b8" font-size="9.5" text-anchor="middle">${lbl}</text>`);
+        parts.push(`<text x="${x(ms)}" y="${H - 48}" fill="#94a3b8" font-size="9.5" text-anchor="middle">${lbl}</text>`);
       }
 
       // Permanent diagonal watermark
@@ -346,12 +895,18 @@
         + `<text x="0" y="6" fill="#ef4444" fill-opacity="0.28" font-size="22" font-weight="900" text-anchor="middle" letter-spacing="1.5">NOT AUDIT-READY — INSUFFICIENT BASELINE DATA</text>`
         + `</g>`);
 
-      // Legend
-      parts.push(`<line x1="${padL}" y1="${H - 12}" x2="${padL + 16}" y2="${H - 12}" stroke="#38bdf8" stroke-width="2"/><text x="${padL + 22}" y="${H - 8}" fill="#cbd5e1" font-size="10.5">Raw Observed (${esc(exp.meter_profile.detected_unit)})</text>`);
+      // Row 1 Legend
+      parts.push(`<line x1="${padL}" y1="${H - 28}" x2="${padL + 16}" y2="${H - 28}" stroke="#38bdf8" stroke-width="2"/><text x="${padL + 22}" y="${H - 24}" fill="#cbd5e1" font-size="10">Raw Observed (${esc(exp.meter_profile.detected_unit)})</text>`);
       if (hasTemp) {
-        parts.push(`<line x1="${padL + 190}" y1="${H - 12}" x2="${padL + 206}" y2="${H - 12}" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3,3"/><text x="${padL + 212}" y="${H - 8}" fill="#cbd5e1" font-size="10.5">Outdoor Temp (°C)</text>`);
+        parts.push(`<line x1="${padL + 190}" y1="${H - 28}" x2="${padL + 206}" y2="${H - 28}" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3,3"/><text x="${padL + 212}" y="${H - 24}" fill="#cbd5e1" font-size="10">Outdoor Temp (°C)</text>`);
       }
-      parts.push(`<rect x="${padL + 350}" y="${H - 17}" width="12" height="10" fill="#ef4444" fill-opacity="0.28" stroke="#ef4444"/><text x="${padL + 368}" y="${H - 8}" fill="#fca5a5" font-size="10.5">Missing-Month Gap Band</text>`);
+      parts.push(`<rect x="${padL + 340}" y="${H - 33}" width="12" height="10" fill="#ef4444" fill-opacity="0.28" stroke="#ef4444"/><text x="${padL + 358}" y="${H - 24}" fill="#fca5a5" font-size="10">Explicit NaN Missing-Month Band</text>`);
+
+      // Row 2 Legend (Section 9 Zero-Dropout categories)
+      parts.push(`<rect x="${padL}" y="${H - 13}" width="12" height="10" fill="url(#hatch-dropout)" stroke="#f97316"/><text x="${padL + 18}" y="${H - 4}" fill="#fed7aa" font-size="10">meter_dropout_zero_filled (nulled)</text>`);
+      parts.push(`<rect x="${padL + 225}" y="${H - 13}" width="12" height="10" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-dasharray="4,2"/><text x="${padL + 243}" y="${H - 4}" fill="#fef08a" font-size="10">suspected_meter_dropout (nulled)</text>`);
+      parts.push(`<rect x="${padL + 455}" y="${H - 13}" width="12" height="10" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-dasharray="2,2"/><text x="${padL + 473}" y="${H - 4}" fill="#99f6e4" font-size="10">valid_seasonal_zero (preserved)</text>`);
+
       svg.innerHTML = parts.join('');
     }
 
@@ -362,13 +917,25 @@
       document.getElementById('results').style.display = 'none';
       document.getElementById('exploratory-section').style.display = 'block';
       document.getElementById('not-audit-banner').textContent = exp.warning_banner;
+      document.getElementById('not-audit-sub-fr').style.display = currentLocale === 'fr' ? 'block' : 'none';
       document.getElementById('exp-title').textContent = `${data.label} · exploratory raw view`;
+
+      // Explicitly ensure all certified export controls remain disabled in exploratory mode.
+      ['exp-btn-certified-report', 'exp-btn-export-pdf', 'exp-btn-evidence-bundle', 'exp-btn-retscreen'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      });
+
+      const zeroSpans = getZeroDropoutSpans(exp);
+      const dropoutSpans = zeroSpans.filter(s => s.classification !== 'valid_seasonal_zero');
+      const seasonalSpans = zeroSpans.filter(s => s.classification === 'valid_seasonal_zero');
 
       const kpis = [
         ['Audit Status', 'NOT AUDIT-READY', 'Insufficient baseline data'],
         ['Observed Days', `${suff.observed_days} / ${suff.min_required_days}`, 'Required for CalTRACK'],
         ['Missing Intervals', `${suff.missing_interval_count} (${fmt(suff.missing_interval_pct)}%)`, `${exp.meter_profile.date_start} → ${exp.meter_profile.date_end}`],
-        ['Missing Months', `${(exp.missing_month_bands || []).length}`, 'Across 12-month cycle'],
+        ['Missing Months', `${(exp.missing_month_bands || []).length}`, 'Explicit missing calendar months'],
+        ['Zero-Dropout Spans', `${dropoutSpans.length}`, `${seasonalSpans.length} valid seasonal zero(s)`],
         ['Certified Savings', 'WITHHELD', 'Fail-closed guardrail'],
       ];
       document.getElementById('exp-kpis').innerHTML = kpis.map(([k, v, sub]) =>
@@ -378,14 +945,94 @@
       document.getElementById('exp-missing-months').innerHTML = (exp.missing_month_bands && exp.missing_month_bands.length)
         ? exp.missing_month_bands.map(m => `<span class="gap-chip">${esc(m)}</span>`).join('')
         : '<span class="muted">None detected within expected span</span>';
-      document.getElementById('exp-date-gaps').innerHTML = (exp.date_gaps && exp.date_gaps.length)
-        ? exp.date_gaps.map(g => `<span class="gap-chip">${esc(g.gap_start)} → ${esc(g.gap_end)} (${g.missing_days}d)</span>`).join('')
+
+      // Separate explicit NaN missing-data gaps from zero-dropout gaps
+      const explicitGaps = (exp.date_gaps || []).filter(g => !g.reason || g.reason === 'explicit_missing');
+      document.getElementById('exp-date-gaps').innerHTML = explicitGaps.length
+        ? explicitGaps.map(g => `<span class="gap-chip">${esc(g.gap_start)} → ${esc(g.gap_end)} (${esc(g.missing_days)}d · NaN)</span>`).join('')
         : '<span class="muted">None</span>';
+
       document.getElementById('exp-remediation').textContent = exp.remediation_summary;
+
+      document.getElementById('exp-dropout-spans').innerHTML = dropoutSpans.length
+        ? dropoutSpans.map(s =>
+            `<span class="dropout-chip ${esc(s.classification)}" title="${esc(s.evidence)}">${esc(s.classification)}: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d${s.converted_to_null ? ', nulled' : ''})</span>`
+          ).join('')
+        : '<span class="muted">None detected</span>';
+
+      document.getElementById('exp-seasonal-zero-spans').innerHTML = seasonalSpans.length
+        ? seasonalSpans.map(s =>
+            `<span class="dropout-chip valid_seasonal_zero" title="${esc(s.evidence)}">valid_seasonal_zero: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d, preserved)</span>`
+          ).join('')
+        : '<span class="muted">None detected</span>';
 
       renderExploratoryChart(exp);
       renderTrace('exp-trace', data.tool_trace);
       document.getElementById('exp-raw-json').textContent = JSON.stringify(data, null, 2);
+    }
+
+    function renderSlopeBreak(sb) {
+      const card = document.getElementById('slope-break-card');
+      if (!sb || !sb.detected) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      document.getElementById('slope-break-body').textContent =
+        `${sb.diagnostic_note} (Flag-only diagnostic: verified OpenDSM savings are never altered.)`;
+      document.getElementById('slope-break-meta').innerHTML =
+        `<div><span class="muted">Threshold</span><br/><strong>${fmt(sb.threshold_temp_c, 1)} °C</strong></div>`
+        + `<div><span class="muted">Cold Obs (&lt; threshold)</span><br/><strong>${esc(sb.cold_observation_count)}</strong></div>`
+        + `<div><span class="muted">Warm Slope</span><br/><strong>${fmt(sb.warm_slope_kwh_per_c)} kWh/°C</strong></div>`
+        + `<div><span class="muted">Cold Slope</span><br/><strong>${fmt(sb.cold_slope_kwh_per_c)} kWh/°C</strong></div>`
+        + `<div><span class="muted">Slope Ratio</span><br/><strong>${fmt(sb.slope_ratio)}×</strong></div>`
+        + `<div><span class="muted">Breakpoint</span><br/><strong>${sb.breakpoint_temp_c !== null && sb.breakpoint_temp_c !== undefined ? fmt(sb.breakpoint_temp_c, 1) + ' °C' : '—'}</strong></div>`;
+    }
+
+    function renderDualFuel(df) {
+      const sec = document.getElementById('dual-fuel-section');
+      if (!df) {
+        sec.style.display = 'none';
+        return;
+      }
+      sec.style.display = 'block';
+      const cur = df.currency || 'USD';
+      document.getElementById('df-currency-pill').textContent = cur;
+      const items = [
+        ['Net Counterfactual', `${fmt(df.net_counterfactual_kwh)} kWh`, 'Electricity + Natural Gas'],
+        ['Net Actual', `${fmt(df.net_actual_kwh)} kWh`, `${esc(df.reporting_start)} → ${esc(df.reporting_end)}`],
+        ['Net Avoided', `${fmt(df.net_avoided_kwh)} kWh`, `${fmt(df.net_savings_pct)}% net savings`],
+        ['Net Cost Saved', df.net_cost_saved !== null && df.net_cost_saved !== undefined ? `${esc(cur)} ${fmt(df.net_cost_saved)}` : '—', 'Combined fuel bill impact'],
+        ['Net CO₂e Saved', df.net_co2_saved_kg !== null && df.net_co2_saved_kg !== undefined ? `${fmt(df.net_co2_saved_kg)} kg` : '—', 'Combined site emissions'],
+      ];
+      document.getElementById('df-kpis').innerHTML = items.map(([k, v, sub]) =>
+        `<div class="kpi"><div class="label">${esc(k)}</div><div class="val">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`
+      ).join('');
+
+      const rows = [
+        ['Electricity', df.electricity_savings],
+        ['Natural Gas', df.gas_savings],
+      ];
+      document.querySelector('#df-table tbody').innerHTML = rows.map(([label, s]) =>
+        `<tr><td>${esc(label)}</td><td>${fmt(s.counterfactual_kwh)}</td><td>${fmt(s.actual_kwh)}</td>`
+        + `<td>${fmt(s.avoided_kwh)}</td><td>${fmt(s.savings_pct)}%</td>`
+        + `<td>${s.cost_saved !== null && s.cost_saved !== undefined ? esc(cur) + ' ' + fmt(s.cost_saved) : '—'}</td>`
+        + `<td>${s.co2_saved_kg !== null && s.co2_saved_kg !== undefined ? fmt(s.co2_saved_kg) : '—'}</td></tr>`
+      ).join('');
+    }
+
+    function renderManualNraAppendix(entries) {
+      const sec = document.getElementById('nra-manual-section');
+      if (!entries || !entries.length) {
+        sec.style.display = 'none';
+        return;
+      }
+      sec.style.display = 'block';
+      document.querySelector('#nra-manual-table tbody').innerHTML = entries.map(e =>
+        `<tr><td>${esc(e.event_date)}${e.end_date ? ' → ' + esc(e.end_date) : ''}</td>`
+        + `<td><code>${esc(e.category)}</code></td><td>${esc(e.description)}</td>`
+        + `<td>${esc(e.reported_by || '—')}</td><td>${esc(e.estimated_impact_note || '—')}</td></tr>`
+      ).join('');
     }
 
     function renderChart(rows) {
@@ -428,7 +1075,6 @@
       document.getElementById('nre-summary').textContent =
         `${nre.method} · n=${nre.n_observations} · penalty=${fmt(nre.penalty_value)} · min_segment=${nre.min_segment_size} — ${nre.diagnostic_summary}`;
 
-      // Residual SVG chart
       const svg = document.getElementById('nre-chart');
       if (rows && rows.length) {
         const W = 820, H = 230, padL = 62, padR = 20, padT = 22, padB = 42;
@@ -485,7 +1131,7 @@
       const box = document.getElementById('status-box');
       const sec = document.getElementById('results');
       const expSec = document.getElementById('exploratory-section');
-      document.getElementById('pdf-status').style.display = 'none';
+      document.getElementById('export-status').style.display = 'none';
 
       if (!data.ok && data.exploratory_trend) {
         lastAuditResult = null;
@@ -509,17 +1155,33 @@
       lastDatasetId = datasetId;
       box.style.display = 'none';
       sec.style.display = 'block';
+
+      // Optional white-label branding header (strict hex validation before CSS assignment)
+      const brandBar = document.getElementById('brand-bar');
+      if (data.branding && data.branding.firm_name) {
+        const accent = (data.branding.accent_color_hex && HEX_RE.test(data.branding.accent_color_hex))
+          ? data.branding.accent_color_hex : '#38bdf8';
+        brandBar.style.borderLeftColor = accent;
+        brandBar.innerHTML = `<strong>${esc(data.branding.firm_name)}</strong>`
+          + (data.branding.auditor_name ? ` · ${esc(data.branding.auditor_name)}` : '')
+          + (data.branding.auditor_contact ? ` · <span class="muted">${esc(data.branding.auditor_contact)}</span>` : '');
+        brandBar.style.display = 'block';
+      } else {
+        brandBar.style.display = 'none';
+      }
+
       document.getElementById('res-title').textContent = `${data.label} · weather: ${data.weather_source}`;
       const fit = data.goodness_of_fit, sav = data.savings;
       const pill = document.getElementById('g14-pill');
       pill.textContent = fit.passes_ashrae_g14 ? 'ASHRAE G14 PASS' : 'ASHRAE G14 FAIL';
       pill.className = 'pill ' + (fit.passes_ashrae_g14 ? 'pass' : 'fail');
 
+      const cur = sav.currency || 'USD';
       const items = [
         ['Avoided Energy', `${fmt(sav.avoided_kwh)} ${sav.unit}`, `${fmt(sav.savings_pct)}% vs. baseline`],
         ['Uncertainty (±)', `${fmt(sav.uncertainty_pct)}%`, `${fmt(sav.confidence_level * 100, 0)}% confidence`],
         ['Counterfactual', `${fmt(sav.counterfactual_kwh)} ${sav.unit}`, `Actual: ${fmt(sav.actual_kwh)} ${sav.unit}`],
-        ['Cost Saved', sav.cost_saved !== null ? `$${fmt(sav.cost_saved)}` : '—', sav.tariff_id ? `Tariff: ${sav.tariff_id}` : (sav.rate_per_kwh !== null ? `$${fmt(sav.rate_per_kwh)}/${sav.unit}` : '')],
+        ['Cost Saved', sav.cost_saved !== null ? `${cur} ${fmt(sav.cost_saved)}` : '—', sav.tariff_id ? `Tariff: ${sav.tariff_id}` : (sav.rate_per_kwh !== null ? `${cur} ${fmt(sav.rate_per_kwh)}/${sav.unit}` : '')],
         ['CO₂ Saved', sav.co2_saved_kg !== null ? `${fmt(sav.co2_saved_kg)} kg` : '—', sav.emission_factor_metadata ? `${sav.emission_factor_metadata.source} ${sav.emission_factor_metadata.region_code}` : ''],
         ['CV(RMSE) / NMBE / R²', `${fmt(fit.cv_rmse)}% / ${fmt(fit.nmbe)}% / ${fmt(fit.r_squared, 3)}`, `n=${fit.n_observations}`],
       ];
@@ -530,11 +1192,11 @@
       const prov = document.getElementById('provenance-box');
       const provParts = [];
       if (sav.tariff_id) {
-        provParts.push(`<strong>Tariff:</strong> ${esc(sav.tariff_id)} (energy: ${sav.energy_cost_saved !== null ? '$' + fmt(sav.energy_cost_saved) : '—'}, demand: ${sav.demand_cost_saved !== null ? '$' + fmt(sav.demand_cost_saved) : '—'})`);
+        provParts.push(`<strong>Tariff:</strong> ${esc(sav.tariff_id)} (energy: ${sav.energy_cost_saved !== null ? esc(cur) + ' ' + fmt(sav.energy_cost_saved) : '—'}, demand: ${sav.demand_cost_saved !== null ? esc(cur) + ' ' + fmt(sav.demand_cost_saved) : '—'})`);
       }
       if (sav.emission_factor_metadata) {
         const ef = sav.emission_factor_metadata;
-        provParts.push(`<strong>Emission Factor:</strong> ${esc(ef.source)} ${esc(ef.edition)} (${esc(ef.region_code)}, ${ef.effective_year}) — ${esc(ef.kg_co2e_per_kwh)} kg CO₂e/${esc(sav.unit)}`);
+        provParts.push(`<strong>Emission Factor:</strong> ${esc(ef.source)} ${esc(ef.edition)} (${esc(ef.region_code)}, ${esc(ef.effective_year)}, ${esc(ef.factor_basis || 'average')}) — ${esc(ef.kg_co2e_per_kwh)} kg CO₂e/${esc(sav.unit)}`);
       }
       if (provParts.length) {
         prov.innerHTML = provParts.join(' &nbsp;|&nbsp; ');
@@ -543,8 +1205,11 @@
         prov.style.display = 'none';
       }
 
+      renderSlopeBreak(data.slope_break_diagnostic || sav.slope_break_diagnostic || null);
+      renderDualFuel(data.dual_fuel_summary || null);
       renderChart(sav.monthly_comparison || []);
       renderNre(data.nre_result, sav.monthly_comparison || []);
+      renderManualNraAppendix(data.manual_nra_entries || sav.manual_nra_entries || []);
       document.querySelector('#monthly-table tbody').innerHTML = (sav.monthly_comparison || []).map(r =>
         `<tr><td>${esc(r.period_start)} → ${esc(r.period_end)}</td><td>${fmt(r.counterfactual_kwh)}</td><td>${fmt(r.actual_kwh)}</td><td>${fmt(r.avoided_kwh)}</td></tr>`
       ).join('');
@@ -552,45 +1217,70 @@
       document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
     }
 
-    document.getElementById('export-pdf-btn').onclick = async () => {
-      const statusEl = document.getElementById('pdf-status');
-      const btn = document.getElementById('export-pdf-btn');
+    function buildExportPayload(extra = {}) {
+      const branding = collectBranding();
+      const nraEntries = collectManualNraEntries();
+      const base = lastDatasetId
+        ? {
+            dataset_id: lastDatasetId,
+            rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
+            co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
+          }
+        : { run_result: lastAuditResult };
+      return Object.assign(base, {
+        locale: currentLocale,
+        branding: branding,
+        manual_nra_entries: nraEntries.length ? nraEntries : (lastAuditResult?.manual_nra_entries || []),
+      }, extra);
+    }
+
+    async function triggerDownload(endpoint, filename, extra = {}, btnId = null) {
+      const statusEl = document.getElementById('export-status');
+      const btn = btnId ? document.getElementById(btnId) : null;
       if (!lastAuditResult) return;
-      btn.disabled = true;
+      if (btn) btn.disabled = true;
       statusEl.style.display = 'block';
-      statusEl.textContent = 'Verifying number grounding and generating executive PDF...';
+      statusEl.textContent = `Generating ${filename}...`;
       try {
-        const payload = lastDatasetId
-          ? {
-              dataset_id: lastDatasetId,
-              rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
-              co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
-            }
-          : { run_result: lastAuditResult };
-        const resp = await fetch('/api/export/pdf', {
+        const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(buildExportPayload(extra)),
         });
         if (!resp.ok) {
-          const err = await resp.json();
-          statusEl.textContent = `PDF export refused: ${err.error_message || resp.statusText}`;
+          let detail = resp.statusText;
+          try {
+            const err = await resp.json();
+            detail = err.error_message || detail;
+          } catch (_e) { /* ignore */ }
+          statusEl.textContent = `Export refused (${resp.status}): ${detail}`;
           return;
         }
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${(lastDatasetId || 'meter-audit-report').replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`;
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        statusEl.textContent = 'Grounded executive PDF downloaded.';
+        statusEl.textContent = `Downloaded ${filename}.`;
       } finally {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
       }
-    };
+    }
+
+    const safeSlug = () => (lastDatasetId || 'meter-audit-report').replace(/[^A-Za-z0-9_-]/g, '-');
+
+    document.getElementById('export-pdf-btn').onclick = () =>
+      triggerDownload('/api/export/pdf', `${safeSlug()}.pdf`, {}, 'export-pdf-btn');
+    document.getElementById('export-bundle-btn').onclick = () =>
+      triggerDownload('/api/export/evidence-bundle', `${safeSlug()}-evidence-bundle.zip`, {}, 'export-bundle-btn');
+    document.getElementById('export-retscreen-csv-btn').onclick = () =>
+      triggerDownload('/api/export/retscreen', `${safeSlug()}-retscreen.csv`, { format: 'csv' }, 'export-retscreen-csv-btn');
+    document.getElementById('export-retscreen-xlsx-btn').onclick = () =>
+      triggerDownload('/api/export/retscreen', `${safeSlug()}-retscreen.xlsx`, { format: 'xlsx' }, 'export-retscreen-xlsx-btn');
 
     document.getElementById('run-preset').onclick = async () => {
       const btn = document.getElementById('run-preset');
@@ -604,6 +1294,9 @@
             dataset_id: dsId,
             rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
             co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
+            locale: currentLocale,
+            branding: collectBranding(),
+            manual_nra_entries: collectManualNraEntries(),
           }),
         });
         renderResult(await resp.json(), dsId);
@@ -615,11 +1308,38 @@
       const fd = new FormData(e.target);
       if (document.getElementById('rate').value) fd.append('rate_per_kwh', document.getElementById('rate').value);
       if (document.getElementById('co2').value) fd.append('co2_factor_kg_per_kwh', document.getElementById('co2').value);
-      const resp = await fetch('/api/run/upload', { method: 'POST', body: fd });
-      renderResult(await resp.json(), null);
+      fd.set('locale', currentLocale);
+      const branding = collectBranding();
+      if (branding) fd.set('branding_json', JSON.stringify(branding));
+      const nraEntries = collectManualNraEntries();
+      if (nraEntries.length) fd.set('manual_nra_entries', JSON.stringify(nraEntries));
+      const submitBtn = document.getElementById('wiz-submit');
+      submitBtn.disabled = true;
+      try {
+        const resp = await fetch('/api/run/upload', { method: 'POST', body: fd });
+        renderResult(await resp.json(), null);
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+
+    // Wire wizard controls & locale toggle
+    document.querySelectorAll('#locale-toggle button').forEach(btn => {
+      btn.onclick = () => setLocale(btn.dataset.locale);
+    });
+    document.getElementById('wiz-locale').onchange = (e) => setLocale(e.target.value);
+    document.querySelectorAll('.wizard-step-btn').forEach(btn => {
+      btn.onclick = () => setWizardStep(Number(btn.dataset.step));
+    });
+    document.getElementById('wiz-prev').onclick = () => setWizardStep(currentStep - 1);
+    document.getElementById('wiz-next').onclick = () => setWizardStep(currentStep + 1);
+    document.getElementById('add-nra-btn').onclick = addNraRow;
+    document.getElementById('wiz-fuel').onchange = (e) => {
+      document.getElementById('gas-files-row').style.display = e.target.value === 'dual_fuel' ? 'grid' : 'none';
     };
 
     loadPresets();
+    loadTariffsAndRegions();
   </script>
 </body>
 </html>
