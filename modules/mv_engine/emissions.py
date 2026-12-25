@@ -1,12 +1,18 @@
 """Versioned US EPA eGRID and Canada ECCC NIR regional grid CO2e emission factors.
 
-All values are pinned to authoritative published government editions for reproducible,
-auditable GHG accounting:
+All values are pinned to authoritative published editions for reproducible, auditable
+GHG accounting:
 
 - **US EPA eGRID2023 (Rev. 2):** Total output CO2e emission rates (lb/MWh), converted
   to kg CO2e/kWh via ``0.45359237 / 1000``. Public Domain (17 U.S.C. § 105).
-- **Canada ECCC NIR2024 (1990–2022, Annex 13):** Electricity consumption intensities
-  (g CO2e/kWh), converted to kg CO2e/kWh via ``/ 1000``. Open Government Licence – Canada.
+- **Canada ECCC NIR2024 (1990–2022, Part 3, Annex 13) — Average:** Electricity
+  consumption intensities (g CO2e/kWh), converted to kg CO2e/kWh via ``/ 1000``.
+  Open Government Licence – Canada.
+- **Canada Provincial Marginal / Operating-Margin Benchmarks — Marginal:** ECCC NIR2024
+  does not publish marginal operating margin (MOM) tables; when ``factor_basis="marginal"``
+  is requested for Canadian regions, published provincial marginal/operating-margin
+  benchmarks (e.g., TAF Ontario 2024 short-run marginal ~207 g CO2e/kWh; gas-margin
+  benchmark for Alberta ~590 g CO2e/kWh) are returned with explicit basis disclosure.
 """
 
 from __future__ import annotations
@@ -14,7 +20,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Final
 
-from contracts import CountryCode, GridEmissionFactor
+from contracts import CountryCode, EmissionFactorBasis, GridEmissionFactor
 
 _LB_PER_MWH_TO_KG_PER_KWH: Final[float] = 0.45359237 / 1000.0
 _EPA_EDITION: Final[str] = "eGRID2023"
@@ -32,6 +38,15 @@ _ECCC_ATTRIBUTION: Final[str] = (
     "(Open Government Licence – Canada)."
 )
 
+_CA_MARGINAL_EDITION: Final[str] = "NIR2024+marginal-benchmark"
+_CA_MARGINAL_YEAR: Final[int] = 2024
+_CA_MARGINAL_ATTRIBUTION_NOTE: Final[str] = (
+    "NOTE: ECCC NIR2024 Annex 13 publishes average consumption intensities only, not marginal "
+    "operating margin (MOM) tables. Value reflects published provincial marginal / "
+    "operating-margin benchmark for electrification screening; verify with local ISO/utility "
+    "dispatch factors for formal offset claims."
+)
+
 
 def _epa_factor(region_code: str, lb_co2e_per_mwh: float) -> GridEmissionFactor:
     return GridEmissionFactor(
@@ -41,6 +56,7 @@ def _epa_factor(region_code: str, lb_co2e_per_mwh: float) -> GridEmissionFactor:
         country_code="US",
         effective_year=_EPA_YEAR,
         kg_co2e_per_kwh=round(lb_co2e_per_mwh * _LB_PER_MWH_TO_KG_PER_KWH, 6),
+        factor_basis="average",
         attribution=_EPA_ATTRIBUTION,
     )
 
@@ -53,7 +69,25 @@ def _eccc_factor(region_code: str, g_co2e_per_kwh: float) -> GridEmissionFactor:
         country_code="CA",
         effective_year=_ECCC_YEAR,
         kg_co2e_per_kwh=round(g_co2e_per_kwh / 1000.0, 6),
+        factor_basis="average",
         attribution=_ECCC_ATTRIBUTION,
+    )
+
+
+def _eccc_marginal_factor(
+    region_code: str,
+    g_co2e_per_kwh: float,
+    specific_note: str,
+) -> GridEmissionFactor:
+    return GridEmissionFactor(
+        source="eccc_nir",
+        edition=_CA_MARGINAL_EDITION,
+        region_code=region_code,
+        country_code="CA",
+        effective_year=_CA_MARGINAL_YEAR,
+        kg_co2e_per_kwh=round(g_co2e_per_kwh / 1000.0, 6),
+        factor_basis="marginal",
+        attribution=f"{specific_note} {_CA_MARGINAL_ATTRIBUTION_NOTE}",
     )
 
 
@@ -126,9 +160,54 @@ _ECCC_NIR2024_G_PER_KWH: Final[dict[str, float]] = {
     "CA-YT": 134.0,
 }
 
+# Published provincial marginal / operating-margin benchmarks (g CO2e/kWh) paired with
+# explicit provenance notes.
+_CA_MARGINAL_BENCHMARKS_G_PER_KWH: Final[dict[str, tuple[float, str]]] = {
+    "CA": (260.0, "Canada blended marginal operating-margin screening benchmark."),
+    "CA-AB": (
+        590.0,
+        "Alberta AESO natural-gas operating-margin benchmark (transitioning fossil pool).",
+    ),
+    "CA-BC": (
+        15.0,
+        "British Columbia hydro-anchored proxy (mirrors NIR2024 consumption intensity; "
+        "thermal imports may raise winter spot marginal emissions).",
+    ),
+    "CA-MB": (2.0, "Manitoba hydro-anchored proxy (mirrors NIR2024 consumption intensity)."),
+    "CA-NB": (450.0, "New Brunswick fossil/import operating-margin screening benchmark."),
+    "CA-NL": (
+        17.0,
+        "Newfoundland and Labrador hydro-anchored proxy (mirrors NIR2024 consumption intensity).",
+    ),
+    "CA-NS": (720.0, "Nova Scotia thermal operating-margin screening benchmark."),
+    "CA-NT": (490.0, "Northwest Territories benchmark (mirrors NIR2024 consumption intensity)."),
+    "CA-NU": (760.0, "Nunavut diesel-grid benchmark (mirrors NIR2024 consumption intensity)."),
+    "CA-ON": (
+        207.0,
+        "Ontario short-run marginal emission factor benchmark (The Atmospheric Fund, 2024 "
+        "guidance, reflecting natural-gas peaker dispatch on the margin).",
+    ),
+    "CA-PE": (
+        450.0,
+        "Prince Edward Island operating-margin benchmark (mirrors NB import margin).",
+    ),
+    "CA-QC": (
+        1.7,
+        "Quebec hydro-anchored direct-combustion proxy (mirrors NIR2024 consumption intensity; "
+        "Hydro-Quebec life-cycle figure is higher when infrastructure/imports are included).",
+    ),
+    "CA-SK": (760.0, "Saskatchewan thermal operating-margin screening benchmark."),
+    "CA-YT": (134.0, "Yukon benchmark (mirrors NIR2024 consumption intensity)."),
+}
+
 GRID_EMISSION_FACTORS: Final[dict[str, GridEmissionFactor]] = {
     **{code: _epa_factor(code, val) for code, val in _EPA_EGRID2023_LB_PER_MWH.items()},
     **{code: _eccc_factor(code, val) for code, val in _ECCC_NIR2024_G_PER_KWH.items()},
+}
+
+CA_MARGINAL_EMISSION_FACTORS: Final[dict[str, GridEmissionFactor]] = {
+    code: _eccc_marginal_factor(code, val, note)
+    for code, (val, note) in _CA_MARGINAL_BENCHMARKS_G_PER_KWH.items()
 }
 
 
@@ -137,12 +216,27 @@ def list_supported_emission_regions() -> tuple[str, ...]:
     return tuple(sorted(GRID_EMISSION_FACTORS))
 
 
-def lookup_emission_factor(region_code: str) -> GridEmissionFactor:
-    """Look up a versioned ``GridEmissionFactor`` by normalized region code.
+def lookup_emission_factor(
+    region_code: str,
+    *,
+    factor_basis: EmissionFactorBasis = "average",
+) -> GridEmissionFactor:
+    """Look up a versioned ``GridEmissionFactor`` by normalized region code and basis.
 
-    Raises ``ValueError`` for unknown region codes (fail-closed; never silently falls back).
+    Raises ``ValueError`` for unknown region codes or unsupported marginal lookups
+    (fail-closed; never silently falls back).
     """
     normalized = region_code.strip().upper()
+    if factor_basis == "marginal":
+        ca_marginal = CA_MARGINAL_EMISSION_FACTORS.get(normalized)
+        if ca_marginal is not None:
+            return ca_marginal
+        if normalized in GRID_EMISSION_FACTORS:
+            raise ValueError(
+                f"Marginal emission factor basis ('marginal') is only supported for Canadian "
+                f"regions in V2.1 (got '{region_code}'). Use factor_basis='average' or provide "
+                "an explicit co2_factor_kg_per_kwh override."
+            )
     factor = GRID_EMISSION_FACTORS.get(normalized)
     if factor is None:
         raise ValueError(
@@ -166,6 +260,7 @@ def resolve_emission_factor(
     *,
     region_code: str | None,
     user_override_kg_per_kwh: float | None,
+    factor_basis: EmissionFactorBasis = "average",
 ) -> tuple[float | None, GridEmissionFactor | None]:
     """Resolve effective ``(co2_factor_kg_per_kwh, emission_factor_metadata)``.
 
@@ -173,8 +268,9 @@ def resolve_emission_factor(
     1. Neither supplied -> ``(None, None)``.
     2. User override only -> ``(user_override, None)`` (exact V1 backwards compatibility).
     3. User override + region code -> user override wins with ``source="user_override"``
-       provenance metadata.
-    4. Region code only -> authoritative lookup from EPA eGRID2023 or ECCC NIR2024.
+       provenance metadata preserving requested ``factor_basis``.
+    4. Region code only -> authoritative lookup from EPA eGRID2023 or ECCC NIR2024
+       (average) / provincial marginal benchmark (marginal).
     """
     if user_override_kg_per_kwh is not None:
         if region_code is None:
@@ -187,12 +283,13 @@ def resolve_emission_factor(
             country_code=_infer_country_code(norm),
             effective_year=datetime.now(UTC).year,
             kg_co2e_per_kwh=user_override_kg_per_kwh,
+            factor_basis=factor_basis,
             attribution="Explicit user-supplied CO2e emission factor override.",
         )
         return user_override_kg_per_kwh, meta
 
     if region_code is not None:
-        factor = lookup_emission_factor(region_code)
+        factor = lookup_emission_factor(region_code, factor_basis=factor_basis)
         return factor.kg_co2e_per_kwh, factor
 
     return None, None

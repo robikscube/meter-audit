@@ -37,8 +37,10 @@ from contracts import (
 from modules.mv_engine._data_prep import (
     build_billing_dataframe,
     build_daily_dataframe,
+    build_hourly_dataframe,
     build_sufficiency_report,
     calendar_month_bounds,
+    extract_hourly_model_parameters,
     extract_model_parameters,
     fahrenheit_to_celsius,
     format_eemeter_warning,
@@ -46,8 +48,9 @@ from modules.mv_engine._data_prep import (
     resolve_timezone,
 )
 from modules.mv_engine._opendsm_compat import OpenDSMRuntime, load_opendsm_runtime
+from modules.mv_engine.diagnostics import detect_cold_climate_slope_break
 from modules.mv_engine.emissions import resolve_emission_factor
-from modules.mv_engine.tariffs import calculate_tariff_savings
+from modules.mv_engine.tariffs import calculate_tariff_breakdown
 
 DEFAULT_CONFIDENCE_LEVEL = 0.90
 DEFAULT_T_TAIL = 2
@@ -123,6 +126,8 @@ def _resolve_artifact(
 def _deserialize_opendsm_model(artifact: BaselineModelArtifact, runtime: OpenDSMRuntime) -> Any:
     if artifact.model_type == ModelType.CALTRACK_DAILY:
         return runtime.DailyModel.from_json(artifact.serialized_model_json)
+    if artifact.model_type == ModelType.HOURLY_NON_SOLAR:
+        return runtime.HourlyModel.from_json(artifact.serialized_model_json)
     return runtime.BillingModel.from_json(artifact.serialized_model_json)
 
 
@@ -146,7 +151,19 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
         tz = resolve_timezone(request.meter_series.source_timezone)
         is_electricity = request.meter_series.fuel_type == FuelType.ELECTRICITY
 
-        if request.model_type == ModelType.CALTRACK_DAILY:
+        is_hourly = request.model_type == ModelType.HOURLY_NON_SOLAR
+        is_billing = request.model_type == ModelType.CALTRACK_BILLING
+
+        if is_hourly:
+            df, total_intervals, missing_intervals = build_hourly_dataframe(
+                request.meter_series,
+                request.weather_series,
+                request.baseline_start,
+                request.baseline_end,
+                tz,
+            )
+            baseline_data = runtime.HourlyBaselineData(df, is_electricity_data=is_electricity)
+        elif request.model_type == ModelType.CALTRACK_DAILY:
             df, total_intervals, missing_intervals = build_daily_dataframe(
                 request.meter_series,
                 request.weather_series,
@@ -167,12 +184,12 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
             baseline_data = runtime.BillingBaselineData(df, is_electricity_data=is_electricity)
             model_cls = runtime.BillingModel
 
-        is_billing = request.model_type == ModelType.CALTRACK_BILLING
         sufficiency = build_sufficiency_report(
             baseline_data,
             total_intervals=total_intervals,
             missing_intervals=missing_intervals,
             is_billing=is_billing,
+            is_hourly=is_hourly,
             window_start=request.baseline_start,
             window_end=request.baseline_end,
         )
@@ -183,8 +200,14 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
                 error_message=format_sufficiency_error(sufficiency),
             )
 
-        model = model_cls().fit(baseline_data, ignore_disqualification=False)
-        selected_model_name, parameters = extract_model_parameters(model)
+        if is_hourly:
+            model = runtime.HourlyModel(settings=runtime.HourlyNonSolarSettings()).fit(
+                baseline_data, ignore_disqualification=False
+            )
+            selected_model_name, parameters = extract_hourly_model_parameters(model)
+        else:
+            model = model_cls().fit(baseline_data, ignore_disqualification=False)
+            selected_model_name, parameters = extract_model_parameters(model)
         serialized_json = str(model.to_json())
         baseline_model_id = _deterministic_model_id(
             model_type=request.model_type,
@@ -440,7 +463,17 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
         tz = resolve_timezone(model_tz_name)
         is_electricity = request.post_meter_series.fuel_type == FuelType.ELECTRICITY
 
-        if artifact.model_type == ModelType.CALTRACK_DAILY:
+        if artifact.model_type == ModelType.HOURLY_NON_SOLAR:
+            df, _, _ = build_hourly_dataframe(
+                request.post_meter_series,
+                request.post_weather_series,
+                None,
+                None,
+                tz,
+            )
+            reporting_data = runtime.HourlyReportingData(df, is_electricity_data=is_electricity)
+            data_frequency = runtime.ModelChoice.HOURLY
+        elif artifact.model_type == ModelType.CALTRACK_DAILY:
             df, _, _ = build_daily_dataframe(
                 request.post_meter_series,
                 request.post_weather_series,
@@ -513,15 +546,27 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
 
         energy_cost_saved: float | None = None
         demand_cost_saved: float | None = None
+        carbon_levy_saved: float | None = None
+        demand_billing_unit = None
+        currency = None
         cost_saved: float | None = None
         tariff_id: str | None = None
         if request.tariff_schedule is not None:
-            energy_cost_saved, demand_cost_saved, cost_saved = calculate_tariff_savings(
+            breakdown = calculate_tariff_breakdown(
                 tariff=request.tariff_schedule,
                 monthly_comparison=monthly_rows,
                 baseline_peak_kw=request.baseline_peak_kw,
                 reporting_peak_kw=request.reporting_peak_kw,
+                baseline_peak_kva=request.baseline_peak_kva,
+                reporting_peak_kva=request.reporting_peak_kva,
+                meter_unit=artifact.unit,
             )
+            energy_cost_saved = breakdown.energy_cost_saved
+            demand_cost_saved = breakdown.demand_cost_saved
+            carbon_levy_saved = breakdown.carbon_levy_saved
+            cost_saved = breakdown.total_cost_saved
+            demand_billing_unit = breakdown.demand_billing_unit
+            currency = request.tariff_schedule.currency
             tariff_id = request.tariff_schedule.tariff_id
         else:
             cost_saved = (
@@ -531,9 +576,17 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
         effective_co2_factor, emission_meta = resolve_emission_factor(
             region_code=request.emission_region_code,
             user_override_kg_per_kwh=request.co2_factor_kg_per_kwh,
+            factor_basis=request.emission_factor_basis,
         )
         co2_saved_kg = (
             avoided * effective_co2_factor if effective_co2_factor is not None else None
+        )
+
+        # Flag-only extreme-cold heat-pump switchover diagnostic (never alters opendsm math).
+        slope_break_diagnostic = (
+            detect_cold_climate_slope_break(pred_df)
+            if request.check_cold_climate_slope_break
+            else None
         )
 
         result = SavingsResult(
@@ -551,11 +604,16 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
             rate_per_kwh=request.rate_per_kwh,
             co2_factor_kg_per_kwh=effective_co2_factor,
             cost_saved=cost_saved,
+            currency=currency,
             co2_saved_kg=co2_saved_kg,
             energy_cost_saved=energy_cost_saved,
             demand_cost_saved=demand_cost_saved,
+            carbon_levy_saved=carbon_levy_saved,
+            demand_billing_unit=demand_billing_unit,
             tariff_id=tariff_id,
             emission_factor_metadata=emission_meta,
+            slope_break_diagnostic=slope_break_diagnostic,
+            manual_nra_entries=request.manual_nra_entries,
             monthly_comparison=monthly_rows,
         )
         return CalculateSavingsOutput(status=ToolStatus.OK, savings=result)
