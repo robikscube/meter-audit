@@ -1,4 +1,4 @@
-"""Thin MCP protocol adapter exposing the 13 deterministic V2.2 M&V 2.0 tools."""
+"""Thin MCP protocol adapter exposing the 15 deterministic V2.5 M&V 2.0 tools."""
 
 from modules.mcp_server.http_transport import build_streamable_http_app
 from modules.mcp_server.security import (
@@ -11,6 +11,7 @@ from modules.mcp_server.security import (
     ephemeral_uploaded_file,
     load_security_config_from_env,
     reject_host_path_in_remote_mode,
+    resolve_workspace_path,
     sanitize_upload_filename,
     validate_egress_redirect,
     validate_egress_url,
@@ -33,6 +34,7 @@ __all__ = [
     "ephemeral_uploaded_file",
     "load_security_config_from_env",
     "reject_host_path_in_remote_mode",
+    "resolve_workspace_path",
     "sanitize_upload_filename",
     "validate_egress_redirect",
     "validate_egress_url",
