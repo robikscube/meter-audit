@@ -1,0 +1,19 @@
+{
+  "name": "Tooltip",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-tooltip",
+  "ariaRoles": ["tooltip"],
+  "keyboardInteractions": [
+    "Focus on trigger opens tooltip",
+    "Escape dismisses tooltip"
+  ],
+  "allowedTokens": [
+    "--ma-bg-elevated",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-radius-sm"
+  ],
+  "wcagContrast": "AA >= 4.5:1 tooltip text on elevated host surface",
+  "props": ["sideOffset", "delayDuration", "children"]
+}

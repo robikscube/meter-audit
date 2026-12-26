@@ -1,0 +1,136 @@
+{
+  "kind": "exploratory",
+  "exploratory": {
+    "schema_version": "2.1.0",
+    "payload_id": "exp-syracuse-341-1-pre",
+    "site_id": "SYRACUSE-341-1",
+    "generated_at": "2025-11-15T14:35:00Z",
+    "audit_status": "NOT_AUDIT_READY",
+    "warning_banner": "NOT AUDIT-READY — INSUFFICIENT BASELINE DATA",
+    "export_certified_report_allowed": false,
+    "meter_profile": {
+      "schema_version": "2.1.0",
+      "file_path": "/raw/syracuse_daily_341_1_before.csv",
+      "detected_columns": ["date", "overall_kwh", "hvac_kwh", "outdoor_temp_c"],
+      "mapped_timestamp_column": "date",
+      "mapped_value_column": "overall_kwh",
+      "meter_scope": "whole_building",
+      "detected_unit": "kWh",
+      "granularity": "daily",
+      "date_start": "2022-01-01",
+      "date_end": "2022-11-13",
+      "total_intervals": 317,
+      "missing_interval_count": 70,
+      "outlier_timestamps": [],
+      "zero_dropout_spans": [
+        {
+          "span_start": "2022-07-01",
+          "span_end": "2022-08-31",
+          "zero_days": 62,
+          "classification": "meter_dropout_zero_filled",
+          "converted_to_null": true,
+          "evidence": "Whole-building electricity meter reported continuous 0.0 kWh across peak cooling summer months; nulled per CalTRACK §2.2.1.4."
+        }
+      ],
+      "sufficiency": {
+        "status": "fail",
+        "passed": false,
+        "min_required_days": 329,
+        "observed_days": 247,
+        "missing_interval_count": 70,
+        "missing_interval_pct": 22.08,
+        "reasons": [
+          "Observed valid baseline days (247) below required minimum (329 / 365).",
+          "Missing full calendar months during cooling season: 2022-07, 2022-08."
+        ],
+        "missing_calendar_months": ["2022-07", "2022-08"],
+        "date_gaps": [
+          {
+            "gap_start": "2022-07-01",
+            "gap_end": "2022-08-31",
+            "missing_days": 62,
+            "reason": "meter_dropout_zero_filled"
+          },
+          {
+            "gap_start": "2022-05-12",
+            "gap_end": "2022-05-19",
+            "missing_days": 8,
+            "reason": "explicit_missing"
+          }
+        ],
+        "zero_dropout_spans": [
+          {
+            "span_start": "2022-07-01",
+            "span_end": "2022-08-31",
+            "zero_days": 62,
+            "classification": "meter_dropout_zero_filled",
+            "converted_to_null": true,
+            "evidence": "Whole-building electricity meter reported continuous 0.0 kWh across peak cooling summer months; nulled per CalTRACK §2.2.1.4."
+          }
+        ],
+        "remediation_guidance": "Supply utility-verified billing or interval data covering 2022-07 and 2022-08 plus Nov 14–Dec 31, 2022 in /cleaned/ before re-running fit_baseline."
+      }
+    },
+    "raw_points": [
+      { "timestamp": "2022-01-15T00:00:00Z", "observed_value": 1420, "temperature_c": -6.2, "zero_classification": null },
+      { "timestamp": "2022-02-15T00:00:00Z", "observed_value": 1310, "temperature_c": -3.1, "zero_classification": null },
+      { "timestamp": "2022-03-15T00:00:00Z", "observed_value": 1120, "temperature_c": 2.4, "zero_classification": null },
+      { "timestamp": "2022-04-15T00:00:00Z", "observed_value": 980, "temperature_c": 9.8, "zero_classification": null },
+      { "timestamp": "2022-05-01T00:00:00Z", "observed_value": 890, "temperature_c": 14.5, "zero_classification": null },
+      { "timestamp": "2022-05-15T00:00:00Z", "observed_value": null, "temperature_c": 16.2, "zero_classification": null },
+      { "timestamp": "2022-06-15T00:00:00Z", "observed_value": 1060, "temperature_c": 20.4, "zero_classification": null },
+      { "timestamp": "2022-07-01T00:00:00Z", "observed_value": null, "temperature_c": 23.1, "zero_classification": "meter_dropout_zero_filled" },
+      { "timestamp": "2022-07-15T00:00:00Z", "observed_value": null, "temperature_c": 24.5, "zero_classification": "meter_dropout_zero_filled" },
+      { "timestamp": "2022-08-01T00:00:00Z", "observed_value": null, "temperature_c": 23.9, "zero_classification": "meter_dropout_zero_filled" },
+      { "timestamp": "2022-08-15T00:00:00Z", "observed_value": null, "temperature_c": 22.8, "zero_classification": "meter_dropout_zero_filled" },
+      { "timestamp": "2022-09-15T00:00:00Z", "observed_value": 990, "temperature_c": 16.9, "zero_classification": null },
+      { "timestamp": "2022-10-15T00:00:00Z", "observed_value": 1150, "temperature_c": 9.3, "zero_classification": null },
+      { "timestamp": "2022-11-13T00:00:00Z", "observed_value": 1290, "temperature_c": 4.1, "zero_classification": null }
+    ],
+    "missing_month_bands": ["2022-07", "2022-08"],
+    "date_gaps": [
+      {
+        "gap_start": "2022-07-01",
+        "gap_end": "2022-08-31",
+        "missing_days": 62,
+        "reason": "meter_dropout_zero_filled"
+      },
+      {
+        "gap_start": "2022-05-12",
+        "gap_end": "2022-05-19",
+        "missing_days": 8,
+        "reason": "explicit_missing"
+      }
+    ],
+    "zero_dropout_spans": [
+      {
+        "span_start": "2022-07-01",
+        "span_end": "2022-08-31",
+        "zero_days": 62,
+        "classification": "meter_dropout_zero_filled",
+        "converted_to_null": true,
+        "evidence": "Whole-building electricity meter reported continuous 0.0 kWh across peak cooling summer months; nulled per CalTRACK §2.2.1.4."
+      }
+    ],
+    "remediation_summary": "Baseline period fails ASHRAE/CalTRACK sufficiency: 247 valid days observed vs. 329 minimum required. Months 2022-07 and 2022-08 contain zero-filled meter dropouts (nulled). Request complete utility CSVs in chat so cleaned files are written to /cleaned/ before audit modeling."
+  },
+  "bill_rows": [
+    { "row_id": "s-01", "period_start": "2022-01-01", "period_end": "2022-01-31", "fuel_type": "electricity", "consumption_value": 1420, "unit": "kWh", "peak_kw": null, "avg_temperature_c": -6.2, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-02", "period_start": "2022-02-01", "period_end": "2022-02-28", "fuel_type": "electricity", "consumption_value": 1310, "unit": "kWh", "peak_kw": null, "avg_temperature_c": -3.1, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-03", "period_start": "2022-03-01", "period_end": "2022-03-31", "fuel_type": "electricity", "consumption_value": 1120, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 2.4, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-04", "period_start": "2022-04-01", "period_end": "2022-04-30", "fuel_type": "electricity", "consumption_value": 980, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 9.8, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-05", "period_start": "2022-05-01", "period_end": "2022-05-11", "fuel_type": "electricity", "consumption_value": 890, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 14.5, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-06", "period_start": "2022-05-12", "period_end": "2022-05-19", "fuel_type": "electricity", "consumption_value": null, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 16.2, "status": "missing", "source_note": "Explicit NaN gap (8 days)" },
+    { "row_id": "s-07", "period_start": "2022-06-01", "period_end": "2022-06-30", "fuel_type": "electricity", "consumption_value": 1060, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 20.4, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-08", "period_start": "2022-07-01", "period_end": "2022-07-31", "fuel_type": "electricity", "consumption_value": null, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 24.5, "status": "dropout", "source_note": "Zero-filled dropout nulled (2022-07)" },
+    { "row_id": "s-09", "period_start": "2022-08-01", "period_end": "2022-08-31", "fuel_type": "electricity", "consumption_value": null, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 23.4, "status": "dropout", "source_note": "Zero-filled dropout nulled (2022-08)" },
+    { "row_id": "s-10", "period_start": "2022-09-01", "period_end": "2022-09-30", "fuel_type": "electricity", "consumption_value": 990, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 16.9, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-11", "period_start": "2022-10-01", "period_end": "2022-10-31", "fuel_type": "electricity", "consumption_value": 1150, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 9.3, "status": "ok", "source_note": "Syracuse Figshare 341_1" },
+    { "row_id": "s-12", "period_start": "2022-11-01", "period_end": "2022-11-13", "fuel_type": "electricity", "consumption_value": 1290, "unit": "kWh", "peak_kw": null, "avg_temperature_c": 4.1, "status": "ok", "source_note": "Truncated baseline end" }
+  ],
+  "exports": [
+    { "id": "pdf", "label": "Executive Report (PDF)", "label_fr": "Rapport exécutif (PDF)", "path": "/exports/syracuse_341_1_report.pdf", "format": "PDF", "ready": false },
+    { "id": "retscreen", "label": "RETScreen Handoff (XLSX)", "label_fr": "Transfert RETScreen (XLSX)", "path": "/exports/syracuse_341_1_retscreen.xlsx", "format": "XLSX", "ready": false },
+    { "id": "bundle", "label": "Audit Evidence Bundle (ZIP)", "label_fr": "Dossier de preuves (ZIP)", "path": "/exports/syracuse_341_1_evidence.zip", "format": "ZIP", "ready": false }
+  ]
+}

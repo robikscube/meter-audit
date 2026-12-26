@@ -1,0 +1,24 @@
+{
+  "name": "InlineSummaryCard",
+  "category": "layout_shell",
+  "version": "0.1.0",
+  "radixPrimitive": null,
+  "ariaRoles": ["region", "status", "alert", "img", "button"],
+  "keyboardInteractions": ["Tab focuses Expand Review Board or Retry button; Enter/Space activates"],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-bg-subtle",
+    "--ma-border-subtle",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-data-actual",
+    "--ma-data-counterfactual",
+    "--ma-data-gap-fill",
+    "--ma-data-gap-stroke",
+    "--ma-audit-fail",
+    "--ma-radius-sm",
+    "--ma-radius-lg"
+  ],
+  "wcagContrast": "AA >= 4.5:1 KPI values and labels; compact <= 320px height avoids nested iframe scroll",
+  "props": ["data", "loading", "locale", "onExpand", "onRetry"]
+}

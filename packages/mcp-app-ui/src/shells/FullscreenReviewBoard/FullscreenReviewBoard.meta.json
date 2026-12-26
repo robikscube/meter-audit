@@ -1,0 +1,35 @@
+{
+  "name": "FullscreenReviewBoard",
+  "category": "layout_shell",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-tabs + @radix-ui/react-scroll-area",
+  "ariaRoles": ["region", "banner", "tablist", "tab", "tabpanel", "complementary", "button"],
+  "keyboardInteractions": [
+    "ArrowLeft / ArrowRight switches review board tabs",
+    "Tab moves between top bar controls, tabpanel, and Pre-Audit Flags rail"
+  ],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-bg-subtle",
+    "--ma-border-subtle",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-data-nre",
+    "--ma-data-nre-bg",
+    "--ma-markup-accent",
+    "--ma-radius-sm",
+    "--ma-radius-md",
+    "--ma-radius-lg"
+  ],
+  "wcagContrast": "AA >= 4.5:1 across tabs, executive summary, checklists, export locks, and flags rail",
+  "props": [
+    "data",
+    "loading",
+    "initialLocale",
+    "initialFlags",
+    "onAskAi",
+    "onSaveFlag",
+    "onExitFullscreen"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "AuditStatusBanner",
+  "category": "domain_component",
+  "version": "0.1.0",
+  "radixPrimitive": null,
+  "ariaRoles": ["status", "alert"],
+  "keyboardInteractions": ["Non-dismissible on exploratory mode; no interactive dismiss button"],
+  "allowedTokens": [
+    "--ma-bg-subtle",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-data-actual",
+    "--ma-audit-fail",
+    "--ma-audit-fail-bg",
+    "--ma-audit-fail-text",
+    "--ma-radius-md"
+  ],
+  "wcagContrast": "AAA/AA >= 7:1 crimson guardrail; AA >= 4.5:1 G14 metrics",
+  "props": ["mode", "goodnessOfFit", "exploratory", "locale", "compact"]
+}

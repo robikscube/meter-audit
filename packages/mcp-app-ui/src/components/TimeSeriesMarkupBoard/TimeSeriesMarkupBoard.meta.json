@@ -1,0 +1,41 @@
+{
+  "name": "TimeSeriesMarkupBoard",
+  "category": "domain_component",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-popover",
+  "ariaRoles": ["img", "button", "dialog"],
+  "keyboardInteractions": [
+    "Markup Range button opens keyboard-accessible selection popover",
+    "Escape dismisses active markup popover"
+  ],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-border-subtle",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-data-actual",
+    "--ma-data-counterfactual",
+    "--ma-data-gap-fill",
+    "--ma-data-gap-stroke",
+    "--ma-data-nre",
+    "--ma-markup-accent",
+    "--ma-markup-fill",
+    "--ma-radius-md"
+  ],
+  "wcagContrast": "Non-color encoding: solid actual, dashed counterfactual, diagonal hatch gap, diamond/triangle NRE glyphs; >= 3:1 strokes",
+  "props": [
+    "mode",
+    "siteId",
+    "unit",
+    "series",
+    "dateGaps",
+    "missingMonthBands",
+    "nreChangePoints",
+    "slopeBreak",
+    "flags",
+    "locale",
+    "onAskAi",
+    "onSaveFlag"
+  ]
+}

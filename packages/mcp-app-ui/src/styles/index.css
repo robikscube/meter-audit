@@ -1,0 +1,41 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--ma-border-subtle);
+  }
+
+  button,
+  [role="tab"],
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ma-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.ma-surface {
+  background-color: var(--ma-bg-surface);
+  color: var(--ma-text-primary);
+}
+
+.ma-surface-subtle {
+  background-color: var(--ma-bg-subtle);
+  color: var(--ma-text-primary);
+}
+
+.ma-host-stage {
+  background-color: var(--color-background-primary, var(--ma-bg-surface));
+  color: var(--ma-text-primary);
+  font-family: var(--ma-font-sans);
+}

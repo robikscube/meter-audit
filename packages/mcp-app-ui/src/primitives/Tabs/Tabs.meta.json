@@ -1,0 +1,21 @@
+{
+  "name": "Tabs",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-tabs",
+  "ariaRoles": ["tablist", "tab", "tabpanel"],
+  "keyboardInteractions": [
+    "ArrowLeft / ArrowRight moves between tabs",
+    "Home / End jumps to first or last tab",
+    "Tab enters active tabpanel"
+  ],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-border-subtle",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-focus-ring"
+  ],
+  "wcagContrast": "AA >= 4.5:1 active and inactive tab labels",
+  "props": ["value", "defaultValue", "onValueChange"]
+}

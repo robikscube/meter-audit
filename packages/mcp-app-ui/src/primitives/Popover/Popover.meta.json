@@ -1,0 +1,21 @@
+{
+  "name": "Popover",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-popover",
+  "ariaRoles": ["dialog"],
+  "keyboardInteractions": [
+    "Enter / Space opens popover",
+    "Tab cycles focus within popover",
+    "Escape closes popover and restores trigger focus"
+  ],
+  "allowedTokens": [
+    "--ma-bg-elevated",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-radius-md",
+    "--ma-focus-ring"
+  ],
+  "wcagContrast": "AA >= 4.5:1 text inside elevated host surface",
+  "props": ["open", "onOpenChange", "align", "sideOffset", "children"]
+}

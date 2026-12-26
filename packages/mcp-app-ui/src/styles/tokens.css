@@ -1,0 +1,78 @@
+/* Meter-Audit MCP App Token Bridge (Layer 1: Host Chrome | Layer 2: Domain Data) */
+
+:root {
+  color-scheme: light dark;
+
+  /* ==========================================================================
+     LAYER 1: HOST-ADAPTIVE CHROME (MCP Apps SEP-1865 Variables + Fallbacks)
+     Populated dynamically by @modelcontextprotocol/ext-apps applyHostStyleVariables()
+     ========================================================================== */
+
+  /* Surfaces */
+  --ma-bg-canvas: transparent;
+  --ma-bg-surface: var(--color-background-primary, light-dark(#ffffff, #18181b));
+  --ma-bg-subtle: var(--color-background-secondary, light-dark(#f4f4f5, #27272a));
+  --ma-bg-elevated: var(--color-background-tertiary, light-dark(#ffffff, #27272a));
+
+  /* Typography */
+  --ma-text-primary: var(--color-text-primary, light-dark(#09090b, #fafafa));
+  --ma-text-secondary: var(--color-text-secondary, light-dark(#52525b, #a1a1aa));
+  --ma-text-muted: var(--color-text-tertiary, light-dark(#71717a, #71717a));
+
+  /* Borders & Focus */
+  --ma-border-subtle: var(--color-border-primary, light-dark(#e4e4e7, #3f3f46));
+  --ma-border-strong: var(--color-border-secondary, light-dark(#d4d4d8, #52525b));
+  --ma-focus-ring: var(--color-ring-primary, light-dark(oklch(0.55 0.22 255), oklch(0.72 0.18 255)));
+
+  /* Font Stacks */
+  --ma-font-sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif);
+  --ma-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+
+  /* Radii & Spacing */
+  --ma-radius-sm: var(--border-radius-sm, 4px);
+  --ma-radius-md: var(--border-radius-md, 8px);
+  --ma-radius-lg: var(--border-radius-lg, 12px);
+
+  /* ==========================================================================
+     LAYER 2: DOMAIN-SEMANTIC TOKENS (Strictly 6 High-Contrast OKLCH Pairs)
+     Colorblind-safe, WCAG AA/AAA verified across light & dark host themes
+     ========================================================================== */
+
+  /* 1. Actual Metered Series (Deep Cobalt / Bright Sky) */
+  --ma-data-actual: light-dark(oklch(0.45 0.18 255), oklch(0.74 0.15 245));
+
+  /* 2. Counterfactual Baseline (High-Contrast Slate / Cool Silver — paired with dashed stroke) */
+  --ma-data-counterfactual: light-dark(oklch(0.48 0.02 255), oklch(0.78 0.02 255));
+
+  /* 3. Missing-Month / Date Gap Band (Neutral Hatch Fill + Border) */
+  --ma-data-gap-fill: light-dark(oklch(0.88 0.01 255 / 0.45), oklch(0.32 0.01 255 / 0.45));
+  --ma-data-gap-stroke: light-dark(oklch(0.58 0.02 255), oklch(0.62 0.02 255));
+
+  /* 4. NRE Change Point & Cold-Climate <-15°C Slope Break (Amber/Ochre) */
+  --ma-data-nre: light-dark(oklch(0.58 0.17 55), oklch(0.78 0.16 65));
+  --ma-data-nre-bg: light-dark(oklch(0.95 0.05 70), oklch(0.28 0.06 60));
+
+  /* 5. Audit Fail / NOT AUDIT-READY Guardrail (Crimson — Exclusive Use) */
+  --ma-audit-fail: light-dark(oklch(0.50 0.21 25), oklch(0.68 0.20 25));
+  --ma-audit-fail-bg: light-dark(oklch(0.95 0.04 25), oklch(0.26 0.08 25));
+  --ma-audit-fail-text: light-dark(oklch(0.38 0.18 25), oklch(0.92 0.06 25));
+
+  /* 6. Bluebeam Markup Selection & Callout Accent (Crisp Cyan/Teal) */
+  --ma-markup-accent: light-dark(oklch(0.52 0.15 205), oklch(0.76 0.14 200));
+  --ma-markup-fill: light-dark(oklch(0.65 0.14 205 / 0.14), oklch(0.76 0.14 200 / 0.18));
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--ma-bg-canvas);
+  color: var(--ma-text-primary);
+  font-family: var(--ma-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.ma-tabular {
+  font-family: var(--ma-font-mono);
+  font-variant-numeric: tabular-nums;
+}

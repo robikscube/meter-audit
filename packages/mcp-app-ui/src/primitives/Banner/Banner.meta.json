@@ -1,0 +1,23 @@
+{
+  "name": "Banner",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": null,
+  "ariaRoles": ["status", "alert"],
+  "keyboardInteractions": ["Dismiss button activated via Enter/Space when nonDismissible=false"],
+  "allowedTokens": [
+    "--ma-bg-subtle",
+    "--ma-text-primary",
+    "--ma-border-strong",
+    "--ma-data-nre",
+    "--ma-data-nre-bg",
+    "--ma-audit-fail",
+    "--ma-audit-fail-bg",
+    "--ma-audit-fail-text",
+    "--ma-radius-md",
+    "--ma-radius-sm",
+    "--ma-focus-ring"
+  ],
+  "wcagContrast": "AAA/AA >= 7:1 on audit-fail crimson guardrail in light & dark host themes",
+  "props": ["variant", "title", "nonDismissible", "onDismiss", "icon", "children"]
+}
