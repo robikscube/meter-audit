@@ -1,0 +1,19 @@
+{
+  "name": "Table",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": null,
+  "ariaRoles": ["table", "rowgroup", "row", "columnheader", "cell"],
+  "keyboardInteractions": ["Native HTML table navigation; Tab moves across row action buttons"],
+  "allowedTokens": [
+    "--ma-bg-subtle",
+    "--ma-border-subtle",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-markup-accent",
+    "--ma-markup-fill"
+  ],
+  "wcagContrast": "AA >= 4.5:1 header and cell text including flagged rows",
+  "props": ["flagged", "scope", "className", "children"]
+}

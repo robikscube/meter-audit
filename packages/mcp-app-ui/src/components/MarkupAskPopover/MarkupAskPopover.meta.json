@@ -1,0 +1,25 @@
+{
+  "name": "MarkupAskPopover",
+  "category": "domain_component",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-popover",
+  "ariaRoles": ["dialog", "combobox", "textbox", "button"],
+  "keyboardInteractions": [
+    "Tab cycles category select, note textarea, Save Flag, Ask AI",
+    "Escape dismisses popover"
+  ],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-bg-subtle",
+    "--ma-bg-elevated",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-text-muted",
+    "--ma-markup-accent",
+    "--ma-markup-fill",
+    "--ma-radius-sm"
+  ],
+  "wcagContrast": "AA >= 4.5:1 labels, inputs, helper text, and action buttons",
+  "props": ["open", "onOpenChange", "selection", "siteId", "auditStatus", "locale", "onAskAi", "onSaveFlag", "trigger"]
+}

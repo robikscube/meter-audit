@@ -1,0 +1,25 @@
+{
+  "name": "BillTableInspector",
+  "category": "domain_component",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-popover",
+  "ariaRoles": ["group", "table", "row", "columnheader", "cell", "button"],
+  "keyboardInteractions": [
+    "Tab moves across filter buttons, row Flag/Ask buttons, and pagination controls",
+    "Escape closes anchored MarkupAskPopover"
+  ],
+  "allowedTokens": [
+    "--ma-bg-surface",
+    "--ma-bg-subtle",
+    "--ma-border-subtle",
+    "--ma-border-strong",
+    "--ma-text-primary",
+    "--ma-text-secondary",
+    "--ma-markup-accent",
+    "--ma-markup-fill",
+    "--ma-radius-sm",
+    "--ma-radius-md"
+  ],
+  "wcagContrast": "AA >= 4.5:1 tabular figures, filters, badges, and pagination labels",
+  "props": ["siteId", "auditStatus", "rows", "flags", "pageSize", "locale", "onAskAi", "onSaveFlag"]
+}

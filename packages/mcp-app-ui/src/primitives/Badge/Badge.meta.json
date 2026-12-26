@@ -1,0 +1,26 @@
+{
+  "name": "Badge",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": null,
+  "ariaRoles": ["status"],
+  "keyboardInteractions": [],
+  "allowedTokens": [
+    "--ma-bg-subtle",
+    "--ma-text-primary",
+    "--ma-border-strong",
+    "--ma-radius-sm",
+    "--ma-data-actual",
+    "--ma-data-gap-fill",
+    "--ma-data-gap-stroke",
+    "--ma-data-nre",
+    "--ma-data-nre-bg",
+    "--ma-audit-fail",
+    "--ma-audit-fail-bg",
+    "--ma-audit-fail-text",
+    "--ma-markup-accent",
+    "--ma-markup-fill"
+  ],
+  "wcagContrast": "AA >= 4.5:1 text; non-color encoding via border style and optional icon",
+  "props": ["variant", "icon", "children"]
+}

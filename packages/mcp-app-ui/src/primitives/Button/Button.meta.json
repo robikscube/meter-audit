@@ -1,0 +1,22 @@
+{
+  "name": "Button",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-slot",
+  "ariaRoles": ["button"],
+  "keyboardInteractions": ["Enter activates", "Space activates", "Tab moves focus"],
+  "allowedTokens": [
+    "--ma-text-primary",
+    "--ma-bg-surface",
+    "--ma-bg-subtle",
+    "--ma-bg-elevated",
+    "--ma-border-strong",
+    "--ma-focus-ring",
+    "--ma-radius-sm",
+    "--ma-audit-fail",
+    "--ma-audit-fail-bg",
+    "--ma-audit-fail-text"
+  ],
+  "wcagContrast": "AA >= 4.5:1 text across light and dark host themes",
+  "props": ["variant", "size", "asChild", "disabled", "type", "onClick"]
+}

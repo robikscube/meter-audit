@@ -1,0 +1,11 @@
+{
+  "name": "ScrollArea",
+  "category": "primitive",
+  "version": "0.1.0",
+  "radixPrimitive": "@radix-ui/react-scroll-area",
+  "ariaRoles": ["region"],
+  "keyboardInteractions": ["ArrowUp / ArrowDown / PageUp / PageDown scrolls focused viewport"],
+  "allowedTokens": ["--ma-border-strong"],
+  "wcagContrast": "Non-text scrollbar thumb >= 3:1 against host surface where visible",
+  "props": ["className", "children"]
+}

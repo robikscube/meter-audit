@@ -33,6 +33,8 @@ node_modules/
 .next/
 out/
 .vite/
+storybook-static/
+dist-singlefile/
 *.tsbuildinfo
 .turbo/
 npm-debug.log*
