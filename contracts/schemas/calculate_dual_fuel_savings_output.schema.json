@@ -70,12 +70,13 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.2.0",
+          "default": "2.5.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
-            "2.2.0"
+            "2.2.0",
+            "2.5.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -159,12 +160,13 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.2.0",
+          "default": "2.5.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
-            "2.2.0"
+            "2.2.0",
+            "2.5.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -509,12 +511,13 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.2.0",
+          "default": "2.5.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
-            "2.2.0"
+            "2.2.0",
+            "2.5.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -692,12 +695,13 @@
       "title": "Error Message"
     },
     "schema_version": {
-      "default": "2.2.0",
+      "default": "2.5.0",
       "enum": [
         "1.0.0",
         "2.0.0",
         "2.1.0",
-        "2.2.0"
+        "2.2.0",
+        "2.5.0"
       ],
       "title": "Schema Version",
       "type": "string"

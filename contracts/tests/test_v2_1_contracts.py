@@ -60,7 +60,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_1_and_hourly_enums() -> None:
-    assert SCHEMA_VERSION == "2.2.0"
+    assert SCHEMA_VERSION == "2.5.0"
     assert Granularity.HOURLY.value == "hourly"
     assert ModelType.HOURLY_NON_SOLAR.value == "hourly_non_solar"
     assert MODEL_TYPE_GRANULARITY[ModelType.HOURLY_NON_SOLAR] == Granularity.HOURLY

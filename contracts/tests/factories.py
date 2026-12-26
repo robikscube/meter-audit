@@ -6,6 +6,8 @@ from datetime import UTC, date, datetime
 
 from contracts import (
     AshraeG14Thresholds,
+    AuditBundleExportResult,
+    AuditBundleVerificationResult,
     AuditComparisonPayload,
     AuditEvidenceFileHash,
     AuditEvidenceManifest,
@@ -681,4 +683,60 @@ def make_audit_comparison_payload(
                 post_temperature_c=-2.0,
             ),
         ),
+    )
+
+
+def make_audit_bundle_export_result(
+    *,
+    bundle_format: str = "zip",
+) -> AuditBundleExportResult:
+    manifest = make_audit_evidence_manifest().model_copy(
+        update={
+            "tool_version": "2.5.0",
+            "runtime_versions": {
+                "python": "3.13.17",
+                "opendsm": "1.2.7",
+                "ruptures": "1.1.9",
+                "pydantic": "2.11.0",
+            },
+            "bundle_layout": "v2_5_structured",
+        }
+    )
+    fmt = "zip" if bundle_format == "zip" else "directory"
+    return AuditBundleExportResult(
+        bundle_id=manifest.bundle_id,
+        site_id=manifest.site_id,
+        bundle_format=fmt,
+        bundle_path=(
+            "exports/bundle-001.zip" if fmt == "zip" else "exports/bundle-001"
+        ),
+        bundle_sha256="d" * 64 if fmt == "zip" else None,
+        manifest=manifest,
+        file_count=len(manifest.entries),
+    )
+
+
+def make_audit_bundle_verification_result(
+    *,
+    verified: bool = True,
+) -> AuditBundleVerificationResult:
+    if verified:
+        return AuditBundleVerificationResult(
+            bundle_path="exports/bundle-001.zip",
+            verified=True,
+            manifest_valid=True,
+            digests_valid=True,
+            grounding_valid=True,
+            checked_file_count=1,
+            manifest=make_audit_evidence_manifest(),
+        )
+    return AuditBundleVerificationResult(
+        bundle_path="exports/bundle-001.zip",
+        verified=False,
+        manifest_valid=True,
+        digests_valid=False,
+        grounding_valid=True,
+        checked_file_count=1,
+        mismatched_paths=("outputs/savings.json",),
+        manifest=make_audit_evidence_manifest(),
     )

@@ -19,6 +19,8 @@ from contracts.mv import (
     SlopeBreakDiagnostic,
 )
 from contracts.reporting import (
+    AuditBundleExportResult,
+    AuditBundleVerificationResult,
     AuditComparisonPayload,
     AuditEvidenceManifest,
     ComplianceChecklistItem,
@@ -41,6 +43,8 @@ from contracts.tools import (
     DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
+    ExportAuditBundleInput,
+    ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
     FetchWeatherInput,
@@ -49,6 +53,8 @@ from contracts.tools import (
     FitBaselineOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    VerifyAuditBundleInput,
+    VerifyAuditBundleOutput,
 )
 from contracts.weather import PeriodWeatherSummary, WeatherComparisonSummary, WeatherSeries
 
@@ -96,6 +102,12 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "build_exploratory_trend_input": BuildExploratoryTrendInput,
     "compare_retrofit_periods_input": CompareRetrofitPeriodsInput,
     "compare_retrofit_periods_output": CompareRetrofitPeriodsOutput,
+    "audit_bundle_export_result": AuditBundleExportResult,
+    "audit_bundle_verification_result": AuditBundleVerificationResult,
+    "export_audit_bundle_input": ExportAuditBundleInput,
+    "export_audit_bundle_output": ExportAuditBundleOutput,
+    "verify_audit_bundle_input": VerifyAuditBundleInput,
+    "verify_audit_bundle_output": VerifyAuditBundleOutput,
 }
 
 

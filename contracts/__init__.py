@@ -2,6 +2,8 @@
 
 from contracts.base import (
     SCHEMA_VERSION,
+    AuditBundleFormat,
+    AuditBundleLayout,
     AwareDatetime,
     ComparisonAlignmentMode,
     ContractModel,
@@ -63,6 +65,8 @@ from contracts.mv import (
     SlopeBreakDiagnostic,
 )
 from contracts.reporting import (
+    AuditBundleExportResult,
+    AuditBundleVerificationResult,
     AuditComparisonPayload,
     AuditEvidenceFileHash,
     AuditEvidenceManifest,
@@ -96,6 +100,8 @@ from contracts.tools import (
     DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
+    ExportAuditBundleInput,
+    ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
     FetchWeatherInput,
@@ -104,6 +110,8 @@ from contracts.tools import (
     FitBaselineOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    VerifyAuditBundleInput,
+    VerifyAuditBundleOutput,
 )
 from contracts.weather import (
     LocationQuery,
@@ -118,6 +126,10 @@ __all__ = [
     "MODEL_TYPE_GRANULARITY",
     "SCHEMA_VERSION",
     "AshraeG14Thresholds",
+    "AuditBundleExportResult",
+    "AuditBundleFormat",
+    "AuditBundleLayout",
+    "AuditBundleVerificationResult",
     "AuditComparisonPayload",
     "AuditEvidenceFileHash",
     "AuditEvidenceManifest",
@@ -154,6 +166,8 @@ __all__ = [
     "ExecutiveReportPayload",
     "ExploratoryDataPoint",
     "ExploratoryTrendPayload",
+    "ExportAuditBundleInput",
+    "ExportAuditBundleOutput",
     "ExportRetscreenHandoffInput",
     "ExportRetscreenHandoffOutput",
     "FetchWeatherInput",
@@ -207,6 +221,8 @@ __all__ = [
     "TouPeriodRate",
     "TransformationRecord",
     "UnitIntervalFloat",
+    "VerifyAuditBundleInput",
+    "VerifyAuditBundleOutput",
     "WeatherComparisonSummary",
     "WeatherPoint",
     "WeatherSeries",

@@ -8,6 +8,7 @@ from pydantic import StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
+    AuditBundleFormat,
     ComparisonAlignmentMode,
     ContractModel,
     CountryCode,
@@ -39,6 +40,8 @@ from contracts.mv import (
     SavingsResult,
 )
 from contracts.reporting import (
+    AuditBundleExportResult,
+    AuditBundleVerificationResult,
     AuditComparisonPayload,
     AuditEvidenceManifest,
     ExecutiveReportPayload,
@@ -575,4 +578,80 @@ class CompareRetrofitPeriodsOutput(ContractModel):
                 )
         elif self.status == ToolStatus.INSUFFICIENT_DATA and self.audit_ready:
             raise ValueError("audit_ready must be False when status is 'insufficient_data'.")
+        return self
+
+
+class ExportAuditBundleInput(ContractModel):
+    """Input contract for V2.5 MCP tool `export_audit_bundle`."""
+
+    bundle_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    output_dir: StrictNonEmptyStr
+    bundle_format: AuditBundleFormat = "zip"
+    baseline_model: BaselineModelArtifact | None = None
+    baseline_model_id: StrictNonEmptyStr | None = None
+    goodness_of_fit: GoodnessOfFitResult | None = None
+    savings: SavingsResult | None = None
+    audit_comparison: AuditComparisonPayload | None = None
+    meter_profile: MeterProfile | None = None
+    post_meter_profile: MeterProfile | None = None
+    raw_input_paths: tuple[StrictNonEmptyStr, ...] = ()
+    weather_series: WeatherSeries | None = None
+    post_weather_series: WeatherSeries | None = None
+    report_payload: ExecutiveReportPayload | None = None
+    include_pdf: StrictBool = True
+    locale: LocaleCode = "en"
+
+
+class ExportAuditBundleOutput(ContractModel):
+    """Fail-closed output contract for V2.5 MCP tool `export_audit_bundle`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    export_result: AuditBundleExportResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> ExportAuditBundleOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.export_result is not None,
+            error_message=self.error_message,
+            payload_field="export_result",
+        )
+        if self.status == ToolStatus.INSUFFICIENT_DATA:
+            if self.export_result is not None:
+                raise ValueError(
+                    "export_result must be None when status is 'insufficient_data'."
+                )
+            if self.error_message is None:
+                raise ValueError(
+                    "error_message is required when status is 'insufficient_data'."
+                )
+        return self
+
+
+class VerifyAuditBundleInput(ContractModel):
+    """Input contract for V2.5 MCP tool `verify_audit_bundle`."""
+
+    bundle_path: StrictNonEmptyStr
+    verify_grounding: StrictBool = True
+
+
+class VerifyAuditBundleOutput(ContractModel):
+    """Output contract for V2.5 MCP tool `verify_audit_bundle`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    verification: AuditBundleVerificationResult | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> VerifyAuditBundleOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.verification is not None,
+            error_message=self.error_message,
+            payload_field="verification",
+        )
         return self

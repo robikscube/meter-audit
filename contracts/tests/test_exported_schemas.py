@@ -22,6 +22,8 @@ from contracts import (
     DetectNreOutput,
     EvaluateFitInput,
     EvaluateFitOutput,
+    ExportAuditBundleInput,
+    ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
     FetchWeatherInput,
@@ -33,9 +35,13 @@ from contracts import (
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
     ToolStatus,
+    VerifyAuditBundleInput,
+    VerifyAuditBundleOutput,
 )
 from contracts.export_schemas import SCHEMA_DIR, SCHEMA_MODELS, render_schema_json
 from contracts.tests.factories import (
+    make_audit_bundle_export_result,
+    make_audit_bundle_verification_result,
     make_audit_comparison_payload,
     make_audit_evidence_manifest,
     make_baseline_artifact,
@@ -182,6 +188,34 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         audit_comparison=make_audit_comparison_payload(),
         baseline_model=make_baseline_artifact(),
     ),
+    "audit_bundle_export_result": make_audit_bundle_export_result(),
+    "audit_bundle_verification_result": make_audit_bundle_verification_result(),
+    "export_audit_bundle_input": ExportAuditBundleInput(
+        bundle_id="bundle-001",
+        site_id="site-syr-01",
+        output_dir="exports/bundle-001",
+        bundle_format="zip",
+        baseline_model=make_baseline_artifact(),
+        goodness_of_fit=make_goodness_of_fit(),
+        savings=make_savings_result(),
+        meter_profile=make_meter_profile(),
+        weather_series=make_weather_series(),
+        report_payload=make_executive_report(),
+        include_pdf=True,
+        locale="en",
+    ),
+    "export_audit_bundle_output": ExportAuditBundleOutput(
+        status=ToolStatus.OK,
+        export_result=make_audit_bundle_export_result(),
+    ),
+    "verify_audit_bundle_input": VerifyAuditBundleInput(
+        bundle_path="exports/bundle-001.zip",
+        verify_grounding=True,
+    ),
+    "verify_audit_bundle_output": VerifyAuditBundleOutput(
+        status=ToolStatus.OK,
+        verification=make_audit_bundle_verification_result(),
+    ),
 }
 
 
@@ -189,7 +223,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 41
+    assert len(SCHEMA_MODELS) == 47
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

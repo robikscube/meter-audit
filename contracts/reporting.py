@@ -8,6 +8,8 @@ from pydantic import Field, StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
+    AuditBundleFormat,
+    AuditBundleLayout,
     AwareDatetime,
     ComparisonAlignmentMode,
     ContractModel,
@@ -80,6 +82,70 @@ class AuditEvidenceManifest(ContractModel):
     locale: LocaleCode = "en"
     entries: tuple[AuditEvidenceFileHash, ...] = Field(min_length=1)
     manifest_sha256: Sha256Hex | None = None
+    tool_version: StrictNonEmptyStr | None = None
+    runtime_versions: dict[str, StrictNonEmptyStr] = Field(default_factory=dict)
+    bundle_layout: AuditBundleLayout = "v2_1_flat"
+
+
+class AuditBundleExportResult(ContractModel):
+    """Result record returned after exporting a deterministic audit evidence bundle."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    bundle_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    bundle_format: AuditBundleFormat
+    bundle_path: StrictNonEmptyStr
+    bundle_sha256: Sha256Hex | None = None
+    manifest: AuditEvidenceManifest
+    file_count: PositiveInt
+
+    @model_validator(mode="after")
+    def _validate_export_result(self) -> AuditBundleExportResult:
+        if self.file_count != len(self.manifest.entries):
+            raise ValueError(
+                f"file_count ({self.file_count}) must equal len(manifest.entries) "
+                f"({len(self.manifest.entries)})."
+            )
+        if self.bundle_format == "zip" and self.bundle_sha256 is None:
+            raise ValueError("bundle_sha256 is required when bundle_format is 'zip'.")
+        return self
+
+
+class AuditBundleVerificationResult(ContractModel):
+    """Offline SHA-256 integrity and number-grounding verification outcome."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    bundle_path: StrictNonEmptyStr
+    verified: StrictBool
+    manifest_valid: StrictBool
+    digests_valid: StrictBool
+    grounding_valid: StrictBool
+    checked_file_count: NonNegativeInt
+    mismatched_paths: tuple[StrictNonEmptyStr, ...] = ()
+    missing_paths: tuple[StrictNonEmptyStr, ...] = ()
+    unexpected_paths: tuple[StrictNonEmptyStr, ...] = ()
+    grounding_errors: tuple[StrictNonEmptyStr, ...] = ()
+    errors: tuple[StrictNonEmptyStr, ...] = ()
+    manifest: AuditEvidenceManifest | None = None
+
+    @model_validator(mode="after")
+    def _validate_verified_flag(self) -> AuditBundleVerificationResult:
+        expected_verified = (
+            self.manifest_valid
+            and self.digests_valid
+            and self.grounding_valid
+            and not self.mismatched_paths
+            and not self.missing_paths
+            and not self.unexpected_paths
+            and not self.grounding_errors
+            and not self.errors
+        )
+        if self.verified != expected_verified:
+            raise ValueError(
+                f"verified ({self.verified}) must equal combined integrity outcome "
+                f"({expected_verified})."
+            )
+        return self
 
 
 class GroundedMetricClaim(ContractModel):

@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "description": "Input contract for V2.5 MCP tool `verify_audit_bundle`.",
+  "properties": {
+    "bundle_path": {
+      "minLength": 1,
+      "title": "Bundle Path",
+      "type": "string"
+    },
+    "verify_grounding": {
+      "default": true,
+      "title": "Verify Grounding",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "bundle_path"
+  ],
+  "title": "VerifyAuditBundleInput",
+  "type": "object"
+}
