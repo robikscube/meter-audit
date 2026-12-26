@@ -1,9 +1,10 @@
-"""Thin stateless MCP server exposing the 13 V2.2 meter-audit tools.
+"""Thin stateless MCP server exposing the 15 V2.5 meter-audit tools.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
 ``contracts/`` schemas, enforces remote security controls when ``remote_mode=True``,
-and delegates directly to the owning module.
+enforces canonical ``workspace_dir`` allowlisting when configured, and delegates
+directly to the owning module.
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ from pydantic import ValidationError
 
 from contracts import (
     MODEL_TYPE_GRANULARITY,
+    AuditBundleExportResult,
+    AuditBundleFormat,
+    AuditBundleVerificationResult,
     AuditComparisonPayload,
     AuditEvidenceManifest,
     BaselineModelArtifact,
@@ -41,6 +45,8 @@ from contracts import (
     EvaluateFitOutput,
     ExecutiveReportPayload,
     ExploratoryTrendPayload,
+    ExportAuditBundleInput,
+    ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
     FetchWeatherInput,
@@ -65,6 +71,8 @@ from contracts import (
     SavingsResult,
     TariffSchedule,
     ToolStatus,
+    VerifyAuditBundleInput,
+    VerifyAuditBundleOutput,
     WeatherComparisonSummary,
     WeatherSeries,
 )
@@ -74,6 +82,7 @@ from modules.mcp_server.security import (
     SecurityValidationError,
     ephemeral_uploaded_file,
     reject_host_path_in_remote_mode,
+    resolve_workspace_path,
     validate_path_string,
     validate_safe_identifier,
 )
@@ -148,6 +157,34 @@ def _model_type_for_granularity(granularity: Granularity) -> ModelType:
     return ModelType.CALTRACK_DAILY
 
 
+def _enforce_workspace_path(
+    raw_path: str | None,
+    *,
+    field_name: str,
+    remote_mode: bool,
+    workspace_dir: Path | None,
+    allow_missing: bool = False,
+    extra_allowed_roots: tuple[Path, ...] = (),
+) -> str | None:
+    """Enforce remote host-path blocking and optional canonical ``workspace_dir`` allowlisting."""
+    if raw_path is None:
+        return None
+    reject_host_path_in_remote_mode(
+        raw_path,
+        field_name=field_name,
+        remote_mode=remote_mode,
+    )
+    if workspace_dir is None:
+        return raw_path
+    resolved = resolve_workspace_path(
+        raw_path,
+        workspace_dir=workspace_dir,
+        allow_missing=allow_missing,
+        extra_allowed_roots=extra_allowed_roots,
+    )
+    return str(resolved)
+
+
 def _profile_input_in_sandbox(
     request: ProfileMeterFileInput,
     *,
@@ -156,12 +193,15 @@ def _profile_input_in_sandbox(
     field_prefix: str = "file_path",
     weather_override: WeatherSeries | None = None,
 ) -> ProfileMeterFileOutput:
-    """Enforce remote host-path blocking and ephemeral base64 cleanup around profiling."""
+    """Enforce remote host-path blocking, workspace containment, and ephemeral upload cleanup."""
     try:
-        reject_host_path_in_remote_mode(
+        resolved_file_path = _enforce_workspace_path(
             request.file_path,
             field_name=field_prefix,
             remote_mode=effective_remote,
+            workspace_dir=cfg.workspace_dir,
+            allow_missing=False,
+            extra_allowed_roots=cfg.extra_allowed_read_dirs,
         )
     except SecurityValidationError as exc:
         return ProfileMeterFileOutput(
@@ -196,11 +236,12 @@ def _profile_input_in_sandbox(
                 error_message=str(exc),
             )
 
-    delegated = (
-        request.model_copy(update={"weather_series": effective_weather})
-        if request.weather_series is None and effective_weather is not None
-        else request
-    )
+    updates: dict[str, Any] = {}
+    if resolved_file_path != request.file_path:
+        updates["file_path"] = resolved_file_path
+    if request.weather_series is None and effective_weather is not None:
+        updates["weather_series"] = effective_weather
+    delegated = request.model_copy(update=updates) if updates else request
     return profile_meter_file_tool(delegated)
 
 
@@ -366,9 +407,21 @@ def create_mcp_server(
     artifact_dir: Path | None = None,
     remote_mode: bool = False,
     security_config: RemoteSecurityConfig | None = None,
+    workspace_dir: Path | None = None,
+    extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 13 V2.2 tools bound to ``contracts/``."""
+    """Build a stateless ``MCPServer`` exposing the 15 V2.5 tools bound to ``contracts/``."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
+    effective_workspace = (
+        Path(workspace_dir)
+        if workspace_dir is not None
+        else (security_config.workspace_dir if security_config is not None else None)
+    )
+    effective_extra_reads = (
+        tuple(Path(p) for p in extra_allowed_read_dirs)
+        if extra_allowed_read_dirs
+        else (security_config.extra_allowed_read_dirs if security_config is not None else ())
+    )
     cfg = (
         RemoteSecurityConfig(
             remote_mode=effective_remote,
@@ -382,9 +435,15 @@ def create_mcp_server(
             max_rate_limit_clients=security_config.max_rate_limit_clients,
             allow_insecure_no_auth=security_config.allow_insecure_no_auth,
             max_http_body_bytes=security_config.max_http_body_bytes,
+            workspace_dir=effective_workspace,
+            extra_allowed_read_dirs=effective_extra_reads,
         )
         if security_config is not None
-        else RemoteSecurityConfig(remote_mode=effective_remote)
+        else RemoteSecurityConfig(
+            remote_mode=effective_remote,
+            workspace_dir=effective_workspace,
+            extra_allowed_read_dirs=effective_extra_reads,
+        )
     )
 
     server = MCPServer(
@@ -475,8 +534,13 @@ def create_mcp_server(
     ) -> FetchWeatherOutput:
         """Fetch a normalized TMY WeatherSeries (is_tmy=True) from a local file or PVGIS."""
         try:
-            reject_host_path_in_remote_mode(
-                tmy_file_path, field_name="tmy_file_path", remote_mode=effective_remote
+            resolved_tmy_path = _enforce_workspace_path(
+                tmy_file_path,
+                field_name="tmy_file_path",
+                remote_mode=effective_remote,
+                workspace_dir=cfg.workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=cfg.extra_allowed_read_dirs,
             )
         except SecurityValidationError as exc:
             return FetchWeatherOutput(
@@ -486,7 +550,7 @@ def create_mcp_server(
             )
         return weather_fetch_tmy_weather(
             location=location,
-            tmy_file_path=tmy_file_path,
+            tmy_file_path=resolved_tmy_path,
             granularity=granularity,
             reference_year=reference_year,
             raddatabase=raddatabase,
@@ -534,10 +598,13 @@ def create_mcp_server(
     ) -> EvaluateFitOutput:
         """Evaluate whether a fitted baseline model meets ASHRAE Guideline 14 thresholds."""
         try:
-            reject_host_path_in_remote_mode(
+            resolved_path = _enforce_workspace_path(
                 baseline_model_path,
                 field_name="baseline_model_path",
                 remote_mode=effective_remote,
+                workspace_dir=cfg.workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=cfg.extra_allowed_read_dirs,
             )
         except SecurityValidationError as exc:
             return EvaluateFitOutput(
@@ -546,7 +613,6 @@ def create_mcp_server(
                 error_message=str(exc),
             )
 
-        resolved_path = baseline_model_path
         if baseline_model is None and resolved_path is None:
             resolved_path = _resolve_artifact_path(artifact_dir, baseline_model_id)
 
@@ -585,10 +651,13 @@ def create_mcp_server(
     ) -> CalculateSavingsOutput:
         """Compute counterfactual energy use, TOU/demand cost, CO₂, and savings via OpenDSM."""
         try:
-            reject_host_path_in_remote_mode(
+            resolved_path = _enforce_workspace_path(
                 baseline_model_path,
                 field_name="baseline_model_path",
                 remote_mode=effective_remote,
+                workspace_dir=cfg.workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=cfg.extra_allowed_read_dirs,
             )
         except SecurityValidationError as exc:
             return CalculateSavingsOutput(
@@ -597,7 +666,6 @@ def create_mcp_server(
                 error_message=str(exc),
             )
 
-        resolved_path = baseline_model_path
         if baseline_model is None and resolved_path is None:
             resolved_path = _resolve_artifact_path(artifact_dir, baseline_model_id)
 
@@ -641,10 +709,13 @@ def create_mcp_server(
     ) -> DetectNreOutput:
         """Screen post-retrofit OpenDSM residuals for Non-Routine Events using PELT."""
         try:
-            reject_host_path_in_remote_mode(
+            resolved_path = _enforce_workspace_path(
                 baseline_model_path,
                 field_name="baseline_model_path",
                 remote_mode=effective_remote,
+                workspace_dir=cfg.workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=cfg.extra_allowed_read_dirs,
             )
         except SecurityValidationError as exc:
             return DetectNreOutput(
@@ -653,7 +724,6 @@ def create_mcp_server(
                 error_message=str(exc),
             )
 
-        resolved_path = baseline_model_path
         if baseline_model is None and resolved_path is None:
             resolved_path = _resolve_artifact_path(artifact_dir, baseline_model_id)
 
@@ -1222,7 +1292,17 @@ def create_mcp_server(
             reject_host_path_in_remote_mode(
                 output_dir, field_name="output_dir", remote_mode=effective_remote
             )
-            safe_dir = validate_path_string(output_dir, field_name="output_dir")
+            if cfg.workspace_dir is not None:
+                safe_dir = str(
+                    resolve_workspace_path(
+                        output_dir,
+                        workspace_dir=cfg.workspace_dir,
+                        allow_missing=True,
+                        extra_allowed_roots=(),
+                    )
+                )
+            else:
+                safe_dir = validate_path_string(output_dir, field_name="output_dir")
             request = ExportRetscreenHandoffInput(
                 report_payload=report_payload,
                 output_dir=safe_dir,
@@ -1281,7 +1361,17 @@ def create_mcp_server(
             reject_host_path_in_remote_mode(
                 output_dir, field_name="output_dir", remote_mode=effective_remote
             )
-            safe_dir = validate_path_string(output_dir, field_name="output_dir")
+            if cfg.workspace_dir is not None:
+                safe_dir = str(
+                    resolve_workspace_path(
+                        output_dir,
+                        workspace_dir=cfg.workspace_dir,
+                        allow_missing=True,
+                        extra_allowed_roots=(),
+                    )
+                )
+            else:
+                safe_dir = validate_path_string(output_dir, field_name="output_dir")
             safe_bundle_id = validate_safe_identifier(bundle_id, field_name="bundle_id")
             request = BuildAuditEvidenceBundleInput(
                 bundle_id=safe_bundle_id,
@@ -1345,6 +1435,224 @@ def create_mcp_server(
             status=ToolStatus.OK,
             manifest=cast(AuditEvidenceManifest, manifest),
             bundle_path=str(zip_path),
+        )
+
+    @server.tool()
+    def export_audit_bundle(
+        bundle_id: str,
+        site_id: str,
+        output_dir: str,
+        bundle_format: AuditBundleFormat = "zip",
+        baseline_model: BaselineModelArtifact | None = None,
+        baseline_model_id: str | None = None,
+        goodness_of_fit: GoodnessOfFitResult | None = None,
+        savings: SavingsResult | None = None,
+        audit_comparison: AuditComparisonPayload | None = None,
+        meter_profile: MeterProfile | None = None,
+        post_meter_profile: MeterProfile | None = None,
+        raw_input_paths: tuple[str, ...] = (),
+        weather_series: WeatherSeries | None = None,
+        post_weather_series: WeatherSeries | None = None,
+        report_payload: ExecutiveReportPayload | None = None,
+        include_pdf: bool = True,
+        locale: LocaleCode = "en",
+    ) -> ExportAuditBundleOutput:
+        """Export an immutable structured audit evidence bundle (fail-closed if non-audit)."""
+        try:
+            reject_host_path_in_remote_mode(
+                output_dir, field_name="output_dir", remote_mode=effective_remote
+            )
+            for idx, raw_p in enumerate(raw_input_paths):
+                reject_host_path_in_remote_mode(
+                    raw_p,
+                    field_name=f"raw_input_paths[{idx}]",
+                    remote_mode=effective_remote,
+                )
+            safe_bundle_id = validate_safe_identifier(bundle_id, field_name="bundle_id")
+            request = ExportAuditBundleInput(
+                bundle_id=safe_bundle_id,
+                site_id=site_id,
+                output_dir=output_dir,
+                bundle_format=bundle_format,
+                baseline_model=baseline_model,
+                baseline_model_id=baseline_model_id,
+                goodness_of_fit=goodness_of_fit,
+                savings=savings,
+                audit_comparison=audit_comparison,
+                meter_profile=meter_profile,
+                post_meter_profile=post_meter_profile,
+                raw_input_paths=raw_input_paths,
+                weather_series=weather_series,
+                post_weather_series=post_weather_series,
+                report_payload=report_payload,
+                include_pdf=include_pdf,
+                locale=locale,
+            )
+            if cfg.workspace_dir is not None:
+                resolved_output_dir = resolve_workspace_path(
+                    request.output_dir,
+                    workspace_dir=cfg.workspace_dir,
+                    allow_missing=True,
+                    extra_allowed_roots=(),
+                )
+                resolved_raw_paths = tuple(
+                    resolve_workspace_path(
+                        raw_p,
+                        workspace_dir=cfg.workspace_dir,
+                        allow_missing=False,
+                        extra_allowed_roots=cfg.extra_allowed_read_dirs,
+                    )
+                    for raw_p in request.raw_input_paths
+                )
+            else:
+                resolved_output_dir = Path(
+                    validate_path_string(request.output_dir, field_name="output_dir")
+                )
+                resolved_raw_paths = tuple(
+                    Path(validate_path_string(raw_p, field_name=f"raw_input_paths[{idx}]"))
+                    for idx, raw_p in enumerate(request.raw_input_paths)
+                )
+        except (SecurityValidationError, ValidationError) as exc:
+            return ExportAuditBundleOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                export_result=None,
+                error_message=str(exc),
+            )
+
+        baseline_artifact = request.baseline_model
+        if baseline_artifact is None and request.baseline_model_id is not None:
+            artifact_path = _resolve_artifact_path(artifact_dir, request.baseline_model_id)
+            if artifact_path is not None and Path(artifact_path).exists():
+                try:
+                    baseline_artifact = BaselineModelArtifact.model_validate_json(
+                        Path(artifact_path).read_text(encoding="utf-8")
+                    )
+                except (OSError, ValidationError, ValueError) as exc:
+                    return ExportAuditBundleOutput(
+                        status=ToolStatus.ERROR,
+                        export_result=None,
+                        error_message=(
+                            f"Failed to load baseline model artifact "
+                            f"'{request.baseline_model_id}': {exc}"
+                        ),
+                    )
+
+        raw_inputs: dict[str, Path] = {}
+        for idx, resolved_raw in enumerate(resolved_raw_paths):
+            key = resolved_raw.name
+            if key in raw_inputs:
+                key = f"{idx}_{resolved_raw.name}"
+            raw_inputs[key] = resolved_raw
+
+        weather_payloads: dict[str, bytes] = {}
+        if request.weather_series is not None:
+            weather_payloads["weather_series.json"] = (
+                request.weather_series.model_dump_json().encode("utf-8")
+            )
+        if request.post_weather_series is not None:
+            weather_payloads["post_weather_series.json"] = (
+                request.post_weather_series.model_dump_json().encode("utf-8")
+            )
+
+        try:
+            export_fn = _lazy_import_attr("modules.reporting", "export_audit_evidence_bundle")
+            insufficient_exc = _lazy_import_attr(
+                "modules.reporting", "AuditBundleInsufficientDataError"
+            )
+        except (AttributeError, ImportError) as exc:
+            return ExportAuditBundleOutput(
+                status=ToolStatus.ERROR,
+                export_result=None,
+                error_message=f"reporting.export_audit_evidence_bundle unavailable: {exc}",
+            )
+
+        try:
+            export_result = export_fn(
+                output_dir=resolved_output_dir,
+                bundle_id=request.bundle_id,
+                site_id=request.site_id,
+                baseline_artifact=baseline_artifact,
+                goodness_of_fit=request.goodness_of_fit,
+                savings=request.savings,
+                meter_profile=request.meter_profile,
+                post_meter_profile=request.post_meter_profile,
+                raw_inputs=raw_inputs,
+                weather_payloads=weather_payloads,
+                audit_comparison=request.audit_comparison,
+                report_payload=request.report_payload,
+                bundle_format=request.bundle_format,
+                include_pdf=request.include_pdf,
+                locale=request.locale,
+            )
+        except insufficient_exc as exc:
+            return ExportAuditBundleOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                export_result=None,
+                error_message=str(exc),
+            )
+        except (TypeError, ValueError) as exc:
+            return ExportAuditBundleOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                export_result=None,
+                error_message=str(exc),
+            )
+
+        return ExportAuditBundleOutput(
+            status=ToolStatus.OK,
+            export_result=cast(AuditBundleExportResult, export_result),
+        )
+
+    @server.tool()
+    def verify_audit_bundle(
+        bundle_path: str,
+        verify_grounding: bool = True,
+    ) -> VerifyAuditBundleOutput:
+        """Verify SHA-256 manifest digests and offline number grounding for an audit bundle."""
+        try:
+            reject_host_path_in_remote_mode(
+                bundle_path, field_name="bundle_path", remote_mode=effective_remote
+            )
+            request = VerifyAuditBundleInput(
+                bundle_path=bundle_path,
+                verify_grounding=verify_grounding,
+            )
+            if cfg.workspace_dir is not None:
+                resolved_path = resolve_workspace_path(
+                    request.bundle_path,
+                    workspace_dir=cfg.workspace_dir,
+                    allow_missing=False,
+                    extra_allowed_roots=cfg.extra_allowed_read_dirs,
+                )
+            else:
+                resolved_path = Path(
+                    validate_path_string(request.bundle_path, field_name="bundle_path")
+                )
+        except (SecurityValidationError, ValidationError) as exc:
+            return VerifyAuditBundleOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                verification=None,
+                error_message=str(exc),
+            )
+
+        try:
+            verify_fn = _lazy_import_attr("modules.reporting", "verify_audit_evidence_bundle")
+            result = verify_fn(resolved_path, verify_grounding=request.verify_grounding)
+        except (AttributeError, ImportError) as exc:
+            return VerifyAuditBundleOutput(
+                status=ToolStatus.ERROR,
+                verification=None,
+                error_message=f"reporting.verify_audit_evidence_bundle unavailable: {exc}",
+            )
+        except (TypeError, ValueError) as exc:
+            return VerifyAuditBundleOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                verification=None,
+                error_message=str(exc),
+            )
+
+        return VerifyAuditBundleOutput(
+            status=ToolStatus.OK,
+            verification=cast(AuditBundleVerificationResult, result),
         )
 
     return server

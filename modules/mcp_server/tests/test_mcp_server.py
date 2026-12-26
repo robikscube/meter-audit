@@ -53,6 +53,8 @@ EXPECTED_TOOLS = {
     "list_tariff_templates",
     "export_retscreen_handoff",
     "build_audit_evidence_bundle",
+    "export_audit_bundle",
+    "verify_audit_bundle",
 }
 
 

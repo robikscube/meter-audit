@@ -105,6 +105,8 @@ class RemoteSecurityConfig:
     max_rate_limit_clients: int = 10_000
     allow_insecure_no_auth: bool = False
     max_http_body_bytes: int | None = None
+    workspace_dir: Path | None = None
+    extra_allowed_read_dirs: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
         if self.max_upload_bytes <= 0:
@@ -131,9 +133,13 @@ class RemoteSecurityConfig:
             for host in self.allowed_egress_hosts
             if host.strip()
         )
+        normalized_workspace = Path(self.workspace_dir) if self.workspace_dir is not None else None
+        normalized_extra_reads = tuple(Path(p) for p in self.extra_allowed_read_dirs)
         object.__setattr__(self, "api_keys", normalized_keys)
         object.__setattr__(self, "allowed_extensions", normalized_exts)
         object.__setattr__(self, "allowed_egress_hosts", normalized_hosts)
+        object.__setattr__(self, "workspace_dir", normalized_workspace)
+        object.__setattr__(self, "extra_allowed_read_dirs", normalized_extra_reads)
 
     @property
     def effective_max_http_body_bytes(self) -> int:
@@ -173,6 +179,111 @@ def validate_path_string(value: str, *, field_name: str = "path") -> str:
     if ".." in parts:
         raise SecurityValidationError(f"{field_name} must not contain '..' path traversal.")
     return value
+
+
+def _is_within_any_root(candidate: Path, allowed_roots: tuple[Path, ...]) -> bool:
+    """Return True if canonical candidate resides strictly within any allowed root."""
+    for root in allowed_roots:
+        try:
+            if candidate.is_relative_to(root):
+                return True
+        except ValueError:
+            # Windows raises ValueError when comparing paths on different drives or UNC vs drive.
+            continue
+    return False
+
+
+def _deepest_existing_ancestor(path: Path) -> Path | None:
+    """Walk upward from ``path`` to locate the deepest existing path or dangling symlink."""
+    current = path
+    while True:
+        try:
+            if current.is_symlink() or current.exists() or os.path.lexists(current):
+                return current
+        except OSError:
+            pass
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
+
+
+def resolve_workspace_path(
+    raw_path: str,
+    *,
+    workspace_dir: Path,
+    allow_missing: bool = False,
+    extra_allowed_roots: tuple[Path, ...] = (),
+) -> Path:
+    """Canonicalize ``raw_path`` and enforce strict containment inside ``workspace_dir``.
+
+    Defeats empty strings, null/control bytes, UNC paths (``\\\\server\\share`` and
+    ``//server/share``), Windows cross-drive and drive-relative paths, ``../`` escapes,
+    prefix collisions (e.g., ``workspace_evil`` vs ``workspace``), live symlink escapes,
+    and dangling symlink escapes pointing outside ``workspace_dir`` (or
+    ``extra_allowed_roots`` for read-only calls).
+    """
+    if not raw_path or not raw_path.strip():
+        raise SecurityValidationError("path must not be empty.")
+    if "\x00" in raw_path or _contains_control_chars(raw_path):
+        raise SecurityValidationError("path contains disallowed null/control characters.")
+
+    normalized_raw = raw_path.strip()
+    if normalized_raw.startswith(("\\\\", "//")):
+        raise SecurityValidationError(
+            f"UNC or network path '{raw_path}' is outside allowed workspace directory."
+        )
+
+    win_path = PureWindowsPath(normalized_raw)
+    if os.name == "nt" and win_path.drive and not win_path.root:
+        raise SecurityValidationError(
+            f"Drive-relative path '{raw_path}' is not allowed inside workspace containment."
+        )
+
+    try:
+        allowed_roots = tuple(
+            Path(root).resolve(strict=False) for root in (workspace_dir, *extra_allowed_roots)
+        )
+    except (OSError, RuntimeError) as exc:
+        raise SecurityValidationError(f"Failed to resolve workspace root: {exc}") from exc
+
+    base_root = allowed_roots[0]
+    candidate_input = Path(raw_path)
+    raw_target = candidate_input if candidate_input.is_absolute() else (base_root / candidate_input)
+
+    # Check the deepest existing ancestor (including dangling symlinks) BEFORE returning
+    # non-existent targets so a dangling symlink escaping the root is always caught.
+    ancestor = _deepest_existing_ancestor(raw_target)
+    if ancestor is not None:
+        try:
+            resolved_ancestor = ancestor.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise SecurityValidationError(
+                f"Failed to resolve ancestor for path '{raw_path}': {exc}"
+            ) from exc
+        if not _is_within_any_root(resolved_ancestor, allowed_roots):
+            raise SecurityValidationError(
+                f"Path '{raw_path}' escapes allowed workspace directory '{base_root}'."
+            )
+
+    try:
+        resolved_target = raw_target.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise SecurityValidationError(
+            f"Failed to resolve path '{raw_path}': {exc}"
+        ) from exc
+
+    if not _is_within_any_root(resolved_target, allowed_roots):
+        raise SecurityValidationError(
+            f"Path '{raw_path}' escapes allowed workspace directory '{base_root}'."
+        )
+
+    if not allow_missing and not resolved_target.exists():
+        raise SecurityValidationError(
+            f"Path '{raw_path}' does not exist inside allowed workspace directory '{base_root}'."
+        )
+
+    return resolved_target
 
 
 def reject_host_path_in_remote_mode(
@@ -842,6 +953,8 @@ def load_security_config_from_env(
     *,
     remote_mode: bool = False,
     allow_insecure_no_auth: bool = False,
+    workspace_dir: Path | None = None,
+    extra_allowed_read_dirs: tuple[Path, ...] = (),
     env: Mapping[str, str] | None = None,
 ) -> RemoteSecurityConfig:
     """Build a ``RemoteSecurityConfig`` from environment variables (fail-closed)."""
@@ -871,6 +984,16 @@ def load_security_config_from_env(
     effective_remote = remote_mode or env_remote
     effective_insecure = allow_insecure_no_auth or env_insecure
 
+    effective_workspace: Path | None = Path(workspace_dir) if workspace_dir is not None else None
+    if effective_workspace is None:
+        raw_workspace = source.get("METER_AUDIT_WORKSPACE_DIR", "").strip()
+        if raw_workspace:
+            if "\x00" in raw_workspace or _contains_control_chars(raw_workspace):
+                raise ValueError(
+                    "METER_AUDIT_WORKSPACE_DIR contains disallowed null/control characters."
+                )
+            effective_workspace = Path(raw_workspace)
+
     def _parse_int(name: str, default: int) -> int:
         raw = source.get(name, "").strip()
         if not raw:
@@ -897,4 +1020,6 @@ def load_security_config_from_env(
         rate_limit_window_s=_parse_float("METER_AUDIT_RATE_LIMIT_WINDOW_S", 60.0),
         request_timeout_s=_parse_float("METER_AUDIT_REQUEST_TIMEOUT_S", 60.0),
         allow_insecure_no_auth=effective_insecure,
+        workspace_dir=effective_workspace,
+        extra_allowed_read_dirs=extra_allowed_read_dirs,
     )

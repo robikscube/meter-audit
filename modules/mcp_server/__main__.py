@@ -32,6 +32,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Directory for persisted baseline model JSON artifacts.",
     )
     parser.add_argument(
+        "--workspace-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Restrict local file reads/writes to this canonical workspace directory "
+            "(also configurable via METER_AUDIT_WORKSPACE_DIR)."
+        ),
+    )
+    parser.add_argument(
         "--host",
         default=default_host,
         help="Bind host for streamable-http transport (default: 127.0.0.1 or METER_AUDIT_HOST).",
@@ -66,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         security_config = load_security_config_from_env(
             remote_mode=args.remote_mode,
             allow_insecure_no_auth=args.allow_insecure_no_auth,
+            workspace_dir=args.workspace_dir,
         )
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
@@ -75,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
         artifact_dir=args.artifact_dir,
         remote_mode=security_config.remote_mode,
         security_config=security_config,
+        workspace_dir=security_config.workspace_dir,
+        extra_allowed_read_dirs=security_config.extra_allowed_read_dirs,
     )
 
     if args.transport == "streamable-http":
