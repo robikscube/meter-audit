@@ -1,0 +1,119 @@
+{
+  "manifest_version": "0.4",
+  "name": "meter-audit",
+  "display_name": "meter-audit (Automated M&V 2.0)",
+  "version": "2.5.0",
+  "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server for building retrofit savings verification, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
+  "author": {
+    "name": "robikscube",
+    "url": "https://github.com/robikscube/meter-audit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/robikscube/meter-audit.git"
+  },
+  "license": "UNLICENSED",
+  "server": {
+    "type": "uv",
+    "entry_point": "modules/mcp_server/__main__.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "--frozen",
+        "python",
+        "-m",
+        "modules.mcp_server",
+        "--transport",
+        "stdio",
+        "--workspace-dir",
+        "${user_config.workspace_dir}"
+      ],
+      "env": {
+        "PYTHONPATH": "${__dirname}"
+      }
+    }
+  },
+  "user_config": {
+    "workspace_dir": {
+      "type": "directory",
+      "title": "Project Workspace Folder",
+      "description": "Local folder where meter-audit may read meter/weather files and write audit evidence bundles, reports, and exports. All file access is strictly confined to this directory.",
+      "required": true
+    }
+  },
+  "tools": [
+    {
+      "name": "profile_meter_file",
+      "description": "Inspect and normalize raw CSV/Excel/PDF/XML meter data with gap and zero-dropout diagnostics."
+    },
+    {
+      "name": "fetch_weather",
+      "description": "Retrieve historical outdoor air temperature (NASA POWER or NOAA/ECCC station cascade)."
+    },
+    {
+      "name": "fetch_tmy_weather",
+      "description": "Fetch a normalized TMY WeatherSeries (is_tmy=True) from a local file or PVGIS."
+    },
+    {
+      "name": "fit_baseline",
+      "description": "Train a weather-normalized baseline model using OpenDSM (fail-closed on insufficient data)."
+    },
+    {
+      "name": "evaluate_fit",
+      "description": "Evaluate whether a fitted baseline model meets ASHRAE Guideline 14 thresholds."
+    },
+    {
+      "name": "calculate_savings",
+      "description": "Compute counterfactual energy use, TOU/demand cost, CO2e, and savings via OpenDSM."
+    },
+    {
+      "name": "detect_nre",
+      "description": "Screen post-retrofit OpenDSM residuals for Non-Routine Events using PELT."
+    },
+    {
+      "name": "build_exploratory_trend",
+      "description": "Build a non-audit-ready ExploratoryTrendPayload (single- or dual-period)."
+    },
+    {
+      "name": "compare_retrofit_periods",
+      "description": "Compare Pre and Post retrofit periods with strict XOR audit/exploratory output."
+    },
+    {
+      "name": "calculate_dual_fuel_savings",
+      "description": "Combine electricity and natural gas SavingsResults into net site accounting."
+    },
+    {
+      "name": "list_tariff_templates",
+      "description": "List available pre-built Canadian provincial tariff template identifiers."
+    },
+    {
+      "name": "export_retscreen_handoff",
+      "description": "Export an audit-ready ExecutiveReportPayload to RETScreen CSV/XLSX format."
+    },
+    {
+      "name": "build_audit_evidence_bundle",
+      "description": "Package a legacy v2.1 flat SHA-256-verified audit evidence ZIP bundle."
+    },
+    {
+      "name": "export_audit_bundle",
+      "description": "Export a structured immutable v2.5 audit evidence bundle (fail-closed on insufficient data)."
+    },
+    {
+      "name": "verify_audit_bundle",
+      "description": "Verify an audit evidence bundle offline via SHA-256 digests and number-grounding checks."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.11,<3.14"
+    }
+  }
+}
