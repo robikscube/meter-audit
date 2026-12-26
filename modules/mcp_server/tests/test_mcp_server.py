@@ -55,6 +55,9 @@ EXPECTED_TOOLS = {
     "build_audit_evidence_bundle",
     "export_audit_bundle",
     "verify_audit_bundle",
+    "paginate_meter_rows",
+    "save_pre_audit_flag",
+    "list_pre_audit_flags",
 }
 
 

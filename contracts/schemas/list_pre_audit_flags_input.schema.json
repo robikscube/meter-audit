@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "description": "Input contract for V2.6 app-only MCP tool `list_pre_audit_flags` (`visibility: ['app']`).",
+  "properties": {
+    "site_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Site Id"
+    }
+  },
+  "title": "ListPreAuditFlagsInput",
+  "type": "object"
+}

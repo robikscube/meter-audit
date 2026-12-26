@@ -31,9 +31,15 @@ from contracts import (
     FitBaselineInput,
     FitBaselineOutput,
     Granularity,
+    ListPreAuditFlagsInput,
+    ListPreAuditFlagsOutput,
     ModelType,
+    PaginateMeterRowsInput,
+    PaginateMeterRowsOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    SavePreAuditFlagInput,
+    SavePreAuditFlagOutput,
     ToolStatus,
     VerifyAuditBundleInput,
     VerifyAuditBundleOutput,
@@ -45,23 +51,30 @@ from contracts.tests.factories import (
     make_audit_comparison_payload,
     make_audit_evidence_manifest,
     make_baseline_artifact,
+    make_bill_table_row,
     make_compliance_checklist_item,
     make_dual_fuel_account_result,
     make_executive_report,
     make_exploratory_trend_payload,
+    make_export_artifact_status,
     make_goodness_of_fit,
     make_grid_emission_factor,
     make_insufficient_sufficiency,
     make_location_query,
     make_manual_nra_entry,
+    make_markup_selection,
     make_meter_profile,
     make_meter_series,
     make_nre_detection_result,
     make_period_weather_summary,
+    make_pre_audit_flag,
+    make_pre_audit_flags_log,
     make_report_branding_config,
+    make_review_board_payload,
     make_savings_result,
     make_slope_break_diagnostic,
     make_tariff_schedule,
+    make_time_series_plot_point,
     make_weather_comparison_summary,
     make_weather_series,
 )
@@ -216,6 +229,44 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         status=ToolStatus.OK,
         verification=make_audit_bundle_verification_result(),
     ),
+    "markup_selection": make_markup_selection(),
+    "pre_audit_flag": make_pre_audit_flag(),
+    "pre_audit_flags_log": make_pre_audit_flags_log(),
+    "time_series_plot_point": make_time_series_plot_point(),
+    "bill_table_row": make_bill_table_row(),
+    "export_artifact_status": make_export_artifact_status(),
+    "review_board_payload": make_review_board_payload(),
+    "paginate_meter_rows_input": PaginateMeterRowsInput(
+        file_path="cleaned/bills.csv",
+        offset=0,
+        limit=50,
+    ),
+    "paginate_meter_rows_output": PaginateMeterRowsOutput(
+        status=ToolStatus.OK,
+        rows=(make_bill_table_row(),),
+        total_rows=1,
+        offset=0,
+        limit=50,
+        has_more=False,
+    ),
+    "save_pre_audit_flag_input": SavePreAuditFlagInput(
+        flag=make_pre_audit_flag(),
+        site_id="site-syr-01",
+    ),
+    "save_pre_audit_flag_output": SavePreAuditFlagOutput(
+        status=ToolStatus.OK,
+        flag=make_pre_audit_flag(),
+        total_flags=1,
+        flags_json_path="logs/pre_audit_flags.json",
+        checklist_md_path="logs/pre_audit_checklist.md",
+    ),
+    "list_pre_audit_flags_input": ListPreAuditFlagsInput(site_id="site-syr-01"),
+    "list_pre_audit_flags_output": ListPreAuditFlagsOutput(
+        status=ToolStatus.OK,
+        flags=(make_pre_audit_flag(),),
+        flags_json_path="logs/pre_audit_flags.json",
+        checklist_md_path="logs/pre_audit_checklist.md",
+    ),
 }
 
 
@@ -223,7 +274,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 47
+    assert len(SCHEMA_MODELS) == 60
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

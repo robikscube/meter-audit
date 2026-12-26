@@ -3,10 +3,12 @@
 Produces byte-for-byte reproducible ``.mcpb`` ZIP bundles using the official
 ``modelcontextprotocol/mcpb`` v0.4 ``server.type: "uv"`` specification:
 - Includes ``manifest.json``, ``pyproject.toml``, ``uv.lock``, ``contracts/``,
-  and ``modules/`` (runtime code only).
-- Excludes ``apps/demo_ui/``, ``docs/``, ``evals/``, ``.venv/``, ``.git/``,
-  ``artifacts/``, ``tests/``, ``__pycache__/``, ``*.pyc``, ``.env*``,
-  ``*.pem``, and ``*.key``.
+  ``modules/`` (runtime code only, including ``modules/mcp_app/``), and
+  ``contractor_harness/AGENTS.md``.
+- Excludes ``apps/demo_ui/``, ``packages/``, ``docs/``, ``evals/``, ``.venv/``,
+  ``.git/``, ``artifacts/``, ``tests/``, ``__pycache__/``, ``*.pyc``, ``.env*``,
+  ``*.pem``, ``*.key``, and root local-only governance files (``AGENTS.md``,
+  ``prd.md``, ``design.md``).
 - Validates archive entries strictly against zip-slip attacks, symlink entries,
   missing required files, and forbidden files.
 """
@@ -22,6 +24,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Final
 
 MANIFEST_PATH: Final[Path] = Path(__file__).resolve().parent / "manifest.json"
+CONTRACTOR_HARNESS_PATH: Final[Path] = (
+    Path(__file__).resolve().parent / "contractor_harness" / "AGENTS.md"
+)
+CONTRACTOR_HARNESS_ARCNAME: Final[str] = "contractor_harness/AGENTS.md"
 _DEFAULT_REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
 _FIXED_ZIP_DATE_TIME: Final[tuple[int, int, int, int, int, int]] = (2020, 1, 1, 0, 0, 0)
@@ -48,6 +54,9 @@ EXPECTED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
         "build_audit_evidence_bundle",
         "export_audit_bundle",
         "verify_audit_bundle",
+        "paginate_meter_rows",
+        "save_pre_audit_flag",
+        "list_pre_audit_flags",
     }
 )
 
@@ -57,7 +66,9 @@ _REQUIRED_ARCHIVE_FILES: Final[tuple[str, ...]] = (
     "pyproject.toml",
     "uv.lock",
     "modules/mcp_server/server.py",
+    "modules/mcp_app/__init__.py",
     "contracts/__init__.py",
+    CONTRACTOR_HARNESS_ARCNAME,
 )
 _INCLUDED_SOURCE_DIRS: Final[tuple[str, ...]] = ("contracts", "modules")
 
@@ -70,7 +81,15 @@ _EXCLUDED_TOP_LEVEL_DIRS: Final[frozenset[str]] = frozenset(
         "evals",
         "logs",
         "node_modules",
+        "packages",
         "venv",
+    }
+)
+_EXCLUDED_ROOT_FILES: Final[frozenset[str]] = frozenset(
+    {
+        "agents.md",
+        "design.md",
+        "prd.md",
     }
 )
 _EXCLUDED_ANY_DIRS: Final[frozenset[str]] = frozenset(
@@ -154,6 +173,8 @@ def _is_excluded_path(rel_posix: str) -> bool:
     lower_parts = [part.lower() for part in parts]
 
     if lower_parts[0] in _EXCLUDED_TOP_LEVEL_DIRS:
+        return True
+    if len(lower_parts) == 1 and lower_parts[0] in _EXCLUDED_ROOT_FILES:
         return True
     if len(lower_parts) >= 2 and lower_parts[0] == "apps" and lower_parts[1] == "demo_ui":
         return True
@@ -329,9 +350,23 @@ def validate_mcpb_manifest(manifest_path: Path = MANIFEST_PATH) -> dict[str, Any
     return _validate_manifest_data(parsed)
 
 
-def _collect_archive_sources(repo_root: Path, manifest_path: Path) -> dict[str, Path]:
+def _collect_archive_sources(
+    repo_root: Path,
+    manifest_path: Path,
+    harness_path: Path,
+) -> dict[str, Path]:
     """Collect allowed runtime source files keyed by normalized POSIX archive path."""
-    sources: dict[str, Path] = {"manifest.json": manifest_path}
+    if harness_path.is_symlink():
+        raise ValueError(
+            f"Symlinks are forbidden inside MCPB bundle sources: {CONTRACTOR_HARNESS_ARCNAME}"
+        )
+    if not harness_path.is_file():
+        raise FileNotFoundError(f"Required contractor harness file not found: {harness_path}")
+
+    sources: dict[str, Path] = {
+        "manifest.json": manifest_path,
+        CONTRACTOR_HARNESS_ARCNAME: harness_path,
+    }
 
     for root_file in ("pyproject.toml", "uv.lock"):
         candidate = repo_root / root_file
@@ -363,8 +398,11 @@ def build_mcpb_archive(output_path: Path, *, repo_root: Path | None = None) -> P
     candidate_manifest = resolved_root / "deploy" / "mcpb" / "manifest.json"
     manifest_src = candidate_manifest if candidate_manifest.is_file() else MANIFEST_PATH
 
+    candidate_harness = resolved_root / "deploy" / "mcpb" / "contractor_harness" / "AGENTS.md"
+    harness_src = candidate_harness if candidate_harness.is_file() else CONTRACTOR_HARNESS_PATH
+
     validate_mcpb_manifest(manifest_src)
-    sources = _collect_archive_sources(resolved_root, manifest_src)
+    sources = _collect_archive_sources(resolved_root, manifest_src, harness_src)
 
     resolved_output = Path(output_path)
     resolved_output.parent.mkdir(parents=True, exist_ok=True)

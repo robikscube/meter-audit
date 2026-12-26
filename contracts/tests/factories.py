@@ -12,6 +12,7 @@ from contracts import (
     AuditEvidenceFileHash,
     AuditEvidenceManifest,
     BaselineModelArtifact,
+    BillTableRow,
     CalendarAlignedPoint,
     ChartArtifact,
     ComplianceChecklistItem,
@@ -24,6 +25,7 @@ from contracts import (
     ExecutiveReportPayload,
     ExploratoryDataPoint,
     ExploratoryTrendPayload,
+    ExportArtifactStatus,
     FuelType,
     GoodnessOfFitResult,
     Granularity,
@@ -31,6 +33,7 @@ from contracts import (
     GroundedMetricClaim,
     LocationQuery,
     ManualNraEntry,
+    MarkupSelection,
     MeterPoint,
     MeterProfile,
     MeterSeries,
@@ -39,10 +42,14 @@ from contracts import (
     NreChangePoint,
     NreDetectionResult,
     PeriodWeatherSummary,
+    PreAuditFlag,
+    PreAuditFlagsLog,
     ReportBrandingConfig,
+    ReviewBoardPayload,
     SavingsResult,
     SlopeBreakDiagnostic,
     TariffSchedule,
+    TimeSeriesPlotPoint,
     TouPeriodRate,
     TransformationRecord,
     WeatherComparisonSummary,
@@ -739,4 +746,111 @@ def make_audit_bundle_verification_result(
         checked_file_count=1,
         mismatched_paths=("outputs/savings.json",),
         manifest=make_audit_evidence_manifest(),
+    )
+
+
+def make_markup_selection() -> MarkupSelection:
+    return MarkupSelection(
+        target_type="chart_range",
+        target_id="range-2024-02",
+        target_label="Feb 2024 Cold Snap",
+        start_date=date(2024, 2, 1),
+        end_date=date(2024, 2, 15),
+        summary="Observed consumption spiked above counterfactual during extreme cold.",
+        suggested_category="nre",
+    )
+
+
+def make_pre_audit_flag(*, flag_id: str = "flag-001") -> PreAuditFlag:
+    return PreAuditFlag(
+        flag_id=flag_id,
+        site_id="site-syr-01",
+        target_type="chart_range",
+        target_id="range-2024-02",
+        target_label="Feb 2024 Cold Snap",
+        start_date=date(2024, 2, 1),
+        end_date=date(2024, 2, 15),
+        category="nre",
+        note="Verify temporary electric heater operation with facility manager.",
+        created_at=datetime(2026, 3, 1, 14, 30, tzinfo=UTC),
+    )
+
+
+def make_pre_audit_flags_log() -> PreAuditFlagsLog:
+    return PreAuditFlagsLog(
+        site_id="site-syr-01",
+        updated_at=datetime(2026, 3, 1, 14, 30, tzinfo=UTC),
+        flags=(make_pre_audit_flag(),),
+    )
+
+
+def make_time_series_plot_point(*, with_counterfactual: bool = True) -> TimeSeriesPlotPoint:
+    return TimeSeriesPlotPoint(
+        date="2024-01-15",
+        label="Jan 15",
+        actual_kwh=36.5,
+        counterfactual_kwh=45.0 if with_counterfactual else None,
+        temperature_c=-2.0,
+        is_gap=False,
+    )
+
+
+def make_bill_table_row(*, row_id: str = "row-001") -> BillTableRow:
+    return BillTableRow(
+        row_id=row_id,
+        period_start="2024-01-01",
+        period_end="2024-02-01",
+        fuel_type=FuelType.ELECTRICITY,
+        consumption_value=12500.0,
+        unit=EnergyUnit.KWH,
+        peak_kw=42.5,
+        avg_temperature_c=-3.2,
+        status="ok",
+        source_note="raw/bills.csv:row-2",
+    )
+
+
+def make_export_artifact_status(*, ready: bool = True) -> ExportArtifactStatus:
+    return ExportArtifactStatus(
+        id="exp-pdf",
+        label="Executive Audit PDF",
+        label_fr="PDF d'audit exécutif",
+        path="exports/site-syr-01_audit_report.pdf",
+        format="PDF",
+        ready=ready,
+        sha256_preview="a1b2c3d4" if ready else None,
+    )
+
+
+def make_review_board_payload(*, mode: str = "audit_ready") -> ReviewBoardPayload:
+    if mode == "exploratory":
+        return ReviewBoardPayload(
+            mode="exploratory",
+            site_id="site-syr-01",
+            locale="en",
+            audit_ready=False,
+            warning_banner="NOT AUDIT-READY — INSUFFICIENT BASELINE DATA",
+            export_certified_report_allowed=False,
+            exploratory_trend=make_exploratory_trend_payload(),
+            series=(make_time_series_plot_point(with_counterfactual=False),),
+            total_row_count=1,
+            initial_rows=(make_bill_table_row(),),
+            exports=(make_export_artifact_status(ready=False),),
+            flags=(make_pre_audit_flag(),),
+        )
+    return ReviewBoardPayload(
+        mode="audit_ready",
+        site_id="site-syr-01",
+        locale="en",
+        audit_ready=True,
+        warning_banner=None,
+        export_certified_report_allowed=True,
+        executive_report=make_executive_report(),
+        audit_comparison=make_audit_comparison_payload(),
+        nre_result=make_nre_detection_result(),
+        series=(make_time_series_plot_point(with_counterfactual=True),),
+        total_row_count=1,
+        initial_rows=(make_bill_table_row(),),
+        exports=(make_export_artifact_status(ready=True),),
+        flags=(make_pre_audit_flag(),),
     )

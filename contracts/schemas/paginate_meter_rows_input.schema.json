@@ -1,0 +1,103 @@
+{
+  "$defs": {
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for V2.6 app-only MCP tool `paginate_meter_rows` (`visibility: ['app']`).",
+  "properties": {
+    "file_path": {
+      "minLength": 1,
+      "title": "File Path",
+      "type": "string"
+    },
+    "fuel_type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FuelType"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "limit": {
+      "default": 100,
+      "gt": 0,
+      "maximum": 1000,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "default": 0,
+      "ge": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "search_query": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Search Query"
+    },
+    "sort_by": {
+      "default": "period_start",
+      "enum": [
+        "period_start",
+        "consumption_value",
+        "peak_kw",
+        "avg_temperature_c",
+        "status"
+      ],
+      "title": "Sort By",
+      "type": "string"
+    },
+    "sort_dir": {
+      "default": "asc",
+      "enum": [
+        "asc",
+        "desc"
+      ],
+      "title": "Sort Dir",
+      "type": "string"
+    },
+    "status_filter": {
+      "anyOf": [
+        {
+          "enum": [
+            "ok",
+            "missing",
+            "dropout",
+            "estimated",
+            "outlier"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status Filter"
+    }
+  },
+  "required": [
+    "file_path"
+  ],
+  "title": "PaginateMeterRowsInput",
+  "type": "object"
+}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import StrictBool, model_validator
+from pydantic import Field, StrictBool, model_validator
 
 from contracts.base import (
     SCHEMA_VERSION,
@@ -26,6 +26,11 @@ from contracts.base import (
     StrictDate,
     StrictNonEmptyStr,
     ToolStatus,
+)
+from contracts.mcp_app import (
+    BillTableRow,
+    BillTableRowStatus,
+    PreAuditFlag,
 )
 from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
@@ -654,4 +659,121 @@ class VerifyAuditBundleOutput(ContractModel):
             error_message=self.error_message,
             payload_field="verification",
         )
+        return self
+
+
+class PaginateMeterRowsInput(ContractModel):
+    """Input contract for V2.6 app-only MCP tool `paginate_meter_rows` (`visibility: ['app']`)."""
+
+    file_path: StrictNonEmptyStr
+    offset: NonNegativeInt = 0
+    limit: PositiveInt = Field(default=100, le=1000)
+    sort_by: Literal[
+        "period_start",
+        "consumption_value",
+        "peak_kw",
+        "avg_temperature_c",
+        "status",
+    ] = "period_start"
+    sort_dir: Literal["asc", "desc"] = "asc"
+    search_query: str | None = None
+    status_filter: BillTableRowStatus | None = None
+    fuel_type: FuelType | None = None
+
+
+class PaginateMeterRowsOutput(ContractModel):
+    """Output contract for V2.6 app-only MCP tool `paginate_meter_rows`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    rows: tuple[BillTableRow, ...] = ()
+    total_rows: NonNegativeInt = 0
+    offset: NonNegativeInt = 0
+    limit: PositiveInt = Field(default=100, le=1000)
+    has_more: StrictBool = False
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> PaginateMeterRowsOutput:
+        if self.status == ToolStatus.OK:
+            if self.error_message is not None:
+                raise ValueError("error_message must be None when status is 'ok'.")
+            if self.offset + len(self.rows) > self.total_rows:
+                raise ValueError("offset + len(rows) cannot exceed total_rows.")
+            expected_has_more = (self.offset + len(self.rows)) < self.total_rows
+            if self.has_more != expected_has_more:
+                raise ValueError(
+                    f"has_more ({self.has_more}) must equal (offset + len(rows) < total_rows) "
+                    f"({expected_has_more})."
+                )
+        elif self.status in {ToolStatus.ERROR, ToolStatus.VALIDATION_ERROR}:
+            if self.error_message is None:
+                raise ValueError(f"error_message is required when status is '{self.status}'.")
+            if self.rows:
+                raise ValueError(f"rows must be empty when status is '{self.status}'.")
+        return self
+
+
+class SavePreAuditFlagInput(ContractModel):
+    """Input contract for V2.6 app-only MCP tool `save_pre_audit_flag` (`visibility: ['app']`)."""
+
+    flag: PreAuditFlag
+    site_id: StrictNonEmptyStr | None = None
+
+
+class SavePreAuditFlagOutput(ContractModel):
+    """Output contract for V2.6 app-only MCP tool `save_pre_audit_flag`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    flag: PreAuditFlag | None = None
+    total_flags: NonNegativeInt = 0
+    flags_json_path: StrictNonEmptyStr | None = None
+    checklist_md_path: StrictNonEmptyStr | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> SavePreAuditFlagOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.flag is not None,
+            error_message=self.error_message,
+            payload_field="flag",
+        )
+        if self.status == ToolStatus.OK:
+            if self.flags_json_path is None or self.checklist_md_path is None:
+                raise ValueError(
+                    "flags_json_path and checklist_md_path are required when status is 'ok'."
+                )
+            if self.total_flags < 1:
+                raise ValueError("total_flags must be >= 1 when status is 'ok'.")
+        return self
+
+
+class ListPreAuditFlagsInput(ContractModel):
+    """Input contract for V2.6 app-only MCP tool `list_pre_audit_flags` (`visibility: ['app']`)."""
+
+    site_id: StrictNonEmptyStr | None = None
+
+
+class ListPreAuditFlagsOutput(ContractModel):
+    """Output contract for V2.6 app-only MCP tool `list_pre_audit_flags`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    flags: tuple[PreAuditFlag, ...] = ()
+    flags_json_path: StrictNonEmptyStr | None = None
+    checklist_md_path: StrictNonEmptyStr | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> ListPreAuditFlagsOutput:
+        if self.status == ToolStatus.OK:
+            if self.error_message is not None:
+                raise ValueError("error_message must be None when status is 'ok'.")
+        elif self.status in {ToolStatus.ERROR, ToolStatus.VALIDATION_ERROR}:
+            if self.error_message is None:
+                raise ValueError(f"error_message is required when status is '{self.status}'.")
+            if self.flags:
+                raise ValueError(f"flags must be empty when status is '{self.status}'.")
         return self

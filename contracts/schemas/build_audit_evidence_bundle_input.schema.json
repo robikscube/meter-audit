@@ -104,13 +104,14 @@
           "type": "object"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -511,13 +512,14 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -657,13 +659,14 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -754,13 +757,14 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -837,13 +841,14 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1216,13 +1221,14 @@
           "title": "Peak Kw Column"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1322,13 +1328,14 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1690,13 +1697,14 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1980,13 +1988,14 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"

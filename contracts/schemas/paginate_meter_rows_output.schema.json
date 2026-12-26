@@ -1,0 +1,200 @@
+{
+  "$defs": {
+    "BillTableRow": {
+      "additionalProperties": false,
+      "description": "Single read-only normalized bill or AMI interval row rendered in Tab 2.",
+      "properties": {
+        "avg_temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Temperature C"
+        },
+        "consumption_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Consumption Value"
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "peak_kw": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kw"
+        },
+        "period_end": {
+          "minLength": 1,
+          "title": "Period End",
+          "type": "string"
+        },
+        "period_start": {
+          "minLength": 1,
+          "title": "Period Start",
+          "type": "string"
+        },
+        "row_id": {
+          "minLength": 1,
+          "title": "Row Id",
+          "type": "string"
+        },
+        "source_note": {
+          "default": "",
+          "title": "Source Note",
+          "type": "string"
+        },
+        "status": {
+          "default": "ok",
+          "enum": [
+            "ok",
+            "missing",
+            "dropout",
+            "estimated",
+            "outlier"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "row_id",
+        "period_start",
+        "period_end",
+        "fuel_type",
+        "unit"
+      ],
+      "title": "BillTableRow",
+      "type": "object"
+    },
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "ToolStatus": {
+      "description": "Standard status envelope returned by all V1 MCP tools.",
+      "enum": [
+        "ok",
+        "insufficient_data",
+        "validation_error",
+        "error"
+      ],
+      "title": "ToolStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Output contract for V2.6 app-only MCP tool `paginate_meter_rows`.",
+  "properties": {
+    "error_message": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Message"
+    },
+    "has_more": {
+      "default": false,
+      "title": "Has More",
+      "type": "boolean"
+    },
+    "limit": {
+      "default": 100,
+      "gt": 0,
+      "maximum": 1000,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "default": 0,
+      "ge": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "rows": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/BillTableRow"
+      },
+      "title": "Rows",
+      "type": "array"
+    },
+    "schema_version": {
+      "default": "2.6.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0",
+        "2.1.0",
+        "2.2.0",
+        "2.5.0",
+        "2.6.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/ToolStatus"
+    },
+    "total_rows": {
+      "default": 0,
+      "ge": 0,
+      "title": "Total Rows",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "PaginateMeterRowsOutput",
+  "type": "object"
+}

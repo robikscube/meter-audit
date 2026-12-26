@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 15 V2.5 meter-audit tools.
+"""Thin stateless MCP server exposing the 18 V2.6 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -26,6 +26,7 @@ from contracts import (
     AuditComparisonPayload,
     AuditEvidenceManifest,
     BaselineModelArtifact,
+    BillTableRowStatus,
     BuildAuditEvidenceBundleInput,
     BuildAuditEvidenceBundleOutput,
     CalculateDualFuelSavingsInput,
@@ -56,6 +57,8 @@ from contracts import (
     FuelType,
     GoodnessOfFitResult,
     Granularity,
+    ListPreAuditFlagsInput,
+    ListPreAuditFlagsOutput,
     LocaleCode,
     LocationQuery,
     ManualNraEntry,
@@ -65,9 +68,14 @@ from contracts import (
     ModelType,
     NreDetectionResult,
     NreMethod,
+    PaginateMeterRowsInput,
+    PaginateMeterRowsOutput,
     PeriodWeatherSummary,
+    PreAuditFlag,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    SavePreAuditFlagInput,
+    SavePreAuditFlagOutput,
     SavingsResult,
     TariffSchedule,
     ToolStatus,
@@ -77,6 +85,17 @@ from contracts import (
     WeatherSeries,
 )
 from modules.ingestion import AlignedRow, assess_quality_and_sufficiency, profile_meter_file_tool
+from modules.mcp_server.app_tools import (
+    get_app_only_tool_meta,
+    get_review_board_mime_type,
+    get_review_board_resource_meta,
+    get_review_board_resource_uri,
+    get_tool_resource_meta,
+    list_pre_audit_flags_impl,
+    paginate_meter_rows_impl,
+    render_review_board_html_safe,
+    save_pre_audit_flag_impl,
+)
 from modules.mcp_server.security import (
     RemoteSecurityConfig,
     SecurityValidationError,
@@ -410,7 +429,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 15 V2.5 tools bound to ``contracts/``."""
+    """Build a stateless ``MCPServer`` exposing the 18 V2.6 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -453,6 +472,26 @@ def create_mcp_server(
             "savings verification. Zero business logic inside protocol handlers."
         ),
     )
+
+    review_board_uri = get_review_board_resource_uri()
+    review_board_mime = get_review_board_mime_type()
+    review_board_resource_meta = get_review_board_resource_meta()
+    tool_resource_meta = get_tool_resource_meta(review_board_uri)
+    app_only_tool_meta = get_app_only_tool_meta(review_board_uri)
+
+    @server.resource(
+        review_board_uri,
+        name="review_board",
+        title="meter-audit Pre-Audit Review Board",
+        description=(
+            "Read-only SEP-1865 interactive review board with strict empty connectDomains CSP."
+        ),
+        mime_type=review_board_mime,
+        meta=review_board_resource_meta,
+    )
+    def review_board_ui() -> str:
+        """Return the self-contained zero-CDN HTML shell for the MCP App review board."""
+        return render_review_board_html_safe()
 
     @server.tool()
     def profile_meter_file(
@@ -630,7 +669,7 @@ def create_mcp_server(
             )
         return mv_evaluate_fit(request)
 
-    @server.tool()
+    @server.tool(meta=tool_resource_meta)
     def calculate_savings(
         baseline_model_id: str,
         post_meter_series: MeterSeries,
@@ -746,7 +785,7 @@ def create_mcp_server(
             )
         return mv_detect_nre(request)
 
-    @server.tool()
+    @server.tool(meta=tool_resource_meta)
     def build_exploratory_trend(
         payload_id: str,
         site_id: str,
@@ -773,7 +812,7 @@ def create_mcp_server(
             alignment_mode=alignment_mode,
         )
 
-    @server.tool()
+    @server.tool(meta=tool_resource_meta)
     def compare_retrofit_periods(
         pre_profile_input: ProfileMeterFileInput | None = None,
         post_profile_input: ProfileMeterFileInput | None = None,
@@ -1653,6 +1692,112 @@ def create_mcp_server(
         return VerifyAuditBundleOutput(
             status=ToolStatus.OK,
             verification=cast(AuditBundleVerificationResult, result),
+        )
+
+    @server.tool(meta=app_only_tool_meta)
+    def paginate_meter_rows(
+        file_path: str,
+        offset: int = 0,
+        limit: int = 100,
+        sort_by: Literal[
+            "period_start",
+            "consumption_value",
+            "peak_kw",
+            "avg_temperature_c",
+            "status",
+        ] = "period_start",
+        sort_dir: Literal["asc", "desc"] = "asc",
+        search_query: str | None = None,
+        status_filter: BillTableRowStatus | None = None,
+        fuel_type: FuelType | None = None,
+    ) -> PaginateMeterRowsOutput:
+        """App-only read-only pagination for normalized CSV/Excel meter rows (< 1 MiB)."""
+        try:
+            reject_host_path_in_remote_mode(
+                file_path, field_name="file_path", remote_mode=effective_remote
+            )
+            request = PaginateMeterRowsInput(
+                file_path=file_path,
+                offset=offset,
+                limit=limit,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+                search_query=search_query,
+                status_filter=status_filter,
+                fuel_type=fuel_type,
+            )
+        except (SecurityValidationError, ValidationError) as exc:
+            return PaginateMeterRowsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                rows=(),
+                total_rows=0,
+                offset=max(0, offset) if isinstance(offset, int) else 0,
+                limit=limit if isinstance(limit, int) and 1 <= limit <= 1000 else 100,
+                has_more=False,
+                error_message=str(exc),
+            )
+        return paginate_meter_rows_impl(
+            request,
+            workspace_dir=cfg.workspace_dir,
+            extra_allowed_roots=cfg.extra_allowed_read_dirs,
+        )
+
+    @server.tool(meta=app_only_tool_meta)
+    def save_pre_audit_flag(
+        flag: PreAuditFlag,
+        site_id: str | None = None,
+    ) -> SavePreAuditFlagOutput:
+        """App-only non-destructive upsert of a pre-audit flag into workspace logs/."""
+        if effective_remote:
+            return SavePreAuditFlagOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                flag=None,
+                total_flags=0,
+                error_message=(
+                    "save_pre_audit_flag is disabled in remote mode; "
+                    "workspace persistence requires local mode."
+                ),
+            )
+        try:
+            request = SavePreAuditFlagInput(flag=flag, site_id=site_id)
+        except ValidationError as exc:
+            return SavePreAuditFlagOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                flag=None,
+                total_flags=0,
+                error_message=str(exc),
+            )
+        return save_pre_audit_flag_impl(
+            request.flag,
+            site_id=request.site_id,
+            workspace_dir=cfg.workspace_dir,
+        )
+
+    @server.tool(meta=app_only_tool_meta)
+    def list_pre_audit_flags(
+        site_id: str | None = None,
+    ) -> ListPreAuditFlagsOutput:
+        """App-only read-only listing of persisted flags from workspace logs/."""
+        if effective_remote:
+            return ListPreAuditFlagsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                flags=(),
+                error_message=(
+                    "list_pre_audit_flags is disabled in remote mode; "
+                    "workspace persistence requires local mode."
+                ),
+            )
+        try:
+            request = ListPreAuditFlagsInput(site_id=site_id)
+        except ValidationError as exc:
+            return ListPreAuditFlagsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                flags=(),
+                error_message=str(exc),
+            )
+        return list_pre_audit_flags_impl(
+            site_id=request.site_id,
+            workspace_dir=cfg.workspace_dir,
         )
 
     return server

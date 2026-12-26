@@ -8,6 +8,15 @@ from typing import Final
 
 from pydantic import BaseModel
 
+from contracts.mcp_app import (
+    BillTableRow,
+    ExportArtifactStatus,
+    MarkupSelection,
+    PreAuditFlag,
+    PreAuditFlagsLog,
+    ReviewBoardPayload,
+    TimeSeriesPlotPoint,
+)
 from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
     BaselineModelArtifact,
@@ -51,8 +60,14 @@ from contracts.tools import (
     FetchWeatherOutput,
     FitBaselineInput,
     FitBaselineOutput,
+    ListPreAuditFlagsInput,
+    ListPreAuditFlagsOutput,
+    PaginateMeterRowsInput,
+    PaginateMeterRowsOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    SavePreAuditFlagInput,
+    SavePreAuditFlagOutput,
     VerifyAuditBundleInput,
     VerifyAuditBundleOutput,
 )
@@ -108,6 +123,19 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "export_audit_bundle_output": ExportAuditBundleOutput,
     "verify_audit_bundle_input": VerifyAuditBundleInput,
     "verify_audit_bundle_output": VerifyAuditBundleOutput,
+    "markup_selection": MarkupSelection,
+    "pre_audit_flag": PreAuditFlag,
+    "pre_audit_flags_log": PreAuditFlagsLog,
+    "time_series_plot_point": TimeSeriesPlotPoint,
+    "bill_table_row": BillTableRow,
+    "export_artifact_status": ExportArtifactStatus,
+    "review_board_payload": ReviewBoardPayload,
+    "paginate_meter_rows_input": PaginateMeterRowsInput,
+    "paginate_meter_rows_output": PaginateMeterRowsOutput,
+    "save_pre_audit_flag_input": SavePreAuditFlagInput,
+    "save_pre_audit_flag_output": SavePreAuditFlagOutput,
+    "list_pre_audit_flags_input": ListPreAuditFlagsInput,
+    "list_pre_audit_flags_output": ListPreAuditFlagsOutput,
 }
 
 

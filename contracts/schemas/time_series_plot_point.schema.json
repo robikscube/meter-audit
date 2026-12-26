@@ -1,0 +1,82 @@
+{
+  "additionalProperties": false,
+  "description": "Single read-only time-series point rendered in Tab 1 of the MCP App review board.",
+  "properties": {
+    "actual_kwh": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actual Kwh"
+    },
+    "counterfactual_kwh": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Counterfactual Kwh"
+    },
+    "date": {
+      "minLength": 1,
+      "title": "Date",
+      "type": "string"
+    },
+    "is_gap": {
+      "default": false,
+      "title": "Is Gap",
+      "type": "boolean"
+    },
+    "label": {
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "temperature_c": {
+      "anyOf": [
+        {
+          "ge": -90.0,
+          "le": 70.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Temperature C"
+    },
+    "zero_classification": {
+      "anyOf": [
+        {
+          "enum": [
+            "meter_dropout_zero_filled",
+            "suspected_meter_dropout",
+            "valid_seasonal_zero"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Zero Classification"
+    }
+  },
+  "required": [
+    "date",
+    "label"
+  ],
+  "title": "TimeSeriesPlotPoint",
+  "type": "object"
+}

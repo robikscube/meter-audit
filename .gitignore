@@ -101,6 +101,7 @@ logs/
 # =========================
 docs/
 AGENTS.md
+!deploy/mcpb/contractor_harness/AGENTS.md
 prd.md
 PRD.md
 design.md

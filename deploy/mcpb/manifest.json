@@ -2,8 +2,8 @@
   "manifest_version": "0.4",
   "name": "meter-audit",
   "display_name": "meter-audit (Automated M&V 2.0)",
-  "version": "2.5.0",
-  "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server for building retrofit savings verification, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
+  "version": "2.6.0",
+  "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server with SEP-1865 interactive review board, Bluebeam-style pre-audit markup, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
   "author": {
     "name": "robikscube",
     "url": "https://github.com/robikscube/meter-audit"
@@ -29,7 +29,9 @@
         "--transport",
         "stdio",
         "--workspace-dir",
-        "${user_config.workspace_dir}"
+        "${user_config.workspace_dir}",
+        "--artifact-dir",
+        "${user_config.workspace_dir}/logs/baseline_models"
       ],
       "env": {
         "PYTHONPATH": "${__dirname}"
@@ -40,7 +42,7 @@
     "workspace_dir": {
       "type": "directory",
       "title": "Project Workspace Folder",
-      "description": "Local folder where meter-audit may read meter/weather files and write audit evidence bundles, reports, and exports. All file access is strictly confined to this directory.",
+      "description": "Local folder containing /raw/, /cleaned/, /logs/, and /exports/ where meter-audit may read meter/weather files and write pre-audit logs, audit evidence bundles, reports, and exports. All file access is strictly confined to this directory.",
       "required": true
     }
   },
@@ -104,6 +106,18 @@
     {
       "name": "verify_audit_bundle",
       "description": "Verify an audit evidence bundle offline via SHA-256 digests and number-grounding checks."
+    },
+    {
+      "name": "paginate_meter_rows",
+      "description": "App-only (visibility: [\"app\"]) on-demand pagination, sorting, and filtering for normalized meter CSV/Excel slices inside workspace_dir (< 1 MiB response budget)."
+    },
+    {
+      "name": "save_pre_audit_flag",
+      "description": "App-only (visibility: [\"app\"]) eager non-destructive persistence of Bluebeam-style pre-audit flags to logs/pre_audit_flags.json and logs/pre_audit_checklist.md inside workspace_dir."
+    },
+    {
+      "name": "list_pre_audit_flags",
+      "description": "App-only (visibility: [\"app\"]) read-only listing of persisted pre-audit flags from logs/pre_audit_flags.json inside workspace_dir."
     }
   ],
   "compatibility": {

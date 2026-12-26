@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "description": "Read-only export artifact status shown in Tab 3 (direct `/exports/` writes).",
+  "properties": {
+    "format": {
+      "enum": [
+        "PDF",
+        "XLSX",
+        "CSV",
+        "ZIP"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "label": {
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "label_fr": {
+      "minLength": 1,
+      "title": "Label Fr",
+      "type": "string"
+    },
+    "path": {
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    },
+    "ready": {
+      "title": "Ready",
+      "type": "boolean"
+    },
+    "sha256_preview": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sha256 Preview"
+    }
+  },
+  "required": [
+    "id",
+    "label",
+    "label_fr",
+    "path",
+    "format",
+    "ready"
+  ],
+  "title": "ExportArtifactStatus",
+  "type": "object"
+}

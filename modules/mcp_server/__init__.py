@@ -1,4 +1,4 @@
-"""Thin MCP protocol adapter exposing the 15 deterministic V2.5 M&V 2.0 tools."""
+"""Thin MCP protocol adapter exposing the 18 deterministic V2.6 M&V 2.0 tools."""
 
 from modules.mcp_server.http_transport import build_streamable_http_app
 from modules.mcp_server.security import (

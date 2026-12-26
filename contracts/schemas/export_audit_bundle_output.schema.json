@@ -45,13 +45,14 @@
           "$ref": "#/$defs/AuditEvidenceManifest"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -181,13 +182,14 @@
           "type": "object"
         },
         "schema_version": {
-          "default": "2.5.0",
+          "default": "2.6.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
-            "2.5.0"
+            "2.5.0",
+            "2.6.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -262,13 +264,14 @@
       "default": null
     },
     "schema_version": {
-      "default": "2.5.0",
+      "default": "2.6.0",
       "enum": [
         "1.0.0",
         "2.0.0",
         "2.1.0",
         "2.2.0",
-        "2.5.0"
+        "2.5.0",
+        "2.6.0"
       ],
       "title": "Schema Version",
       "type": "string"

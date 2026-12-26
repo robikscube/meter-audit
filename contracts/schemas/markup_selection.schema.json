@@ -1,0 +1,83 @@
+{
+  "additionalProperties": false,
+  "description": "Structured Bluebeam-style selection synced via `ui/update-model-context`.",
+  "properties": {
+    "end_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "End Date"
+    },
+    "start_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Start Date"
+    },
+    "suggested_category": {
+      "anyOf": [
+        {
+          "enum": [
+            "gap",
+            "nre",
+            "outlier",
+            "billing",
+            "general"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suggested Category"
+    },
+    "summary": {
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "target_id": {
+      "minLength": 1,
+      "title": "Target Id",
+      "type": "string"
+    },
+    "target_label": {
+      "minLength": 1,
+      "title": "Target Label",
+      "type": "string"
+    },
+    "target_type": {
+      "enum": [
+        "chart_range",
+        "table_row",
+        "nre_marker"
+      ],
+      "title": "Target Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "target_type",
+    "target_id",
+    "target_label",
+    "summary"
+  ],
+  "title": "MarkupSelection",
+  "type": "object"
+}

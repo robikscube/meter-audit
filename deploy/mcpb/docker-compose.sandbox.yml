@@ -1,0 +1,46 @@
+# Hardened single-mount local Docker stdio sandbox for meter-audit (Gate 2.6).
+# Compatible with locally synced OneDrive, Google Drive, and Dropbox project folders
+# on Windows (Docker Desktop) and macOS (VirtioFS).
+#
+# Usage:
+#   METER_AUDIT_WORKSPACE_DIR=/path/to/project docker compose -f deploy/mcpb/docker-compose.sandbox.yml run --rm -T meter-audit-sandbox
+#
+# Cloud-sync note:
+#   Enable "Always keep on this device" (offline availability) on OneDrive/Google Drive/Dropbox
+#   project folders so online-only placeholders are readable inside the container.
+#
+# Network posture:
+#   Defaults to `network_mode: none` (air-gapped, zero exposed ports) for strict NDA safety.
+#   If you explicitly need live weather API egress (NASA POWER / NOAA NCEI / ECCC GeoMet),
+#   comment out `network_mode: none` below while keeping `ports: []` (zero inbound ports).
+
+services:
+  meter-audit-sandbox:
+    build:
+      context: ../..
+      dockerfile: deploy/mcpb/Dockerfile.sandbox
+    image: meter-audit-sandbox:2.6.0
+    user: "65532:65532"
+    read_only: true
+    stdin_open: true
+    tty: false
+    network_mode: none
+    ports: []
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - "${METER_AUDIT_WORKSPACE_DIR:?METER_AUDIT_WORKSPACE_DIR must be set to a single local project folder}:/workspace:rw"
+    environment:
+      METER_AUDIT_REMOTE_MODE: "0"
+      METER_AUDIT_WORKSPACE_DIR: "/workspace"
+      HOME: /tmp
+      TMPDIR: /tmp
+      MPLCONFIGDIR: /tmp/matplotlib
+    mem_limit: 1g
+    cpus: "1.0"
+    pids_limit: 128
+    restart: "no"
