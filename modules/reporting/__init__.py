@@ -8,7 +8,12 @@ from modules.reporting.charts import (
     generate_nre_residuals_chart,
 )
 from modules.reporting.comparison import build_audit_comparison_payload
-from modules.reporting.evidence_bundle import build_audit_evidence_bundle
+from modules.reporting.evidence_bundle import (
+    AuditBundleInsufficientDataError,
+    build_audit_evidence_bundle,
+    export_audit_evidence_bundle,
+    verify_audit_evidence_bundle,
+)
 from modules.reporting.i18n import (
     build_compliance_checklist,
     resolve_safe_logo_path,
@@ -37,6 +42,7 @@ from modules.reporting.verifier import (
 )
 
 __all__ = [
+    "AuditBundleInsufficientDataError",
     "GroundingVerificationError",
     "GroundingVerificationResult",
     "GroundingViolation",
@@ -47,6 +53,7 @@ __all__ = [
     "build_executive_report",
     "build_exploratory_trend_payload",
     "build_grounded_claims",
+    "export_audit_evidence_bundle",
     "export_executive_pdf",
     "export_retscreen_handoff",
     "format_currency",
@@ -61,5 +68,6 @@ __all__ = [
     "render_markdown_report",
     "resolve_safe_logo_path",
     "validate_accent_color",
+    "verify_audit_evidence_bundle",
     "verify_report_grounding",
 ]
