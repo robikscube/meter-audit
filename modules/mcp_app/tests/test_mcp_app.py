@@ -523,3 +523,53 @@ def test_verify_html_csp_and_design_invariants_detects_violations(
     mutated = baseline.replace(mutation_target, replacement)
     violations = verify_html_csp_and_design_invariants(mutated)
     assert any(expected_fragment in msg for msg in violations), violations
+
+
+def test_hidden_attribute_and_sparkline_scaling_css_regression() -> None:
+    html = render_review_board_html()
+    assert "[hidden] {\n  display: none !important;\n}" in html
+    assert ".ma-skeleton[hidden] {\n  display: none;\n}" in html
+    assert ".ma-sparkline-wrap .ma-chart-svg {\n  width: 100%;\n  height: 100%;\n}" in html
+    assert 'preserveAspectRatio: "none"' in html
+    assert '"vector-effect": "non-scaling-stroke"' in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_autodetected_four_host_themes_contract() -> None:
+    html = render_review_board_html()
+    for theme_id in ("codex-light", "codex-dark", "claude-light", "claude-dark"):
+        assert f'"{theme_id}"' in html
+    assert "function detectHostFamily(" in html
+    assert "function detectColorScheme(" in html
+    assert "prefers-color-scheme: dark" in html
+    assert "applyHostContext(res.hostContext, res.hostInfo)" in html
+    assert "vscode-dark" not in html
+    assert "chatgpt-light" not in html
+    assert "theme-select" not in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_range_selection_preview_and_hover_ux_contract() -> None:
+    html = render_review_board_html()
+    assert "ma-preview-marquee" in html
+    assert "ma-active-marquee" in html
+    assert "ma-hover-line" in html
+    assert "ma-range-track" in html
+    assert "ma-range-track-highlight" in html
+    assert "ma-chart-readout" in html
+    assert 'addEventListener("pointermove"' in html
+    assert "cursor: crosshair;" in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_multiple_flags_and_chart_pin_ux_contract() -> None:
+    html = render_review_board_html()
+    assert "function resolveFlagSeriesIndices(" in html
+    assert "function focusSavedFlag(" in html
+    assert "function reopenFlagForComment(" in html
+    assert "ma-chart-flag-pin" in html
+    assert "ma-range-track-saved" in html
+    assert "ma-popover-existing" in html
+    assert "Save & Add Another" in html
+    assert "Add Comment" in html
+    assert verify_html_csp_and_design_invariants(html) == []

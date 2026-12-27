@@ -60,6 +60,10 @@ _BOARD_CSS = r"""
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -254,6 +258,14 @@ body {
   border-radius: var(--ma-radius-sm);
   background: var(--ma-bg-subtle);
   padding: 4px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.ma-sparkline-wrap .ma-chart-svg {
+  width: 100%;
+  height: 100%;
 }
 
 .ma-topbar {
@@ -419,6 +431,23 @@ body {
   width: 100%;
   user-select: none;
   touch-action: none;
+  cursor: crosshair;
+}
+
+.ma-chart-readout {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  padding: 3px 8px;
+  border-radius: var(--ma-radius-sm);
+  border: 1px solid var(--ma-border-strong);
+  background: var(--ma-bg-elevated);
+  color: var(--ma-text-primary);
+  font-family: var(--ma-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
 }
 
 .ma-chart-svg {
@@ -429,13 +458,94 @@ body {
 
 .ma-range-bar {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--ma-border-subtle);
+  background: var(--ma-bg-subtle);
+  border-radius: var(--ma-radius-sm);
+  font-size: 12px;
+}
+
+.ma-range-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ma-bg-surface);
+  border: 1px solid var(--ma-border-subtle);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ma-range-track-highlight {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--ma-markup-fill);
+  border-left: 2px solid var(--ma-markup-accent);
+  border-right: 2px solid var(--ma-markup-accent);
+  transition: left 60ms linear, width 60ms linear, opacity 120ms ease;
+  pointer-events: none;
+}
+
+.ma-range-track-highlight[data-mode="preview"] {
+  opacity: 0.72;
+  border-left-style: dashed;
+  border-right-style: dashed;
+}
+
+.ma-range-track-highlight[data-mode="active"] {
+  opacity: 1;
+}
+
+.ma-range-track-saved {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--ma-markup-accent);
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.ma-range-track-saved[data-active="true"] {
+  opacity: 0.55;
+}
+
+.ma-chart-flag-pin {
+  cursor: pointer;
+}
+
+.ma-popover-existing {
+  border-top: 1px solid var(--ma-border-subtle);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ma-popover-existing-item {
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: var(--ma-radius-sm);
+  background: var(--ma-bg-subtle);
+  border-left: 2px solid var(--ma-markup-accent);
+}
+
+.ma-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-range-fields {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--ma-border-subtle);
-  font-size: 12px;
 }
 
 .ma-input,
@@ -560,11 +670,48 @@ body {
 }
 
 .ma-flag-card {
-  border: 1px solid var(--ma-markup-accent);
+  border: 1px solid var(--ma-border-strong);
   border-left: 3px solid var(--ma-markup-accent);
   border-radius: var(--ma-radius-sm);
   padding: 6px 8px;
   background: var(--ma-bg-surface);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ma-flag-card[data-active="true"] {
+  border-color: var(--ma-markup-accent);
+  background: var(--ma-markup-fill);
+}
+
+.ma-flag-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--ma-markup-accent);
+  color: var(--ma-bg-surface);
+  font-family: var(--ma-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ma-flag-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ma-btn-xs {
+  padding: 2px 6px;
   font-size: 11px;
 }
 
@@ -573,6 +720,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ma-skeleton[hidden] {
+  display: none;
 }
 
 .ma-skel-bar {
@@ -661,6 +812,9 @@ _BOARD_JS = r"""
       tabReport: "Report & Export Preview",
       askAi: "Ask AI",
       saveFlag: "Save Flag",
+      saveAndAnother: "Save & Add Another",
+      addComment: "Add Comment",
+      existingComments: "Saved comments on this interval",
       cancel: "Cancel",
       clearSelection: "Clear Selection",
       selectRange: "Select Range",
@@ -713,6 +867,9 @@ _BOARD_JS = r"""
       tabReport: "Aperçu du rapport et exports",
       askAi: "Demander à l'IA",
       saveFlag: "Enregistrer",
+      saveAndAnother: "Enregistrer et ajouter",
+      addComment: "Ajouter un commentaire",
+      existingComments: "Commentaires enregistrés sur cet intervalle",
       cancel: "Annuler",
       clearSelection: "Effacer",
       selectRange: "Sélectionner",
@@ -759,6 +916,65 @@ _BOARD_JS = r"""
   var svgNsNode = document.getElementById("ma-svg-ns");
   var SVG_NS = svgNsNode ? svgNsNode.namespaceURI : null;
 
+  var HOST_THEME_PRESETS = {
+    "codex-light": {
+      colorScheme: "light",
+      variables: {
+        "--color-background-primary": "#ffffff",
+        "--color-background-secondary": "#f4f4f5",
+        "--color-background-tertiary": "#f8fafc",
+        "--color-text-primary": "#09090b",
+        "--color-text-secondary": "#52525b",
+        "--color-text-tertiary": "#71717a",
+        "--color-border-primary": "#e4e4e7",
+        "--color-border-secondary": "#d4d4d8",
+        "--color-ring-primary": "#2563eb"
+      }
+    },
+    "codex-dark": {
+      colorScheme: "dark",
+      variables: {
+        "--color-background-primary": "#18181b",
+        "--color-background-secondary": "#202024",
+        "--color-background-tertiary": "#27272a",
+        "--color-text-primary": "#fafafa",
+        "--color-text-secondary": "#a1a1aa",
+        "--color-text-tertiary": "#71717a",
+        "--color-border-primary": "#333338",
+        "--color-border-secondary": "#46464f",
+        "--color-ring-primary": "#60a5fa"
+      }
+    },
+    "claude-light": {
+      colorScheme: "light",
+      variables: {
+        "--color-background-primary": "#faf9f5",
+        "--color-background-secondary": "#f0eee6",
+        "--color-background-tertiary": "#ffffff",
+        "--color-text-primary": "#141413",
+        "--color-text-secondary": "#5c5b57",
+        "--color-text-tertiary": "#7a7973",
+        "--color-border-primary": "#e2dfd7",
+        "--color-border-secondary": "#c9c5ba",
+        "--color-ring-primary": "#2563eb"
+      }
+    },
+    "claude-dark": {
+      colorScheme: "dark",
+      variables: {
+        "--color-background-primary": "#262624",
+        "--color-background-secondary": "#30302e",
+        "--color-background-tertiary": "#1f1f1d",
+        "--color-text-primary": "#faf9f5",
+        "--color-text-secondary": "#c2c0b6",
+        "--color-text-tertiary": "#96948a",
+        "--color-border-primary": "#3e3e39",
+        "--color-border-secondary": "#56554e",
+        "--color-ring-primary": "#60a5fa"
+      }
+    }
+  };
+
   var state = {
     payload: null,
     displayMode: "inline",
@@ -769,6 +985,10 @@ _BOARD_JS = r"""
     selection: null,
     dragStartIdx: null,
     dragCurrentIdx: null,
+    previewStartIdx: null,
+    previewEndIdx: null,
+    selectedStartIdx: null,
+    selectedEndIdx: null,
     tableRows: [],
     totalRowCount: 0,
     tableOffset: 0,
@@ -779,8 +999,15 @@ _BOARD_JS = r"""
     sortBy: "period_start",
     sortDir: "asc",
     flags: [],
+    activeFlagId: null,
+    lastSavedSummary: null,
+    nextFlagSeq: 1,
     nextId: 1,
-    pending: {}
+    pending: {},
+    hostFamily: "codex",
+    colorScheme: "light",
+    hostThemeId: "codex-light",
+    explicitHostTheme: false
   };
 
   function el(tag, attrs, children) {
@@ -848,21 +1075,88 @@ _BOARD_JS = r"""
     });
   }
 
-  function applyHostContext(ctx) {
-    if (!ctx || typeof ctx !== "object") return;
-    if (ctx.theme === "dark" || ctx.theme === "light") {
-      document.documentElement.setAttribute("data-theme", ctx.theme);
-      document.documentElement.style.colorScheme = ctx.theme;
+  function detectHostFamily(hostInfo, ctx) {
+    var parts = [];
+    if (hostInfo && typeof hostInfo === "object") {
+      if (typeof hostInfo.name === "string") parts.push(hostInfo.name);
+      if (typeof hostInfo.title === "string") parts.push(hostInfo.title);
     }
-    if (ctx.styles && ctx.styles.variables && typeof ctx.styles.variables === "object") {
-      Object.keys(ctx.styles.variables).forEach(function (name) {
-        if (name.indexOf("--") === 0 && typeof ctx.styles.variables[name] === "string") {
-          document.documentElement.style.setProperty(name, ctx.styles.variables[name]);
+    if (ctx && typeof ctx === "object" && typeof ctx.hostName === "string") {
+      parts.push(ctx.hostName);
+    }
+    var raw = parts.join(" ").trim().toLowerCase();
+    if (!raw && typeof navigator === "object" && typeof navigator.userAgent === "string") {
+      raw = navigator.userAgent.toLowerCase();
+    }
+    if (
+      raw.indexOf("claude") !== -1 &&
+      raw.indexOf("codex") === -1 &&
+      raw.indexOf("antigravity") === -1 &&
+      raw.indexOf("dsh") === -1 &&
+      raw.indexOf("openrouter") === -1
+    ) {
+      return "claude";
+    }
+    return "codex";
+  }
+
+  function detectColorScheme(ctx) {
+    if (ctx && typeof ctx === "object" && (ctx.theme === "dark" || ctx.theme === "light")) {
+      return ctx.theme;
+    }
+    if (typeof window.matchMedia === "function") {
+      try {
+        return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      } catch (err) {
+        return "light";
+      }
+    }
+    return "light";
+  }
+
+  function applyResolvedTheme(family, scheme, overrideVariables) {
+    var resolvedFamily = family === "claude" ? "claude" : "codex";
+    var resolvedScheme = scheme === "dark" ? "dark" : "light";
+    var themeId = resolvedFamily + "-" + resolvedScheme;
+    var preset = HOST_THEME_PRESETS[themeId] || HOST_THEME_PRESETS["codex-light"];
+    state.hostFamily = resolvedFamily;
+    state.colorScheme = resolvedScheme;
+    state.hostThemeId = themeId;
+    document.documentElement.setAttribute("data-host-family", resolvedFamily);
+    document.documentElement.setAttribute("data-host-theme", themeId);
+    document.documentElement.setAttribute("data-theme", resolvedScheme);
+    document.documentElement.style.colorScheme = resolvedScheme;
+    Object.keys(preset.variables).forEach(function (name) {
+      document.documentElement.style.setProperty(name, preset.variables[name]);
+    });
+    if (overrideVariables && typeof overrideVariables === "object") {
+      Object.keys(overrideVariables).forEach(function (name) {
+        if (name.indexOf("--") === 0 && typeof overrideVariables[name] === "string") {
+          document.documentElement.style.setProperty(name, overrideVariables[name]);
         }
       });
     }
-    if (ctx.displayMode === "inline" || ctx.displayMode === "fullscreen") {
-      state.displayMode = ctx.displayMode;
+  }
+
+  function applyHostContext(ctx, hostInfo) {
+    var safeCtx = (ctx && typeof ctx === "object") ? ctx : {};
+    var hasHostIdentity =
+      (hostInfo && typeof hostInfo === "object" && (hostInfo.name || hostInfo.title)) ||
+      Boolean(safeCtx.hostName);
+    var family = hasHostIdentity ? detectHostFamily(hostInfo, safeCtx) : state.hostFamily;
+    var scheme = state.colorScheme;
+    if (safeCtx.theme === "dark" || safeCtx.theme === "light") {
+      state.explicitHostTheme = true;
+      scheme = safeCtx.theme;
+    } else if (!state.explicitHostTheme) {
+      scheme = detectColorScheme(null);
+    }
+    var vars = (safeCtx.styles && typeof safeCtx.styles.variables === "object")
+      ? safeCtx.styles.variables
+      : null;
+    applyResolvedTheme(family, scheme, vars);
+    if (safeCtx.displayMode === "inline" || safeCtx.displayMode === "fullscreen") {
+      state.displayMode = safeCtx.displayMode;
       render();
     }
   }
@@ -967,8 +1261,9 @@ _BOARD_JS = r"""
     });
   }
 
-  function invokeSaveFlag(selection, category, note) {
-    var flagId = "flag-" + Date.now() + "-" + Math.floor(Math.random() * 10000);
+  function invokeSaveFlag(selection, category, note, keepSelection) {
+    var seq = state.nextFlagSeq++;
+    var flagId = "flag-" + Date.now() + "-" + seq;
     var flag = {
       flag_id: flagId,
       site_id: state.payload ? state.payload.site_id : null,
@@ -996,8 +1291,17 @@ _BOARD_JS = r"""
       }
       var saved = (data && data.flag) ? data.flag : flag;
       upsertLocalFlag(saved);
-      state.selection = null;
-      announce("Saved pre-audit flag " + saved.flag_id + ".");
+      state.activeFlagId = saved.flag_id;
+      state.railOpen = true;
+      state.lastSavedSummary = "Saved #" + state.flags.length + " (" + saved.target_label + ")";
+      if (!keepSelection) {
+        state.selection = null;
+        state.selectedStartIdx = null;
+        state.selectedEndIdx = null;
+        state.previewStartIdx = null;
+        state.previewEndIdx = null;
+      }
+      announce("Saved pre-audit flag #" + state.flags.length + ".");
       render();
     }).catch(function (err) {
       setError(err.message);
@@ -1013,6 +1317,7 @@ _BOARD_JS = r"""
       var data = extractToolResult(res);
       if (data && data.status === "ok" && Array.isArray(data.flags)) {
         state.flags = data.flags;
+        renderChartTab();
         renderFlagsRail();
       }
     }).catch(function () {
@@ -1095,6 +1400,15 @@ _BOARD_JS = r"""
     state.tableOffset = 0;
     state.tableHasMore = state.tableRows.length < state.totalRowCount;
     state.flags = Array.isArray(raw.flags) ? raw.flags.slice() : [];
+    state.activeFlagId = null;
+    state.lastSavedSummary = null;
+    state.selection = null;
+    state.dragStartIdx = null;
+    state.dragCurrentIdx = null;
+    state.previewStartIdx = null;
+    state.previewEndIdx = null;
+    state.selectedStartIdx = null;
+    state.selectedEndIdx = null;
     state.errorMessage = null;
     render();
   }
@@ -1198,6 +1512,7 @@ _BOARD_JS = r"""
     var h = 44;
     var svg = svgEl("svg", {
       viewBox: "0 0 " + w + " " + h,
+      preserveAspectRatio: "none",
       class: "ma-chart-svg",
       role: "img",
       "aria-label": "Compact time-series preview"
@@ -1242,7 +1557,8 @@ _BOARD_JS = r"""
           fill: "none",
           stroke: "var(--ma-data-counterfactual)",
           "stroke-width": "1.5",
-          "stroke-dasharray": "4 3"
+          "stroke-dasharray": "4 3",
+          "vector-effect": "non-scaling-stroke"
         }));
       }
     }
@@ -1252,7 +1568,8 @@ _BOARD_JS = r"""
         d: actPath,
         fill: "none",
         stroke: "var(--ma-data-actual)",
-        "stroke-width": "1.8"
+        "stroke-width": "1.8",
+        "vector-effect": "non-scaling-stroke"
       }));
     }
     return svg;
@@ -1391,8 +1708,91 @@ _BOARD_JS = r"""
         " (" + (hi - lo + 1) + " points).",
       suggested_category: sPt.is_gap || ePt.is_gap ? "gap" : "general"
     };
+    state.selectedStartIdx = lo;
+    state.selectedEndIdx = hi;
+    state.previewStartIdx = lo;
+    state.previewEndIdx = hi;
     state.selection = selection;
     syncMarkupContext(selection);
+    renderChartTab();
+    renderMarkupPopover("chart");
+  }
+
+  function clearChartSelection() {
+    state.selection = null;
+    state.selectedStartIdx = null;
+    state.selectedEndIdx = null;
+    state.previewStartIdx = null;
+    state.previewEndIdx = null;
+    state.dragStartIdx = null;
+    state.dragCurrentIdx = null;
+    renderChartTab();
+  }
+
+  function resolveFlagSeriesIndices(flag, series, dateToIdx) {
+    if (!flag || !series || !series.length) return null;
+    var lookup = function (raw) {
+      if (!raw || typeof raw !== "string") return undefined;
+      var s = raw.trim();
+      if (dateToIdx[s] !== undefined) return dateToIdx[s];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s) && dateToIdx[s.slice(5)] !== undefined) {
+        return dateToIdx[s.slice(5)];
+      }
+      return undefined;
+    };
+    var lo = lookup(flag.start_date);
+    var hi = lookup(flag.end_date);
+    if (lo !== undefined && hi !== undefined) {
+      return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
+    }
+    if (lo !== undefined) return { lo: lo, hi: lo };
+    if (typeof flag.target_label === "string") {
+      var arrowParts = flag.target_label.split("→");
+      if (arrowParts.length === 2) {
+        var a = lookup(arrowParts[0]);
+        var b = lookup(arrowParts[1]);
+        if (a !== undefined && b !== undefined) {
+          return { lo: Math.min(a, b), hi: Math.max(a, b) };
+        }
+      }
+      var cleanLbl = flag.target_label.replace(/^NRE\s+/i, "").trim();
+      var single = lookup(cleanLbl);
+      if (single !== undefined) return { lo: single, hi: single };
+    }
+    return null;
+  }
+
+  function focusSavedFlag(flag) {
+    if (!flag) return;
+    state.activeFlagId = flag.flag_id;
+    state.activeTab = "chart";
+    updateTabVisibility();
+    renderChartTab();
+    renderFlagsRail();
+  }
+
+  function reopenFlagForComment(flag) {
+    var series = (state.payload && state.payload.series) || [];
+    var dateToIdx = {};
+    series.forEach(function (pt, idx) { dateToIdx[pt.date] = idx; });
+    var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
+    state.activeFlagId = flag.flag_id;
+    state.activeTab = "chart";
+    updateTabVisibility();
+    if (span) {
+      selectRangeIndices(span.lo, span.hi, flag.target_type || "chart_range");
+      return;
+    }
+    state.selection = {
+      target_type: flag.target_type || "chart_range",
+      target_id: flag.target_id,
+      target_label: flag.target_label,
+      start_date: flag.start_date || null,
+      end_date: flag.end_date || null,
+      summary: "Adding follow-up comment on " + flag.target_label + ".",
+      suggested_category: flag.category || "general"
+    };
+    syncMarkupContext(state.selection);
     renderChartTab();
     renderMarkupPopover("chart");
   }
@@ -1551,21 +1951,134 @@ _BOARD_JS = r"""
       }));
     });
 
-    // Active Bluebeam selection marquee
-    if (state.selection && state.selection.start_date && state.selection.end_date) {
+    // Saved persistent Bluebeam flags on the chart (supports multiple comments & ranges)
+    var savedPinBoxes = [];
+    var savedChartEntries = [];
+    state.flags.forEach(function (flag, fIdx) {
+      var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
+      if (!span) return;
+      savedChartEntries.push({ flag: flag, num: fIdx + 1, lo: span.lo, hi: span.hi });
+      var isFocused = state.activeFlagId === flag.flag_id;
+      var fx1 = Math.min(xOf(span.lo), xOf(span.hi));
+      var fx2 = Math.max(xOf(span.lo), xOf(span.hi));
+      var fw = Math.max(fx2 - fx1, 8);
+      svg.appendChild(svgEl("rect", {
+        x: fx1, y: padT, width: fw, height: plotH,
+        fill: "var(--ma-markup-fill)",
+        "fill-opacity": isFocused ? "0.95" : "0.42",
+        stroke: "var(--ma-markup-accent)",
+        "stroke-width": isFocused ? "2" : "1",
+        "stroke-opacity": isFocused ? "1" : "0.65",
+        "pointer-events": "none"
+      }));
+      var pinW = 26;
+      var pinH = 16;
+      var pinX = Math.max(padL, Math.min(padL + plotW - pinW, fx1 + fw / 2 - pinW / 2));
+      var row = 0;
+      while (row < 4) {
+        var collides = false;
+        for (var pb = 0; pb < savedPinBoxes.length; pb++) {
+          var box = savedPinBoxes[pb];
+          if (box.row === row && Math.abs(box.x - pinX) < pinW + 4) {
+            collides = true;
+            break;
+          }
+        }
+        if (!collides) break;
+        row += 1;
+      }
+      var pinY = padT + 4 + row * (pinH + 3);
+      savedPinBoxes.push({ x: pinX, row: row });
+      var pinG = svgEl("g", {
+        class: "ma-chart-flag-pin",
+        role: "button",
+        tabindex: "0",
+        "aria-label": "Flag #" + (fIdx + 1) + ": " + flag.target_label + " — " + flag.note
+      });
+      pinG.appendChild(svgEl("rect", {
+        x: pinX, y: pinY, width: pinW, height: pinH, rx: "8", ry: "8",
+        fill: isFocused ? "var(--ma-markup-accent)" : "var(--ma-bg-elevated)",
+        stroke: "var(--ma-markup-accent)",
+        "stroke-width": isFocused ? "2" : "1.5"
+      }));
+      var pinTxt = svgEl("text", {
+        x: pinX + pinW / 2, y: pinY + 11.5,
+        "text-anchor": "middle",
+        fill: isFocused ? "var(--ma-bg-surface)" : "var(--ma-text-primary)",
+        "font-size": "9.5",
+        "font-weight": "700",
+        "font-family": "var(--ma-font-mono)"
+      });
+      pinTxt.textContent = "#" + (fIdx + 1);
+      pinG.appendChild(pinTxt);
+      pinG.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+      pinG.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        focusSavedFlag(flag);
+      });
+      svg.appendChild(pinG);
+    });
+
+    // Active Bluebeam selection marquee (index-based so both YYYY-MM-DD and MM-DD render)
+    var activeMarquee = svgEl("rect", {
+      id: "ma-active-marquee",
+      x: padL, y: padT, width: 0, height: plotH,
+      fill: "var(--ma-markup-fill)",
+      stroke: "var(--ma-markup-accent)",
+      "stroke-width": "2",
+      "pointer-events": "none",
+      hidden: "hidden"
+    });
+    if (state.selectedStartIdx !== null && state.selectedEndIdx !== null && series.length) {
+      var actLo = Math.max(0, Math.min(state.selectedStartIdx, state.selectedEndIdx));
+      var actHi = Math.min(
+        series.length - 1,
+        Math.max(state.selectedStartIdx, state.selectedEndIdx)
+      );
+      var sx = Math.min(xOf(actLo), xOf(actHi));
+      var ex = Math.max(xOf(actLo), xOf(actHi));
+      activeMarquee.setAttribute("x", String(sx));
+      activeMarquee.setAttribute("width", String(Math.max(ex - sx, 8)));
+      activeMarquee.removeAttribute("hidden");
+    } else if (state.selection && state.selection.start_date && state.selection.end_date) {
       var sIdx = dateToIdx[state.selection.start_date];
       var eIdx = dateToIdx[state.selection.end_date];
       if (sIdx !== undefined && eIdx !== undefined) {
-        var sx = Math.min(xOf(sIdx), xOf(eIdx));
-        var ex = Math.max(xOf(sIdx), xOf(eIdx));
-        svg.appendChild(svgEl("rect", {
-          x: sx, y: padT, width: Math.max(ex - sx, 8), height: plotH,
-          fill: "var(--ma-markup-fill)",
-          stroke: "var(--ma-markup-accent)",
-          "stroke-width": "2"
-        }));
+        var sx2 = Math.min(xOf(sIdx), xOf(eIdx));
+        var ex2 = Math.max(xOf(sIdx), xOf(eIdx));
+        activeMarquee.setAttribute("x", String(sx2));
+        activeMarquee.setAttribute("width", String(Math.max(ex2 - sx2, 8)));
+        activeMarquee.removeAttribute("hidden");
       }
     }
+    svg.appendChild(activeMarquee);
+
+    // Live faint preview marquee (updates in real time on drag or Start/End dropdown change)
+    var previewMarquee = svgEl("rect", {
+      id: "ma-preview-marquee",
+      x: padL, y: padT, width: 0, height: plotH,
+      fill: "var(--ma-markup-fill)",
+      "fill-opacity": "0.65",
+      stroke: "var(--ma-markup-accent)",
+      "stroke-width": "1.5",
+      "stroke-dasharray": "4 3",
+      "pointer-events": "none",
+      hidden: "hidden"
+    });
+    svg.appendChild(previewMarquee);
+
+    // Hover crosshair hairline
+    var hoverLine = svgEl("line", {
+      id: "ma-hover-line",
+      x1: padL, y1: padT, x2: padL, y2: padT + plotH,
+      stroke: "var(--ma-markup-accent)",
+      "stroke-width": "1",
+      "stroke-dasharray": "3 3",
+      opacity: "0.75",
+      "pointer-events": "none",
+      hidden: "hidden"
+    });
+    svg.appendChild(hoverLine);
 
     // Counterfactual (dashed, strictly omitted in exploratory mode)
     var buildSeriesPath = function (key) {
@@ -1614,6 +2127,7 @@ _BOARD_JS = r"""
     }
 
     var stage = el("div", { className: "ma-chart-stage" });
+    var readout = el("div", { className: "ma-chart-readout", hidden: true });
     var idxFromEvent = function (ev) {
       var rect = svg.getBoundingClientRect();
       var rel = (ev.clientX - rect.left) / (rect.width || 1);
@@ -1621,10 +2135,95 @@ _BOARD_JS = r"""
       var frac = Math.max(0, Math.min(1, (vx - padL) / plotW));
       return Math.round(frac * Math.max(0, series.length - 1));
     };
-    stage.addEventListener("pointerdown", function (ev) {
+
+    var rangeTrackHighlight = null;
+    var rangeMetaBadge = null;
+    var startSel = null;
+    var endSel = null;
+
+    var updateRangePreviewVisuals = function (idxA, idxB, isActiveCommitted) {
       if (!series.length) return;
-      state.dragStartIdx = idxFromEvent(ev);
-      state.dragCurrentIdx = state.dragStartIdx;
+      if (idxA === null || idxB === null) {
+        previewMarquee.setAttribute("hidden", "hidden");
+        if (rangeTrackHighlight) rangeTrackHighlight.hidden = true;
+        if (rangeMetaBadge) rangeMetaBadge.textContent = series.length + " pts";
+        return;
+      }
+      var lo = Math.max(0, Math.min(idxA, idxB));
+      var hi = Math.min(series.length - 1, Math.max(idxA, idxB));
+      var sx = Math.min(xOf(lo), xOf(hi));
+      var ex = Math.max(xOf(lo), xOf(hi));
+      if (!isActiveCommitted) {
+        previewMarquee.setAttribute("x", String(sx));
+        previewMarquee.setAttribute("width", String(Math.max(ex - sx, 8)));
+        previewMarquee.removeAttribute("hidden");
+      } else {
+        previewMarquee.setAttribute("hidden", "hidden");
+      }
+      if (rangeTrackHighlight) {
+        var denom = Math.max(1, series.length - 1);
+        var leftPct = series.length <= 1 ? 0 : (lo / denom) * 100;
+        var widthPct = series.length <= 1 ? 100 : Math.max(((hi - lo) / denom) * 100, 1.5);
+        rangeTrackHighlight.style.left = leftPct.toFixed(2) + "%";
+        rangeTrackHighlight.style.width = Math.min(100 - leftPct, widthPct).toFixed(2) + "%";
+        rangeTrackHighlight.setAttribute("data-mode", isActiveCommitted ? "active" : "preview");
+        rangeTrackHighlight.hidden = false;
+      }
+      if (rangeMetaBadge) {
+        rangeMetaBadge.textContent = series[lo].date + " → " + series[hi].date +
+          " (" + (hi - lo + 1) + " pts)";
+      }
+      if (startSel && endSel) {
+        startSel.value = String(lo);
+        endSel.value = String(hi);
+      }
+    };
+
+    stage.addEventListener("pointerdown", function (ev) {
+      if (!series.length || ev.button !== 0) return;
+      var idx = idxFromEvent(ev);
+      state.dragStartIdx = idx;
+      state.dragCurrentIdx = idx;
+      state.previewStartIdx = idx;
+      state.previewEndIdx = idx;
+      if (typeof stage.setPointerCapture === "function") {
+        try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      }
+      updateRangePreviewVisuals(idx, idx, false);
+      readout.textContent = "Selecting: " + series[idx].date + " (1 pt)";
+      readout.hidden = false;
+    });
+    stage.addEventListener("pointermove", function (ev) {
+      if (!series.length) return;
+      var idx = idxFromEvent(ev);
+      var hx = xOf(idx);
+      hoverLine.setAttribute("x1", String(hx));
+      hoverLine.setAttribute("x2", String(hx));
+      hoverLine.removeAttribute("hidden");
+      if (state.dragStartIdx !== null) {
+        state.dragCurrentIdx = idx;
+        state.previewStartIdx = state.dragStartIdx;
+        state.previewEndIdx = idx;
+        updateRangePreviewVisuals(state.dragStartIdx, idx, false);
+        var dLo = Math.min(state.dragStartIdx, idx);
+        var dHi = Math.max(state.dragStartIdx, idx);
+        readout.textContent = "Selecting: " + series[dLo].date + " → " + series[dHi].date +
+          " (" + (dHi - dLo + 1) + " pts)";
+        readout.hidden = false;
+      } else {
+        var pt = series[idx];
+        var parts = [pt.date];
+        if (typeof pt.actual_kwh === "number") parts.push("Act: " + fmtNum(pt.actual_kwh, 1));
+        if (!isExp && typeof pt.counterfactual_kwh === "number") {
+          parts.push("CF: " + fmtNum(pt.counterfactual_kwh, 1));
+        }
+        readout.textContent = parts.join(" · ");
+        readout.hidden = false;
+      }
+    });
+    stage.addEventListener("pointerleave", function () {
+      hoverLine.setAttribute("hidden", "hidden");
+      if (state.dragStartIdx === null) readout.hidden = true;
     });
     stage.addEventListener("pointerup", function (ev) {
       if (state.dragStartIdx === null || !series.length) return;
@@ -1632,25 +2231,113 @@ _BOARD_JS = r"""
       var startIdx = state.dragStartIdx;
       state.dragStartIdx = null;
       state.dragCurrentIdx = null;
+      readout.hidden = true;
       selectRangeIndices(startIdx, endIdx, "chart_range");
     });
+    stage.addEventListener("pointercancel", function () {
+      state.dragStartIdx = null;
+      state.dragCurrentIdx = null;
+      readout.hidden = true;
+      hoverLine.setAttribute("hidden", "hidden");
+      updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
+    });
     stage.appendChild(svg);
+    stage.appendChild(readout);
     card.appendChild(stage);
 
-    // Keyboard-accessible Bluebeam range selector
+    // Keyboard-accessible Bluebeam range selector with faint range-bar highlight preview
     if (series.length) {
-      var startSel = el("select", { className: "ma-select", "aria-label": t("startLabel") });
-      var endSel = el("select", { className: "ma-select", "aria-label": t("endLabel") });
+      startSel = el("select", { className: "ma-select", "aria-label": t("startLabel") });
+      endSel = el("select", { className: "ma-select", "aria-label": t("endLabel") });
       series.forEach(function (pt, idx) {
         startSel.appendChild(el("option", { value: String(idx), text: pt.date }));
         endSel.appendChild(el("option", { value: String(idx), text: pt.date }));
       });
-      endSel.value = String(series.length - 1);
-      card.appendChild(el("div", { className: "ma-range-bar" }, [
-        el("span", { text: t("startLabel") + ":" }),
-        startSel,
-        el("span", { text: t("endLabel") + ":" }),
-        endSel,
+      var initLo = state.previewStartIdx !== null
+        ? state.previewStartIdx
+        : (state.selectedStartIdx !== null ? state.selectedStartIdx : 0);
+      var initHi = state.previewEndIdx !== null
+        ? state.previewEndIdx
+        : (state.selectedEndIdx !== null ? state.selectedEndIdx : series.length - 1);
+      startSel.value = String(initLo);
+      endSel.value = String(initHi);
+
+      rangeTrackHighlight = el("div", {
+        className: "ma-range-track-highlight",
+        "data-mode": state.selectedStartIdx !== null ? "active" : "preview"
+      });
+      var rangeTrackChildren = [];
+      var trackDenom = Math.max(1, series.length - 1);
+      savedChartEntries.forEach(function (entry) {
+        var lPct = series.length <= 1 ? 0 : (entry.lo / trackDenom) * 100;
+        var wPct = series.length <= 1
+          ? 100
+          : Math.max(((entry.hi - entry.lo) / trackDenom) * 100, 1.5);
+        var seg = el("div", {
+          className: "ma-range-track-saved",
+          "data-active": state.activeFlagId === entry.flag.flag_id ? "true" : "false",
+          title: "#" + entry.num + " " + entry.flag.target_label + ": " + entry.flag.note
+        });
+        seg.style.left = lPct.toFixed(2) + "%";
+        seg.style.width = Math.min(100 - lPct, wPct).toFixed(2) + "%";
+        rangeTrackChildren.push(seg);
+      });
+      rangeTrackChildren.push(rangeTrackHighlight);
+      var rangeTrack = el("div", {
+        className: "ma-range-track",
+        role: "presentation",
+        title: "Drag or click along the timeline bar to preview and select an interval"
+      }, rangeTrackChildren);
+      var trackDragStart = null;
+      var idxFromTrackEvent = function (ev) {
+        var rect = rangeTrack.getBoundingClientRect();
+        var frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / (rect.width || 1)));
+        return Math.round(frac * Math.max(0, series.length - 1));
+      };
+      rangeTrack.addEventListener("pointerdown", function (ev) {
+        if (ev.button !== 0) return;
+        trackDragStart = idxFromTrackEvent(ev);
+        if (typeof rangeTrack.setPointerCapture === "function") {
+          try { rangeTrack.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        }
+        state.previewStartIdx = trackDragStart;
+        state.previewEndIdx = trackDragStart;
+        updateRangePreviewVisuals(trackDragStart, trackDragStart, false);
+      });
+      rangeTrack.addEventListener("pointermove", function (ev) {
+        if (trackDragStart === null) return;
+        var cur = idxFromTrackEvent(ev);
+        state.previewStartIdx = Math.min(trackDragStart, cur);
+        state.previewEndIdx = Math.max(trackDragStart, cur);
+        updateRangePreviewVisuals(trackDragStart, cur, false);
+      });
+      rangeTrack.addEventListener("pointerup", function (ev) {
+        if (trackDragStart === null) return;
+        var endIdx = idxFromTrackEvent(ev);
+        var startIdx = trackDragStart;
+        trackDragStart = null;
+        selectRangeIndices(startIdx, endIdx, "chart_range");
+      });
+      rangeTrack.addEventListener("pointercancel", function () {
+        trackDragStart = null;
+        updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
+      });
+      rangeMetaBadge = el("span", { className: "ma-muted ma-tabular" });
+
+      var onDropdownPreviewChange = function () {
+        var a = Number(startSel.value);
+        var b = Number(endSel.value);
+        var lo = Math.min(a, b);
+        var hi = Math.max(a, b);
+        state.previewStartIdx = lo;
+        state.previewEndIdx = hi;
+        updateRangePreviewVisuals(lo, hi, false);
+      };
+      startSel.addEventListener("change", onDropdownPreviewChange);
+      endSel.addEventListener("change", onDropdownPreviewChange);
+
+      var rangeActions = el("div", { className: "ma-range-fields" }, [
+        rangeMetaBadge,
         el("button", {
           type: "button",
           className: "ma-btn ma-btn-accent",
@@ -1659,7 +2346,36 @@ _BOARD_JS = r"""
             selectRangeIndices(Number(startSel.value), Number(endSel.value), "chart_range");
           }
         })
+      ]);
+      if (state.selection) {
+        rangeActions.appendChild(el("button", {
+          type: "button",
+          className: "ma-btn",
+          text: t("cancel"),
+          onClick: function () { clearChartSelection(); }
+        }));
+      }
+
+      card.appendChild(el("div", { className: "ma-range-bar" }, [
+        rangeTrack,
+        el("div", { className: "ma-range-row" }, [
+          el("div", { className: "ma-range-fields" }, [
+            el("span", { text: t("startLabel") + ":" }),
+            startSel,
+            el("span", { text: t("endLabel") + ":" }),
+            endSel
+          ]),
+          rangeActions
+        ])
       ]));
+
+      if (state.selectedStartIdx !== null && state.selectedEndIdx !== null) {
+        updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
+      } else if (state.previewStartIdx !== null && state.previewEndIdx !== null) {
+        updateRangePreviewVisuals(state.previewStartIdx, state.previewEndIdx, false);
+      } else {
+        updateRangePreviewVisuals(initLo, initHi, false);
+      }
     }
 
     var popoverHost = el("div", { id: "ma-chart-popover", className: "ma-popover", hidden: true });
@@ -1737,6 +2453,30 @@ _BOARD_JS = r"""
       el("span", { className: "ma-pill ma-pill-flag", text: "■ " + sel.target_label }),
       el("span", { className: "ma-muted", text: sel.summary })
     ]));
+    var matchingFlags = [];
+    state.flags.forEach(function (f, idx) {
+      if (f.target_id === sel.target_id || f.target_label === sel.target_label) {
+        matchingFlags.push({ flag: f, num: idx + 1 });
+      }
+    });
+    if (matchingFlags.length) {
+      var existingBox = el("div", { className: "ma-popover-existing" }, [
+        el("span", {
+          className: "ma-muted",
+          text: t("existingComments") + " (" + matchingFlags.length + "):"
+        })
+      ]);
+      matchingFlags.forEach(function (item) {
+        existingBox.appendChild(el("div", { className: "ma-popover-existing-item" }, [
+          el("strong", {
+            className: "ma-tabular",
+            text: "#" + item.num + " [" + item.flag.category + "] "
+          }),
+          item.flag.note
+        ]));
+      });
+      host.appendChild(existingBox);
+    }
     host.appendChild(el("div", { className: "ma-topbar-group" }, [
       el("label", { text: t("category") + ":" }),
       catSelect
@@ -1745,25 +2485,27 @@ _BOARD_JS = r"""
     host.appendChild(el("div", { className: "ma-topbar-group" }, [
       el("button", {
         type: "button",
+        className: "ma-btn ma-btn-accent",
+        text: t("saveFlag"),
+        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value, false); }
+      }),
+      el("button", {
+        type: "button",
+        className: "ma-btn",
+        text: t("saveAndAnother"),
+        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value, true); }
+      }),
+      el("button", {
+        type: "button",
         className: "ma-btn ma-btn-primary",
         text: t("askAi"),
         onClick: function () { sendAskAiMessage(sel, noteInput.value); }
       }),
       el("button", {
         type: "button",
-        className: "ma-btn ma-btn-accent",
-        text: t("saveFlag"),
-        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value); }
-      }),
-      el("button", {
-        type: "button",
         className: "ma-btn",
         text: t("clearSelection"),
-        onClick: function () {
-          state.selection = null;
-          host.hidden = true;
-          renderChartTab();
-        }
+        onClick: function () { clearChartSelection(); }
       })
     ]));
   }
@@ -2064,19 +2806,42 @@ _BOARD_JS = r"""
     rail.appendChild(el("div", { className: "ma-topbar-group" }, [
       el("strong", { text: t("flags") + " (" + state.flags.length + ")" })
     ]));
+    if (state.lastSavedSummary) {
+      rail.appendChild(
+        el("div", { className: "ma-muted ma-tabular", text: state.lastSavedSummary })
+      );
+    }
     if (!state.flags.length) {
       rail.appendChild(el("p", { className: "ma-muted", text: t("noFlags") }));
       return;
     }
-    state.flags.forEach(function (f) {
-      rail.appendChild(el("div", { className: "ma-flag-card" }, [
+    state.flags.forEach(function (f, idx) {
+      var isFocused = state.activeFlagId === f.flag_id;
+      var card = el("div", {
+        className: "ma-flag-card",
+        "data-active": isFocused ? "true" : "false",
+        onClick: function () { focusSavedFlag(f); }
+      }, [
         el("div", { className: "ma-topbar-group" }, [
+          el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
           el("span", { className: "ma-pill ma-pill-flag", text: f.category }),
           el("span", { className: "ma-tabular", text: f.target_label })
         ]),
-        el("div", { text: f.note, style: "margin-top:4px" }),
-        el("div", { className: "ma-muted ma-tabular", text: f.source_file })
-      ]));
+        el("div", { text: f.note }),
+        el("div", { className: "ma-flag-actions" }, [
+          el("span", { className: "ma-muted ma-tabular", text: f.source_file }),
+          el("button", {
+            type: "button",
+            className: "ma-btn ma-btn-xs",
+            text: t("addComment"),
+            onClick: function (ev) {
+              ev.stopPropagation();
+              reopenFlagForComment(f);
+            }
+          })
+        ])
+      ]);
+      rail.appendChild(card);
     });
   }
 
@@ -2171,6 +2936,25 @@ _BOARD_JS = r"""
 
   wireTabs();
 
+  applyResolvedTheme(detectHostFamily(null, null), detectColorScheme(null), null);
+  if (typeof window.matchMedia === "function") {
+    try {
+      var colorQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      var onSchemeChange = function () {
+        if (!state.explicitHostTheme) {
+          applyResolvedTheme(state.hostFamily, detectColorScheme(null), null);
+        }
+      };
+      if (typeof colorQuery.addEventListener === "function") {
+        colorQuery.addEventListener("change", onSchemeChange);
+      } else if (typeof colorQuery.addListener === "function") {
+        colorQuery.addListener(onSchemeChange);
+      }
+    } catch (err) {
+      // Ignore matchMedia errors in restricted iframe environments.
+    }
+  }
+
   var payloadEl = document.getElementById("ma-initial-payload");
   if (payloadEl && payloadEl.textContent && payloadEl.textContent.trim() !== "null") {
     try {
@@ -2187,7 +2971,9 @@ _BOARD_JS = r"""
     appInfo: { name: "meter-audit-review-board", version: "2.6.0" },
     appCapabilities: {}
   }).then(function (res) {
-    if (res && res.hostContext) applyHostContext(res.hostContext);
+    if (res && (res.hostContext || res.hostInfo)) {
+      applyHostContext(res.hostContext, res.hostInfo);
+    }
     if (state.payload) invokeListFlags();
   }).catch(function () {
     // Host bridge unavailable (standalone preview); keep rendered initial payload.
