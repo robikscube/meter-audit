@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -11,6 +12,8 @@ from contracts import (
     SCHEMA_VERSION,
     CompareRetrofitPeriodsInput,
     ComplianceGateResult,
+    DeletePreAuditFlagInput,
+    DeletePreAuditFlagOutput,
     DetectNreInput,
     EvaluateFitInput,
     ExecutiveReportPayload,
@@ -20,6 +23,7 @@ from contracts import (
     MdsTriageResult,
     MeterSeries,
     NreDetectionResult,
+    PreAuditFlag,
     ProfileMeterFileInput,
     ProgramComplianceVerdict,
     ProgramProfileId,
@@ -188,6 +192,42 @@ def test_filtered_nre_summary_and_detection_consistency() -> None:
                 ).model_dump(),
             }
         )
+
+
+def test_delete_pre_audit_flag_contract_envelope() -> None:
+    flag = PreAuditFlag(
+        flag_id="flag-001",
+        target_type="chart_range",
+        target_id="span-01",
+        target_label="May 2023 Gap",
+        category="gap",
+        note="Review May 2023 meter gap.",
+        created_at=datetime(2026, 4, 1, 12, 0, tzinfo=UTC),
+    )
+    tool_in = DeletePreAuditFlagInput(flag_id="flag-001", site_id="site-alpha")
+    assert DeletePreAuditFlagInput.model_validate_json(tool_in.model_dump_json()) == tool_in
+
+    tool_ok = DeletePreAuditFlagOutput(
+        status=ToolStatus.OK,
+        deleted_flag=flag,
+        total_flags=0,
+        flags_json_path="logs/pre_audit_flags.json",
+        checklist_md_path="logs/pre_audit_checklist.md",
+    )
+    assert (
+        DeletePreAuditFlagOutput.model_validate_json(tool_ok.model_dump_json()) == tool_ok
+    )
+
+    with pytest.raises(ValidationError, match="deleted_flag must be None"):
+        DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            deleted_flag=flag,
+            error_message="nope",
+        )
+    with pytest.raises(ValidationError, match="flags_json_path"):
+        DeletePreAuditFlagOutput(status=ToolStatus.OK, deleted_flag=flag)
+    with pytest.raises(ValidationError):
+        DeletePreAuditFlagInput(flag_id="")
 
 
 def test_static_factor_checklist_and_tool_envelopes() -> None:

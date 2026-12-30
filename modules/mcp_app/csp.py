@@ -36,6 +36,7 @@ ALLOWED_APP_ONLY_TOOLS: Final[tuple[str, ...]] = (
     "paginate_meter_rows",
     "save_pre_audit_flag",
     "list_pre_audit_flags",
+    "delete_pre_audit_flag",
 )
 
 REQUIRED_DOMAIN_TOKENS: Final[tuple[str, ...]] = (

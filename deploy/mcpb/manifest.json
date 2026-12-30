@@ -120,6 +120,10 @@
       "description": "App-only (visibility: [\"app\"]) read-only listing of persisted pre-audit flags from logs/pre_audit_flags.json inside workspace_dir."
     },
     {
+      "name": "delete_pre_audit_flag",
+      "description": "App-only (visibility: [\"app\"]) immediate non-destructive deletion of a pre-audit flag by flag_id from logs/pre_audit_flags.json and logs/pre_audit_checklist.md inside workspace_dir."
+    },
+    {
       "name": "record_static_factor_checklist",
       "description": "Persist a 5-dimension pre-retrofit static factor & utility disqualifier checklist non-destructively to logs/pre_audit_flags.json and logs/pre_audit_checklist.md inside workspace_dir."
     }

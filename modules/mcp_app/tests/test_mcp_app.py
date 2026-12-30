@@ -573,3 +573,38 @@ def test_multiple_flags_and_chart_pin_ux_contract() -> None:
     assert "Save & Add Another" in html
     assert "Add Comment" in html
     assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_v2_7_2_flag_card_inline_edit_and_immediate_delete_ux_contract() -> None:
+    html = render_review_board_html()
+    # App-only delete tool is allowlisted in JS and Python CSP review constants.
+    assert "delete_pre_audit_flag: true" in html
+    assert "delete_pre_audit_flag" in ALLOWED_APP_ONLY_TOOLS
+    # Inline edit handlers call the existing upsert save tool with the same flag id.
+    assert "function invokeUpdateFlag(" in html
+    assert "flag.flag_id," in html
+    assert "state.editingFlagId = f.flag_id;" in html
+    assert '"data-action": "edit-flag"' in html
+    assert '"data-action": "save-edit-flag"' in html
+    assert 't("saveEdit")' in html
+    # Immediate red × delete button with no confirmation prompt.
+    assert "function invokeDeleteFlag(" in html
+    assert "function removeLocalFlag(" in html
+    assert "delete_pre_audit_flag" in html
+    assert "ma-flag-delete" in html
+    assert "×" in html
+    assert '"data-action": "delete-flag"' in html
+    assert "window.confirm" not in html
+    # Arrow function absent in ES5-compatible inline template; no browser confirm.
+    assert "confirm(" not in html
+    # EN/FR strings populated for edit/delete actions.
+    for label in (
+        'editFlag: "Edit"',
+        'editFlag: "Modifier"',
+        'deleteFlagAria: "Delete pre-audit flag"',
+        'deleteFlagAria: "Supprimer le marqueur pré-audit"',
+        'flagUpdated: "Pre-audit flag updated."',
+        'flagDeleted: "Marqueur pré-audit supprimé."',
+    ):
+        assert label in html
+    assert verify_html_csp_and_design_invariants(html) == []

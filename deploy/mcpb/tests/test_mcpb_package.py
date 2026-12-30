@@ -124,12 +124,17 @@ def test_manifest_is_valid_mcpb_v04_with_19_tools() -> None:
     assert manifest["compatibility"]["runtimes"]["python"] == ">=3.11,<3.14"
 
     tools_by_name = {t["name"]: t["description"] for t in manifest["tools"]}
-    assert len(tools_by_name) == 19
+    assert len(tools_by_name) == 20
     assert set(tools_by_name) == EXPECTED_TOOL_NAMES
     assert "export_audit_bundle" in tools_by_name
     assert "verify_audit_bundle" in tools_by_name
     assert "record_static_factor_checklist" in tools_by_name
-    for app_tool in ("paginate_meter_rows", "save_pre_audit_flag", "list_pre_audit_flags"):
+    for app_tool in (
+        "paginate_meter_rows",
+        "save_pre_audit_flag",
+        "list_pre_audit_flags",
+        "delete_pre_audit_flag",
+    ):
         assert app_tool in tools_by_name
         assert "app" in tools_by_name[app_tool].lower()
         assert "visibility" in tools_by_name[app_tool].lower()
@@ -143,7 +148,7 @@ def test_build_excludes_forbidden_files_from_synthetic_repo(tmp_path: Path) -> N
     assert _sha256(built_a) == _sha256(built_b)
     summary = validate_mcpb_archive(built_a)
     assert summary["version"] == "2.7.0"
-    assert summary["tool_count"] == 19
+    assert summary["tool_count"] == 20
 
     with zipfile.ZipFile(built_a, "r") as zf:
         infos = zf.infolist()
@@ -186,7 +191,7 @@ def test_build_mcpb_archive_is_deterministic_and_valid(tmp_path: Path) -> None:
     assert summary["manifest_version"] == "0.4"
     assert summary["version"] == "2.7.0"
     assert summary["server_type"] == "uv"
-    assert summary["tool_count"] == 19
+    assert summary["tool_count"] == 20
     assert summary["workspace_dir_required"] is True
 
     with zipfile.ZipFile(archive_a, "r") as zf:
@@ -341,7 +346,7 @@ def test_cli_validate_and_build(tmp_path: Path, capsys: pytest.CaptureFixture[st
     manifest_out = json.loads(capsys.readouterr().out)
     assert manifest_out["manifest_version"] == "0.4"
     assert manifest_out["version"] == "2.7.0"
-    assert manifest_out["tool_count"] == 19
+    assert manifest_out["tool_count"] == 20
 
     repo = _build_synthetic_repo(tmp_path)
     target = tmp_path / "cli.mcpb"

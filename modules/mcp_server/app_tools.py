@@ -30,6 +30,7 @@ from contracts import (
     MCP_APP_RESOURCE_URI,
     BillTableRow,
     BillTableRowStatus,
+    DeletePreAuditFlagOutput,
     EnergyUnit,
     FuelType,
     ListPreAuditFlagsOutput,
@@ -1006,6 +1007,110 @@ def record_static_factor_checklist_impl(
     return RecordStaticFactorChecklistOutput(
         status=ToolStatus.OK,
         checklist=checklist,
+        flags_json_path=str(flags_path),
+        checklist_md_path=str(checklist_path),
+    )
+
+
+def delete_pre_audit_flag_impl(
+    flag_id: str,
+    *,
+    site_id: str | None = None,
+    workspace_dir: Path | None,
+) -> DeletePreAuditFlagOutput:
+    """Atomically delete a persisted ``PreAuditFlag`` and regenerate the checklist."""
+    if workspace_dir is None:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message=(
+                "workspace_dir must be configured for app-only tool 'delete_pre_audit_flag'."
+            ),
+        )
+    if not isinstance(flag_id, str) or not flag_id.strip():
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message="flag_id must be a non-empty string.",
+        )
+
+    try:
+        logs_dir, flags_path, checklist_path = _resolve_logs_paths(workspace_dir)
+    except SecurityValidationError as exc:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message=str(exc),
+        )
+
+    try:
+        existing_log, existing_checklist = _load_existing_flags_state(flags_path)
+    except (OSError, ValidationError, ValueError, json.JSONDecodeError) as exc:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message=f"Existing '{FLAGS_JSON_REL}' is invalid or unreadable: {exc}",
+        )
+
+    if existing_log is None:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message=(
+                f"Pre-audit flag '{flag_id}' was not found in '{FLAGS_JSON_REL}'."
+            ),
+        )
+
+    target: PreAuditFlag | None = None
+    remaining: list[PreAuditFlag] = []
+    for item in existing_log.flags:
+        if (
+            target is None
+            and item.flag_id == flag_id
+            and (site_id is None or item.site_id is None or item.site_id == site_id)
+        ):
+            target = item
+        else:
+            remaining.append(item)
+
+    if target is None:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            error_message=(
+                f"Pre-audit flag '{flag_id}' was not found in '{FLAGS_JSON_REL}'."
+            ),
+        )
+
+    ordered_flags = tuple(
+        sorted(remaining, key=lambda item: (item.created_at, item.flag_id))
+    )
+    updated_at = max(
+        datetime.now(UTC),
+        existing_log.updated_at.astimezone(UTC),
+        target.created_at.astimezone(UTC),
+    )
+    new_log = PreAuditFlagsLog(
+        site_id=existing_log.site_id,
+        updated_at=updated_at,
+        flags=ordered_flags,
+    )
+
+    try:
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(
+            flags_path,
+            _serialize_flags_state(new_log, static_factor_checklist=existing_checklist),
+        )
+        checklist_md = render_pre_audit_checklist_markdown(
+            new_log,
+            static_factor_checklist=existing_checklist,
+        )
+        _atomic_write_text(checklist_path, checklist_md)
+    except OSError as exc:
+        return DeletePreAuditFlagOutput(
+            status=ToolStatus.ERROR,
+            error_message=f"Failed to delete pre-audit flag: {exc}",
+        )
+
+    return DeletePreAuditFlagOutput(
+        status=ToolStatus.OK,
+        deleted_flag=target,
+        total_flags=len(ordered_flags),
         flags_json_path=str(flags_path),
         checklist_md_path=str(checklist_path),
     )

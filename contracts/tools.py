@@ -801,6 +801,44 @@ class ListPreAuditFlagsOutput(ContractModel):
         return self
 
 
+class DeletePreAuditFlagInput(ContractModel):
+    """Input contract for V2.7.2 app-only MCP tool `delete_pre_audit_flag`."""
+
+    flag_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr | None = None
+
+
+class DeletePreAuditFlagOutput(ContractModel):
+    """Output contract for V2.7.2 app-only MCP tool `delete_pre_audit_flag`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    deleted_flag: PreAuditFlag | None = None
+    total_flags: NonNegativeInt = 0
+    flags_json_path: StrictNonEmptyStr | None = None
+    checklist_md_path: StrictNonEmptyStr | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> DeletePreAuditFlagOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.deleted_flag is not None,
+            error_message=self.error_message,
+            payload_field="deleted_flag",
+        )
+        if self.status == ToolStatus.OK:
+            if self.flags_json_path is None or self.checklist_md_path is None:
+                raise ValueError(
+                    "flags_json_path and checklist_md_path are required when status is 'ok'."
+                )
+        elif self.deleted_flag is not None:
+            raise ValueError(
+                f"deleted_flag must be None when status is '{self.status}'."
+            )
+        return self
+
+
 class RecordStaticFactorChecklistInput(ContractModel):
     """Input contract for V2.7 MCP tool `record_static_factor_checklist`."""
 

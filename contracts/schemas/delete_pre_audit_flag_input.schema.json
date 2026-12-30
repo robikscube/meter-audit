@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "description": "Input contract for V2.7.2 app-only MCP tool `delete_pre_audit_flag`.",
+  "properties": {
+    "flag_id": {
+      "minLength": 1,
+      "title": "Flag Id",
+      "type": "string"
+    },
+    "site_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Site Id"
+    }
+  },
+  "required": [
+    "flag_id"
+  ],
+  "title": "DeletePreAuditFlagInput",
+  "type": "object"
+}

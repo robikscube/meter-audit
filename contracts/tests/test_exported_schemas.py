@@ -18,6 +18,8 @@ from contracts import (
     CalculateSavingsOutput,
     CompareRetrofitPeriodsInput,
     CompareRetrofitPeriodsOutput,
+    DeletePreAuditFlagInput,
+    DeletePreAuditFlagOutput,
     DetectNreInput,
     DetectNreOutput,
     EvaluateFitInput,
@@ -275,6 +277,17 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         flags_json_path="logs/pre_audit_flags.json",
         checklist_md_path="logs/pre_audit_checklist.md",
     ),
+    "delete_pre_audit_flag_input": DeletePreAuditFlagInput(
+        flag_id="flag-001",
+        site_id="site-syr-01",
+    ),
+    "delete_pre_audit_flag_output": DeletePreAuditFlagOutput(
+        status=ToolStatus.OK,
+        deleted_flag=make_pre_audit_flag(),
+        total_flags=0,
+        flags_json_path="logs/pre_audit_flags.json",
+        checklist_md_path="logs/pre_audit_checklist.md",
+    ),
     "compliance_gate_result": make_compliance_gate_result(),
     "program_compliance_verdict": make_program_compliance_verdict(),
     "mds_triage_result": make_mds_triage_result(),
@@ -297,7 +310,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 68
+    assert len(SCHEMA_MODELS) == 70
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

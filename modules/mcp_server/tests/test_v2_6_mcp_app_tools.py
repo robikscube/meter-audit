@@ -18,6 +18,7 @@ from mcp import Client
 from contracts import (
     MCP_APP_MIME_TYPE,
     MCP_APP_RESOURCE_URI,
+    DeletePreAuditFlagOutput,
     ExploratoryTrendPayload,
     FuelType,
     ListPreAuditFlagsOutput,
@@ -46,6 +47,7 @@ APP_ONLY_TOOLS = {
     "paginate_meter_rows",
     "save_pre_audit_flag",
     "list_pre_audit_flags",
+    "delete_pre_audit_flag",
 }
 
 
@@ -171,7 +173,7 @@ def test_tool_meta_visibility_and_resource_uri(tmp_path: Path) -> None:
     async def _run() -> None:
         async with Client(server) as client:
             listed = await client.list_tools()
-            assert len(listed.tools) == 19
+            assert len(listed.tools) == 20
             by_name = {tool.name: tool for tool in listed.tools}
 
             for linked_name in LINKED_UI_TOOLS:
@@ -480,6 +482,119 @@ def test_save_and_list_pre_audit_flags_eager_atomic_and_non_destructive(tmp_path
     assert _sha256_file(raw_file) == raw_sha_before
 
 
+def test_delete_pre_audit_flag_removes_flag_regenerates_checklist_and_preserves_raw(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    raw_file = workspace / "raw" / "meter.csv"
+    raw_file.parent.mkdir(parents=True)
+    raw_file.write_text("date,kwh\n2022-04-06,0.0\n", encoding="utf-8")
+    raw_sha_before = _sha256_file(raw_file)
+
+    server = create_mcp_server(workspace_dir=workspace)
+
+    async def _run() -> None:
+        async with Client(server) as client:
+            for flag_id, site_id, note, created_at in (
+                (
+                    "flag-001",
+                    "site-alpha",
+                    "Check utility | meter reading\nline 2",
+                    "2026-04-01T12:00:00+00:00",
+                ),
+                (
+                    "flag-002",
+                    "site-alpha",
+                    "Second flag kept on delete.",
+                    "2026-04-02T12:00:00+00:00",
+                ),
+            ):
+                res = await client.call_tool(
+                    "save_pre_audit_flag",
+                    {
+                        "flag": _make_flag(
+                            flag_id,
+                            site_id=site_id,
+                            note=note,
+                            created_at=created_at,
+                        )
+                    },
+                )
+                out = SavePreAuditFlagOutput.model_validate(res.structured_content)
+                assert out.status == ToolStatus.OK
+
+            # Unknown flag_id fails closed and leaves log untouched.
+            missing = DeletePreAuditFlagOutput.model_validate(
+                (
+                    await client.call_tool(
+                        "delete_pre_audit_flag", {"flag_id": "flag-missing"}
+                    )
+                ).structured_content
+            )
+            assert missing.status == ToolStatus.VALIDATION_ERROR
+            assert missing.deleted_flag is None
+            flags_json = workspace / "logs" / "pre_audit_flags.json"
+            checklist_md = workspace / "logs" / "pre_audit_checklist.md"
+            assert [
+                f.flag_id for f in PreAuditFlagsLog.model_validate_json(
+                    flags_json.read_text("utf-8")
+                ).flags
+            ] == ["flag-001", "flag-002"]
+
+            # Delete first flag; remaining flag stays and checklist is regenerated.
+            del_res = await client.call_tool(
+                "delete_pre_audit_flag",
+                {"flag_id": "flag-001", "site_id": "site-alpha"},
+            )
+            deleted = DeletePreAuditFlagOutput.model_validate(del_res.structured_content)
+            assert deleted.status == ToolStatus.OK
+            assert deleted.deleted_flag is not None
+            assert deleted.deleted_flag.flag_id == "flag-001"
+            assert deleted.total_flags == 1
+            assert deleted.flags_json_path is not None
+            assert deleted.checklist_md_path is not None
+
+            log_after = PreAuditFlagsLog.model_validate_json(
+                flags_json.read_text("utf-8")
+            )
+            assert [f.flag_id for f in log_after.flags] == ["flag-002"]
+            md_after = checklist_md.read_text(encoding="utf-8")
+            assert "flag-001" not in md_after
+            assert "flag-002" in md_after
+            assert "Second flag kept on delete." in md_after
+
+            # Site mismatch rejects deletion.
+            mismatch = DeletePreAuditFlagOutput.model_validate(
+                (
+                    await client.call_tool(
+                        "delete_pre_audit_flag",
+                        {"flag_id": "flag-002", "site_id": "site-beta"},
+                    )
+                ).structured_content
+            )
+            assert mismatch.status == ToolStatus.VALIDATION_ERROR
+            assert mismatch.deleted_flag is None
+
+            # Delete last flag -> total_flags == 0, empty checklist marker present.
+            last_res = await client.call_tool(
+                "delete_pre_audit_flag", {"flag_id": "flag-002"}
+            )
+            last = DeletePreAuditFlagOutput.model_validate(last_res.structured_content)
+            assert last.status == ToolStatus.OK
+            assert last.total_flags == 0
+            assert last.deleted_flag is not None
+            assert last.deleted_flag.flag_id == "flag-002"
+            log_empty = PreAuditFlagsLog.model_validate_json(
+                flags_json.read_text("utf-8")
+            )
+            assert log_empty.flags == ()
+            md_empty = checklist_md.read_text(encoding="utf-8")
+            assert "_No pre-audit flags recorded yet._" in md_empty
+
+    asyncio.run(_run())
+    assert _sha256_file(raw_file) == raw_sha_before
+
+
 def test_app_only_tools_fail_closed_without_workspace_traversal_remote_and_corrupt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -514,6 +629,16 @@ def test_app_only_tools_fail_closed_without_workspace_traversal_remote_and_corru
             )
             assert lst.status == ToolStatus.VALIDATION_ERROR
             assert lst.flags == ()
+
+            dele = DeletePreAuditFlagOutput.model_validate(
+                (
+                    await client.call_tool(
+                        "delete_pre_audit_flag", {"flag_id": "flag-001"}
+                    )
+                ).structured_content
+            )
+            assert dele.status == ToolStatus.VALIDATION_ERROR
+            assert dele.deleted_flag is None
 
     asyncio.run(_run_no_ws())
 
@@ -551,6 +676,16 @@ def test_app_only_tools_fail_closed_without_workspace_traversal_remote_and_corru
             )
             assert sav.status == ToolStatus.VALIDATION_ERROR
             assert sav.flag is None
+
+            dele = DeletePreAuditFlagOutput.model_validate(
+                (
+                    await client.call_tool(
+                        "delete_pre_audit_flag", {"flag_id": "flag-001"}
+                    )
+                ).structured_content
+            )
+            assert dele.status == ToolStatus.VALIDATION_ERROR
+            assert dele.deleted_flag is None
 
     asyncio.run(_run_corrupt())
     assert flags_file.read_text(encoding="utf-8") == "{not valid json"
@@ -609,6 +744,17 @@ def test_app_only_tools_fail_closed_without_workspace_traversal_remote_and_corru
             assert lst.status == ToolStatus.VALIDATION_ERROR
             assert lst.error_message is not None
             assert "remote mode" in lst.error_message.lower()
+
+            dele = DeletePreAuditFlagOutput.model_validate(
+                (
+                    await client.call_tool(
+                        "delete_pre_audit_flag", {"flag_id": "flag-001"}
+                    )
+                ).structured_content
+            )
+            assert dele.status == ToolStatus.VALIDATION_ERROR
+            assert dele.error_message is not None
+            assert "remote mode" in dele.error_message.lower()
 
     asyncio.run(_run_remote())
 

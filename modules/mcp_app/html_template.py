@@ -670,6 +670,7 @@ body {
 }
 
 .ma-flag-card {
+  position: relative;
   border: 1px solid var(--ma-border-strong);
   border-left: 3px solid var(--ma-markup-accent);
   border-radius: var(--ma-radius-sm);
@@ -680,6 +681,48 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.ma-flag-card-head {
+  padding-right: 22px;
+}
+
+.ma-flag-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ma-audit-fail);
+  border-radius: 999px;
+  background: var(--ma-audit-fail-bg);
+  color: var(--ma-audit-fail);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ma-flag-delete:hover,
+.ma-flag-delete:focus-visible {
+  background: var(--ma-audit-fail);
+  color: var(--ma-bg-surface);
+}
+
+.ma-flag-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ma-flag-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .ma-flag-card[data-active="true"] {
@@ -791,7 +834,8 @@ _BOARD_JS = r"""
   var ALLOWED_TOOLS = {
     paginate_meter_rows: true,
     save_pre_audit_flag: true,
-    list_pre_audit_flags: true
+    list_pre_audit_flags: true,
+    delete_pre_audit_flag: true
   };
   var ALLOWED_OUTBOUND = {
     "ui/initialize": true,
@@ -813,6 +857,13 @@ _BOARD_JS = r"""
       askAi: "Ask AI",
       saveFlag: "Save Flag",
       saveAndAnother: "Save & Add Another",
+      editFlag: "Edit",
+      saveEdit: "Save",
+      deleteFlag: "Delete flag",
+      deleteFlagAria: "Delete pre-audit flag",
+      noteRequired: "Note cannot be empty.",
+      flagUpdated: "Pre-audit flag updated.",
+      flagDeleted: "Pre-audit flag deleted.",
       addComment: "Add Comment",
       existingComments: "Saved comments on this interval",
       cancel: "Cancel",
@@ -868,6 +919,13 @@ _BOARD_JS = r"""
       askAi: "Demander à l'IA",
       saveFlag: "Enregistrer",
       saveAndAnother: "Enregistrer et ajouter",
+      editFlag: "Modifier",
+      saveEdit: "Enregistrer",
+      deleteFlag: "Supprimer le marqueur",
+      deleteFlagAria: "Supprimer le marqueur pré-audit",
+      noteRequired: "La note ne peut pas être vide.",
+      flagUpdated: "Marqueur pré-audit mis à jour.",
+      flagDeleted: "Marqueur pré-audit supprimé.",
       addComment: "Ajouter un commentaire",
       existingComments: "Commentaires enregistrés sur cet intervalle",
       cancel: "Annuler",
@@ -1000,6 +1058,7 @@ _BOARD_JS = r"""
     sortDir: "asc",
     flags: [],
     activeFlagId: null,
+    editingFlagId: null,
     lastSavedSummary: null,
     nextFlagSeq: 1,
     nextId: 1,
@@ -1325,6 +1384,82 @@ _BOARD_JS = r"""
     });
   }
 
+  function invokeUpdateFlag(flag, category, note) {
+    if (!flag) return;
+    var trimmed = note && note.trim() ? note.trim() : "";
+    if (!trimmed) {
+      setError(t("noteRequired"));
+      return;
+    }
+    var updated = {
+      flag_id: flag.flag_id,
+      site_id: flag.site_id || (state.payload ? state.payload.site_id : null),
+      target_type: flag.target_type,
+      target_id: flag.target_id,
+      target_label: flag.target_label,
+      start_date: flag.start_date || null,
+      end_date: flag.end_date || null,
+      category: category || flag.category || "general",
+      note: trimmed,
+      created_at: flag.created_at,
+      source_file: flag.source_file || "logs/pre_audit_flags.json"
+    };
+    sendJsonRpcRequest("tools/call", {
+      name: "save_pre_audit_flag",
+      arguments: {
+        flag: updated,
+        site_id: state.payload ? state.payload.site_id : null
+      }
+    }).then(function (res) {
+      var data = extractToolResult(res);
+      if (data && !data.offlinePreview && data.status && data.status !== "ok") {
+        if (data.error_message) setError(data.error_message);
+        return;
+      }
+      var saved = (data && data.flag) ? data.flag : updated;
+      upsertLocalFlag(saved);
+      state.editingFlagId = null;
+      state.activeFlagId = saved.flag_id;
+      state.railOpen = true;
+      state.lastSavedSummary = t("flagUpdated") + " (" + saved.target_label + ")";
+      announce(t("flagUpdated"));
+      render();
+    }).catch(function (err) {
+      setError(err.message);
+    });
+  }
+
+  function invokeDeleteFlag(flag) {
+    if (!flag) return;
+    sendJsonRpcRequest("tools/call", {
+      name: "delete_pre_audit_flag",
+      arguments: {
+        flag_id: flag.flag_id,
+        site_id: state.payload ? state.payload.site_id : null
+      }
+    }).then(function (res) {
+      var data = extractToolResult(res);
+      if (data && !data.offlinePreview && data.status && data.status !== "ok") {
+        if (data.error_message) setError(data.error_message);
+        return;
+      }
+      removeLocalFlag(flag.flag_id);
+      if (state.activeFlagId === flag.flag_id) state.activeFlagId = null;
+      if (state.editingFlagId === flag.flag_id) state.editingFlagId = null;
+      state.lastSavedSummary = t("flagDeleted") + " (" + flag.target_label + ")";
+      announce(t("flagDeleted"));
+      render();
+    }).catch(function (err) {
+      setError(err.message);
+    });
+  }
+
+  function removeLocalFlag(flagId) {
+    state.flags = state.flags.filter(function (item) {
+      return item.flag_id !== flagId;
+    });
+  }
+
   function invokeDownloadArtifact(artifact) {
     if (!state.payload || state.payload.mode === "exploratory" || !artifact.ready) return;
     sendJsonRpcRequest("ui/download-file", {
@@ -1401,6 +1536,7 @@ _BOARD_JS = r"""
     state.tableHasMore = state.tableRows.length < state.totalRowCount;
     state.flags = Array.isArray(raw.flags) ? raw.flags.slice() : [];
     state.activeFlagId = null;
+    state.editingFlagId = null;
     state.lastSavedSummary = null;
     state.selection = null;
     state.dragStartIdx = null;
@@ -1765,6 +1901,7 @@ _BOARD_JS = r"""
   function focusSavedFlag(flag) {
     if (!flag) return;
     state.activeFlagId = flag.flag_id;
+    state.editingFlagId = null;
     state.activeTab = "chart";
     updateTabVisibility();
     renderChartTab();
@@ -1777,6 +1914,7 @@ _BOARD_JS = r"""
     series.forEach(function (pt, idx) { dateToIdx[pt.date] = idx; });
     var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
     state.activeFlagId = flag.flag_id;
+    state.editingFlagId = null;
     state.activeTab = "chart";
     updateTabVisibility();
     if (span) {
@@ -2817,30 +2955,114 @@ _BOARD_JS = r"""
     }
     state.flags.forEach(function (f, idx) {
       var isFocused = state.activeFlagId === f.flag_id;
+      var isEditing = state.editingFlagId === f.flag_id;
+      var cardChildren = [];
+      if (isEditing) {
+        var editCatSelect = el("select", {
+          className: "ma-select",
+          "aria-label": t("category")
+        }, [
+          el("option", { value: "gap", text: "gap" }),
+          el("option", { value: "nre", text: "nre" }),
+          el("option", { value: "outlier", text: "outlier" }),
+          el("option", { value: "billing", text: "billing" }),
+          el("option", { value: "general", text: "general" })
+        ]);
+        editCatSelect.value = f.category || "general";
+        var editNote = el("textarea", {
+          className: "ma-textarea",
+          rows: "2",
+          "aria-label": t("notePlaceholder")
+        });
+        editNote.value = f.note || "";
+        cardChildren.push(el("div", {
+          className: "ma-flag-edit",
+          onClick: function (ev) { ev.stopPropagation(); }
+        }, [
+          el("div", { className: "ma-topbar-group" }, [
+            el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
+            el("span", { className: "ma-tabular", text: f.target_label })
+          ]),
+          editCatSelect,
+          editNote,
+          el("div", { className: "ma-flag-edit-actions" }, [
+            el("button", {
+              type: "button",
+              className: "ma-btn ma-btn-accent ma-btn-xs",
+              text: t("saveEdit"),
+              "data-action": "save-edit-flag",
+              onClick: function (ev) {
+                ev.stopPropagation();
+                invokeUpdateFlag(f, editCatSelect.value, editNote.value);
+              }
+            }),
+            el("button", {
+              type: "button",
+              className: "ma-btn ma-btn-xs",
+              text: t("cancel"),
+              onClick: function (ev) {
+                ev.stopPropagation();
+                state.editingFlagId = null;
+                renderFlagsRail();
+              }
+            })
+          ])
+        ]));
+      } else {
+        cardChildren.push(
+          el("div", { className: "ma-topbar-group ma-flag-card-head" }, [
+            el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
+            el("span", { className: "ma-pill ma-pill-flag", text: f.category }),
+            el("span", { className: "ma-tabular", text: f.target_label })
+          ]),
+          el("div", { text: f.note }),
+          el("div", { className: "ma-flag-actions" }, [
+            el("span", { className: "ma-muted ma-tabular", text: f.source_file }),
+            el("div", { className: "ma-topbar-group" }, [
+              el("button", {
+                type: "button",
+                className: "ma-btn ma-btn-xs",
+                text: t("editFlag"),
+                "data-action": "edit-flag",
+                onClick: function (ev) {
+                  ev.stopPropagation();
+                  state.editingFlagId = f.flag_id;
+                  renderFlagsRail();
+                }
+              }),
+              el("button", {
+                type: "button",
+                className: "ma-btn ma-btn-xs",
+                text: t("addComment"),
+                onClick: function (ev) {
+                  ev.stopPropagation();
+                  reopenFlagForComment(f);
+                }
+              })
+            ])
+          ])
+        );
+      }
+      cardChildren.push(el("button", {
+        type: "button",
+        className: "ma-flag-delete",
+        text: "×",
+        title: t("deleteFlag"),
+        "aria-label": t("deleteFlagAria") + " #" + (idx + 1),
+        "data-action": "delete-flag",
+        "data-flag-id": f.flag_id,
+        onClick: function (ev) {
+          ev.stopPropagation();
+          invokeDeleteFlag(f);
+        }
+      }));
       var card = el("div", {
         className: "ma-flag-card",
         "data-active": isFocused ? "true" : "false",
+        "data-editing": isEditing ? "true" : "false",
+        "data-flag-id": f.flag_id,
         onClick: function () { focusSavedFlag(f); }
-      }, [
-        el("div", { className: "ma-topbar-group" }, [
-          el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
-          el("span", { className: "ma-pill ma-pill-flag", text: f.category }),
-          el("span", { className: "ma-tabular", text: f.target_label })
-        ]),
-        el("div", { text: f.note }),
-        el("div", { className: "ma-flag-actions" }, [
-          el("span", { className: "ma-muted ma-tabular", text: f.source_file }),
-          el("button", {
-            type: "button",
-            className: "ma-btn ma-btn-xs",
-            text: t("addComment"),
-            onClick: function (ev) {
-              ev.stopPropagation();
-              reopenFlagForComment(f);
-            }
-          })
-        ])
-      ]);
+      }, cardChildren);
       rail.appendChild(card);
     });
   }

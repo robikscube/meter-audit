@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 19 V2.7 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 20 V2.7 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -39,6 +39,8 @@ from contracts import (
     CountryCode,
     DataSufficiencyReport,
     DataSufficiencyStatus,
+    DeletePreAuditFlagInput,
+    DeletePreAuditFlagOutput,
     DetectNreInput,
     DetectNreOutput,
     EmissionFactorBasis,
@@ -90,6 +92,7 @@ from contracts import (
 )
 from modules.ingestion import AlignedRow, assess_quality_and_sufficiency, profile_meter_file_tool
 from modules.mcp_server.app_tools import (
+    delete_pre_audit_flag_impl,
     get_app_only_tool_meta,
     get_review_board_mime_type,
     get_review_board_resource_meta,
@@ -435,7 +438,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 19 V2.7 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 20 V2.7 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -1888,6 +1891,33 @@ def create_mcp_server(
                 error_message=str(exc),
             )
         return list_pre_audit_flags_impl(
+            site_id=request.site_id,
+            workspace_dir=cfg.workspace_dir,
+        )
+
+    @server.tool(meta=app_only_tool_meta)
+    def delete_pre_audit_flag(
+        flag_id: str,
+        site_id: str | None = None,
+    ) -> DeletePreAuditFlagOutput:
+        """App-only immediate deletion of a persisted pre-audit flag from workspace logs/."""
+        if effective_remote:
+            return DeletePreAuditFlagOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                error_message=(
+                    "delete_pre_audit_flag is disabled in remote mode; "
+                    "workspace persistence requires local mode."
+                ),
+            )
+        try:
+            request = DeletePreAuditFlagInput(flag_id=flag_id, site_id=site_id)
+        except ValidationError as exc:
+            return DeletePreAuditFlagOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                error_message=str(exc),
+            )
+        return delete_pre_audit_flag_impl(
+            request.flag_id,
             site_id=request.site_id,
             workspace_dir=cfg.workspace_dir,
         )
