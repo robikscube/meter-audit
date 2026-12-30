@@ -28,6 +28,7 @@ import pandas as pd  # type: ignore[import-untyped]
 from contracts import FuelType
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import FileLoadError, SchemaMappingError, UnsupportedUnitError
+from modules.ingestion.pii_scrubber import PiiTokenizer
 
 MAX_GREEN_BUTTON_XML_BYTES: Final[int] = 50 * 1024 * 1024  # 50 MiB
 MAX_XML_DEPTH: Final[int] = 32
@@ -462,13 +463,15 @@ def parse_green_button_xml(
     *,
     fuel_type: FuelType | str | None = None,
     audit: AuditTrailBuilder | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
 ) -> GreenButtonParseResult:
     """Parse a Green Button Download My Data (ESPI XML) file or raw bytes safely.
 
     Accepts a file path (`str | Path`) or raw XML `bytes`. Rejects DTD/XXE/entity declarations
     and oversized XML inputs via hardened stdlib `xml.parsers.expat`.
     """
-    local_audit = audit if audit is not None else AuditTrailBuilder()
+    tokenizer = pii_tokenizer or (audit.pii_tokenizer if audit is not None else None)
+    local_audit = audit if audit is not None else AuditTrailBuilder(pii_tokenizer=tokenizer)
     fuel_hint = _normalize_fuel_hint(fuel_type)
 
     if isinstance(source, bytes):
@@ -476,17 +479,18 @@ def parse_green_button_xml(
         source_label = "<inline-xml>"
     else:
         path = Path(source)
+        safe_label = tokenizer.scrub_path(path) if tokenizer is not None else path.name
         if not path.exists():
-            raise FileLoadError(f"Green Button XML file not found: {path}")
+            raise FileLoadError(f"Green Button XML file not found: {safe_label}")
         if not path.is_file():
-            raise FileLoadError(f"Path is not a file: {path}")
+            raise FileLoadError(f"Path is not a file: {safe_label}")
         if path.stat().st_size > MAX_GREEN_BUTTON_XML_BYTES:
             raise FileLoadError(
-                f"Green Button XML file '{path.name}' exceeds maximum allowed size "
+                f"Green Button XML file '{safe_label}' exceeds maximum allowed size "
                 f"({MAX_GREEN_BUTTON_XML_BYTES} bytes)."
             )
         raw_bytes = path.read_bytes()
-        source_label = path.name
+        source_label = safe_label
 
     doc = _parse_espi_xml_bytes(raw_bytes)
     if not doc.interval_blocks:

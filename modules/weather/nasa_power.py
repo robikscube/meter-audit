@@ -11,7 +11,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from contracts import Granularity, WeatherPoint, WeatherSeries, WeatherStationMetadata
+from contracts import (
+    Granularity,
+    ProgramProfileId,
+    WeatherPoint,
+    WeatherSeries,
+    WeatherStationMetadata,
+)
 from modules.weather.cache import WeatherFileCache
 from modules.weather.errors import LocationResolutionError, WeatherProviderError
 from modules.weather.geocoding import ResolvedLocation
@@ -19,6 +25,7 @@ from modules.weather.geocoding import ResolvedLocation
 NASA_POWER_HOURLY_URL = "https://power.larc.nasa.gov/api/temporal/hourly/point"
 NASA_POWER_DAILY_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
 NASA_POWER_MONTHLY_URL = "https://power.larc.nasa.gov/api/temporal/monthly/point"
+NASA_POWER_STATION_NAME = "NASA POWER MERRA-2/GEOS-5 Grid"
 NASA_POWER_ATTRIBUTION = (
     "NASA Langley Research Center (LaRC) POWER Project "
     "(Sustainable Buildings Community, MERRA-2/GEOS-5)"
@@ -298,6 +305,7 @@ class NasaPowerClient:
             return NASA_POWER_HOURLY_URL, params, hourly_ts
 
         if granularity == Granularity.DAILY:
+            tz = validate_timezone(timezone)
             dates = expected_daily_dates(start_date, end_date)
             params = {
                 "latitude": lat_str,
@@ -312,7 +320,10 @@ class NasaPowerClient:
             return (
                 NASA_POWER_DAILY_URL,
                 params,
-                tuple(datetime(dt.year, dt.month, dt.day, tzinfo=UTC) for dt in dates),
+                tuple(
+                    datetime(dt.year, dt.month, dt.day, 0, 0, tzinfo=tz).astimezone(UTC)
+                    for dt in dates
+                ),
             )
 
         months = expected_month_starts(start_date, end_date)
@@ -339,10 +350,11 @@ class NasaPowerClient:
         granularity: Granularity,
         *,
         timezone: str = "UTC",
+        program_profile: ProgramProfileId | None = None,
     ) -> WeatherSeries:
         """Fetch and validate a WeatherSeries from NASA POWER (or local disk cache)."""
         tz_name = timezone.strip()
-        validate_timezone(tz_name)
+        tz = validate_timezone(tz_name)
         url, params, expected_timestamps = self._build_request(
             location, start_date, end_date, granularity, timezone=tz_name
         )
@@ -385,13 +397,35 @@ class NasaPowerClient:
         missing_count = 0
         for timestamp in expected_timestamps:
             # Monthly lookup uses strictly YYYYMM (01..12), ignoring YYYY13 annual avg keys.
-            raw_temp = t2m_values.get(timestamp.strftime(key_format))
+            # Daily lookup uses local calendar date (timestamp converted to site timezone).
+            lookup_ts = timestamp.astimezone(tz) if granularity == Granularity.DAILY else timestamp
+            raw_temp = t2m_values.get(lookup_ts.strftime(key_format))
             temp_c = scrub_temperature(raw_temp, fill_value=fill_value)
             if temp_c is None:
                 missing_count += 1
             points.append(WeatherPoint(timestamp=timestamp, temperature_c=temp_c))
 
         missing_pct = round((missing_count / len(points)) * 100.0, 4)
+        coverage_pct = max(0.0, min(100.0, round(100.0 - missing_pct, 4)))
+        warnings: list[str] = []
+        if program_profile in {
+            "ieso_epp_v1_2_2",
+            "ieso_xlerate_v3_2",
+            "cpuc_nmec_v2_1",
+            "hq_sge_sem",
+            "ens_p4p",
+        }:
+            warnings.append(
+                "NASA POWER satellite reanalysis fallback used instead of an official "
+                f"ground/airport station; program profile '{program_profile}' mandates "
+                "ground/airport weather station data."
+            )
+        if coverage_pct + 1e-6 < 90.0:
+            warnings.append(
+                f"Weather coverage {coverage_pct:.2f}% is below the 90.00% minimum threshold."
+            )
+        compliance_warning = "; ".join(warnings) if warnings else None
+
         distance_km = round(
             haversine_km(location.latitude, location.longitude, station_lat, station_lon),
             3,
@@ -402,20 +436,25 @@ class NasaPowerClient:
             f"{station_lat:.4f}_{station_lon:.4f}-"
             f"{start_date.isoformat()}_{end_date.isoformat()}"
         )
+        station_meta = WeatherStationMetadata(
+            provider="nasa_power",
+            station_id=station_id,
+            station_name=NASA_POWER_STATION_NAME,
+            latitude=station_lat,
+            longitude=station_lon,
+            elevation_m=elevation_m,
+            distance_km=distance_km,
+            source_tier="satellite_fallback",
+            backup_station_ids=(),
+            compliance_warning=compliance_warning,
+            attribution=NASA_POWER_ATTRIBUTION,
+        )
 
         return WeatherSeries(
             weather_series_id=series_id,
             granularity=granularity,
             unit="degC",
-            station=WeatherStationMetadata(
-                provider="nasa_power",
-                station_id=station_id,
-                latitude=station_lat,
-                longitude=station_lon,
-                elevation_m=elevation_m,
-                distance_km=distance_km,
-                attribution=NASA_POWER_ATTRIBUTION,
-            ),
+            station=station_meta,
             start_date=start_date,
             end_date=end_date,
             timezone=tz_name,
@@ -423,4 +462,13 @@ class NasaPowerClient:
             points=tuple(points),
             missing_temperature_count=missing_count,
             missing_temperature_pct=missing_pct,
+            station_id=station_meta.station_id,
+            station_name=station_meta.station_name,
+            latitude=station_meta.latitude,
+            longitude=station_meta.longitude,
+            distance_km=station_meta.distance_km,
+            coverage_pct=coverage_pct,
+            source_tier="satellite_fallback",
+            backup_station_ids=(),
+            compliance_warning=compliance_warning,
         )

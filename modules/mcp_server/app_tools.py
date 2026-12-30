@@ -9,8 +9,10 @@ Pure adapter helpers with zero M&V math and zero mutation of ``/raw/`` inputs:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import csv
+import hashlib
 import importlib
 import json
 import math
@@ -32,6 +34,8 @@ from contracts import (
     BillTableRowStatus,
     DeletePreAuditFlagOutput,
     EnergyUnit,
+    ExportReviewArtifactInput,
+    ExportReviewArtifactOutput,
     FuelType,
     ListPreAuditFlagsOutput,
     PaginateMeterRowsInput,
@@ -43,12 +47,23 @@ from contracts import (
     StaticFactorChecklist,
     ToolStatus,
 )
-from modules.mcp_server.security import SecurityValidationError, resolve_workspace_path
+from modules.ingestion.pii_scrubber import (
+    PiiTokenizer,
+    load_or_create_tokenizer,
+    persist_pii_token_map,
+)
+from modules.mcp_server.security import (
+    SecurityValidationError,
+    resolve_workspace_path,
+    validate_safe_identifier,
+)
 
-MAX_PAGINATED_PAYLOAD_BYTES: Final[int] = 1_048_576
+MAX_PAGINATED_PAYLOAD_BYTES: Final[int] = 98_000  # strictly < 102,400 B (100 KiB)
 LOGS_DIR_REL: Final[str] = "logs"
+EXPORTS_DIR_REL: Final[str] = "exports"
 FLAGS_JSON_REL: Final[str] = "logs/pre_audit_flags.json"
 CHECKLIST_MD_REL: Final[str] = "logs/pre_audit_checklist.md"
+PII_TOKEN_MAP_REL: Final[str] = "logs/pii_token_map.json"
 
 DEFAULT_IFRAME_CSP: Final[dict[str, list[str]]] = {
     "connectDomains": [],
@@ -405,7 +420,11 @@ def _read_tabular_records(file_path: Path) -> tuple[list[str], list[dict[str, An
     )
 
 
-def _normalize_bill_rows(file_path: Path) -> list[BillTableRow]:
+def _normalize_bill_rows(
+    file_path: Path,
+    *,
+    pii_tokenizer: PiiTokenizer | None = None,
+) -> list[BillTableRow]:
     headers, records = _read_tabular_records(file_path)
     if not headers or not records:
         return []
@@ -426,6 +445,8 @@ def _normalize_bill_rows(file_path: Path) -> list[BillTableRow]:
     seen_ids: set[str] = set()
     for idx, record in enumerate(records, start=1):
         raw_id = _format_cell_str(record.get(id_col)) if id_col else ""
+        if raw_id and pii_tokenizer is not None:
+            raw_id = pii_tokenizer.scrub_text(raw_id)
         row_id = raw_id or f"row-{idx:06d}"
         if row_id in seen_ids:
             row_id = f"{row_id}-{idx:06d}"
@@ -452,7 +473,12 @@ def _normalize_bill_rows(file_path: Path) -> list[BillTableRow]:
         unit = _infer_unit(record.get(unit_col) if unit_col else None, val_col)
         fuel = _infer_fuel_type(record.get(fuel_col) if fuel_col else None, unit, val_col)
         status = _infer_status(record.get(status_col) if status_col else None, consumption)
-        note = _format_cell_str(record.get(note_col)) if note_col else ""
+        raw_note = _format_cell_str(record.get(note_col)) if note_col else ""
+        note = (
+            pii_tokenizer.scrub_text(raw_note)
+            if (raw_note and pii_tokenizer is not None)
+            else raw_note
+        )
 
         rows.append(
             BillTableRow(
@@ -583,7 +609,7 @@ def paginate_meter_rows_impl(
     extra_allowed_roots: tuple[Path, ...] = (),
     max_bytes: int = MAX_PAGINATED_PAYLOAD_BYTES,
 ) -> PaginateMeterRowsOutput:
-    """Execute workspace-confined, read-only, byte-budgeted pagination on CSV/Excel files."""
+    """Execute workspace-confined, read-only, PII-scrubbed, <100 KB pagination on CSV/Excel."""
     if workspace_dir is None:
         return PaginateMeterRowsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -604,6 +630,12 @@ def paginate_meter_rows_impl(
             allow_missing=False,
             extra_allowed_roots=extra_allowed_roots,
         )
+        token_map_path = resolve_workspace_path(
+            PII_TOKEN_MAP_REL,
+            workspace_dir=workspace_dir,
+            allow_missing=True,
+            extra_allowed_roots=(),
+        )
     except SecurityValidationError as exc:
         return PaginateMeterRowsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -623,11 +655,17 @@ def paginate_meter_rows_impl(
             offset=request.offset,
             limit=request.limit,
             has_more=False,
-            error_message=f"Expected a CSV/Excel file, got directory '{request.file_path}'.",
+            error_message="Expected a CSV/Excel file, got a directory.",
         )
 
     try:
-        all_rows = _normalize_bill_rows(resolved)
+        tokenizer = load_or_create_tokenizer(token_map_path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        tokenizer = PiiTokenizer()
+    before_count = sum(tokenizer.token_counts().values())
+
+    try:
+        all_rows = _normalize_bill_rows(resolved, pii_tokenizer=tokenizer)
     except (OSError, ValueError, ValidationError, csv.Error) as exc:
         return PaginateMeterRowsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -636,8 +674,13 @@ def paginate_meter_rows_impl(
             offset=request.offset,
             limit=request.limit,
             has_more=False,
-            error_message=f"Failed to read tabular meter rows: {exc}",
+            error_message=f"Failed to read tabular meter rows: {tokenizer.scrub_text(str(exc))}",
         )
+
+    after_count = sum(tokenizer.token_counts().values())
+    if after_count > before_count:
+        with contextlib.suppress(OSError):
+            persist_pii_token_map(tokenizer.to_token_map_dict(), token_map_path)
 
     filtered = all_rows
     if request.status_filter is not None:
@@ -929,8 +972,8 @@ def save_pre_audit_flag_impl(
         status=ToolStatus.OK,
         flag=persisted_flag,
         total_flags=len(ordered_flags),
-        flags_json_path=str(flags_path),
-        checklist_md_path=str(checklist_path),
+        flags_json_path=FLAGS_JSON_REL,
+        checklist_md_path=CHECKLIST_MD_REL,
     )
 
 
@@ -1007,8 +1050,8 @@ def record_static_factor_checklist_impl(
     return RecordStaticFactorChecklistOutput(
         status=ToolStatus.OK,
         checklist=checklist,
-        flags_json_path=str(flags_path),
-        checklist_md_path=str(checklist_path),
+        flags_json_path=FLAGS_JSON_REL,
+        checklist_md_path=CHECKLIST_MD_REL,
     )
 
 
@@ -1144,8 +1187,8 @@ def list_pre_audit_flags_impl(
         return ListPreAuditFlagsOutput(
             status=ToolStatus.OK,
             flags=(),
-            flags_json_path=str(flags_path),
-            checklist_md_path=str(checklist_path),
+            flags_json_path=FLAGS_JSON_REL,
+            checklist_md_path=CHECKLIST_MD_REL,
         )
 
     try:
@@ -1166,6 +1209,295 @@ def list_pre_audit_flags_impl(
     return ListPreAuditFlagsOutput(
         status=ToolStatus.OK,
         flags=flags,
-        flags_json_path=str(flags_path),
-        checklist_md_path=str(checklist_path),
+        flags_json_path=FLAGS_JSON_REL,
+        checklist_md_path=CHECKLIST_MD_REL,
+    )
+
+
+def _sha256_file_hex(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _resolve_workspace_rel(target: Path, workspace_dir: Path | None) -> str:
+    if workspace_dir is None or not target.is_absolute():
+        return target.as_posix() if not target.is_absolute() else str(target)
+    try:
+        return (
+            target.resolve(strict=False)
+            .relative_to(workspace_dir.resolve(strict=False))
+            .as_posix()
+        )
+    except ValueError:
+        return target.name
+
+
+def export_review_artifact_impl(
+    request: ExportReviewArtifactInput,
+    *,
+    workspace_dir: Path | None,
+    extra_allowed_roots: tuple[Path, ...] = (),
+) -> ExportReviewArtifactOutput:
+    """Write a verified PDF/XLSX/CSV/ZIP artifact strictly to ``workspace_dir/exports/``.
+
+    Fails closed on exploratory / insufficient / ungrounded payloads and rejects
+    any path traversal escaping ``workspace_dir/exports/``.
+    """
+    if workspace_dir is None:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            artifact_format=request.artifact_format,
+            error_message=(
+                "workspace_dir must be configured for app-only tool 'export_review_artifact'."
+            ),
+        )
+
+    try:
+        safe_id = validate_safe_identifier(request.artifact_id, field_name="artifact_id")
+        safe_site = validate_safe_identifier(request.site_id, field_name="site_id")
+        exports_dir = resolve_workspace_path(
+            EXPORTS_DIR_REL,
+            workspace_dir=workspace_dir,
+            allow_missing=True,
+            extra_allowed_roots=(),
+        )
+        ext_map = {"PDF": "pdf", "XLSX": "xlsx", "CSV": "csv", "ZIP": "zip"}
+        ext = ext_map[request.artifact_format]
+        rel_target = f"{EXPORTS_DIR_REL}/{safe_site}_{safe_id}.{ext}"
+        target_path = resolve_workspace_path(
+            rel_target,
+            workspace_dir=workspace_dir,
+            allow_missing=True,
+            extra_allowed_roots=(),
+        )
+        if not target_path.is_relative_to(exports_dir):
+            raise SecurityValidationError(
+                f"Export path '{rel_target}' escapes allowed '{EXPORTS_DIR_REL}/' directory."
+            )
+        resolved_raw_paths = tuple(
+            resolve_workspace_path(
+                raw_p,
+                workspace_dir=workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=extra_allowed_roots,
+            )
+            for raw_p in request.raw_input_paths
+        )
+    except SecurityValidationError as exc:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            artifact_format=request.artifact_format,
+            error_message=str(exc),
+        )
+
+    # Fail closed on non-audit / insufficient baseline / failed grounding.
+    profile = request.meter_profile or (
+        request.audit_comparison.baseline_profile if request.audit_comparison is not None else None
+    )
+    if profile is not None and not profile.sufficiency.passed:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.INSUFFICIENT_DATA,
+            artifact_format=request.artifact_format,
+            error_message=(
+                "Export blocked (NOT AUDIT-READY): baseline meter sufficiency failed."
+            ),
+        )
+    if request.report_payload is not None:
+        if not request.report_payload.meter_profile.sufficiency.passed:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                artifact_format=request.artifact_format,
+                error_message=(
+                    "Export blocked (NOT AUDIT-READY): report_payload sufficiency failed."
+                ),
+            )
+        if not request.report_payload.grounding_passed:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                artifact_format=request.artifact_format,
+                error_message="Export blocked: report_payload grounding_passed is False.",
+            )
+
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    fmt = request.artifact_format
+
+    try:
+        reporting = importlib.import_module("modules.reporting")
+    except ImportError as exc:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.ERROR,
+            artifact_format=fmt,
+            error_message=f"modules.reporting unavailable: {exc}",
+        )
+
+    if fmt == "ZIP":
+        insufficient_exc = reporting.AuditBundleInsufficientDataError
+        export_bundle_fn = reporting.export_audit_evidence_bundle
+        raw_inputs = {p.name: p for p in resolved_raw_paths}
+        weather_payloads: dict[str, bytes] = {}
+        if request.weather_series is not None:
+            weather_payloads["weather_series.json"] = (
+                request.weather_series.model_dump_json().encode("utf-8")
+            )
+        if request.post_weather_series is not None:
+            weather_payloads["post_weather_series.json"] = (
+                request.post_weather_series.model_dump_json().encode("utf-8")
+            )
+        try:
+            bundle_res = export_bundle_fn(
+                output_dir=exports_dir,
+                bundle_id=f"{safe_site}_{safe_id}",
+                site_id=safe_site,
+                baseline_artifact=request.baseline_model,
+                goodness_of_fit=(
+                    request.goodness_of_fit
+                    or (
+                        request.audit_comparison.goodness_of_fit
+                        if request.audit_comparison is not None
+                        else (
+                            request.report_payload.goodness_of_fit
+                            if request.report_payload is not None
+                            else None
+                        )
+                    )
+                ),
+                savings=(
+                    request.savings
+                    or (
+                        request.audit_comparison.savings
+                        if request.audit_comparison is not None
+                        else (
+                            request.report_payload.savings
+                            if request.report_payload is not None
+                            else None
+                        )
+                    )
+                ),
+                meter_profile=profile,
+                post_meter_profile=(
+                    request.post_meter_profile
+                    or (
+                        request.audit_comparison.reporting_profile
+                        if request.audit_comparison is not None
+                        else None
+                    )
+                ),
+                raw_inputs=raw_inputs,
+                weather_payloads=weather_payloads,
+                audit_comparison=request.audit_comparison,
+                report_payload=request.report_payload,
+                bundle_format="zip",
+                include_pdf=request.report_payload is not None,
+                locale=request.locale,
+            )
+        except insufficient_exc as exc:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                artifact_format=fmt,
+                error_message=str(exc),
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                artifact_format=fmt,
+                error_message=str(exc),
+            )
+
+        written = Path(bundle_res.bundle_path)
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.OK,
+            output_path=_resolve_workspace_rel(written, workspace_dir),
+            artifact_format=fmt,
+            sha256=bundle_res.bundle_sha256 or _sha256_file_hex(written),
+            size_bytes=written.stat().st_size,
+        )
+
+    # PDF / XLSX / CSV require a verified ExecutiveReportPayload (or audit-ready inputs).
+    report_payload = request.report_payload
+    if report_payload is None:
+        gof = request.goodness_of_fit or (
+            request.audit_comparison.goodness_of_fit
+            if request.audit_comparison is not None
+            else None
+        )
+        savings = request.savings or (
+            request.audit_comparison.savings if request.audit_comparison is not None else None
+        )
+        if profile is None or gof is None or savings is None:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.INSUFFICIENT_DATA,
+                artifact_format=fmt,
+                error_message=(
+                    f"Export blocked (NOT AUDIT-READY): {fmt} export requires a verified "
+                    "ExecutiveReportPayload or audit-ready meter_profile, goodness_of_fit, "
+                    "and savings."
+                ),
+            )
+        build_report_fn = reporting.build_executive_report
+        try:
+            with tempfile.TemporaryDirectory(prefix="ma_export_") as tmp_dir:
+                report_payload = build_report_fn(
+                    report_id=f"{safe_site}_{safe_id}",
+                    site_id=safe_site,
+                    meter_profile=profile,
+                    goodness_of_fit=gof,
+                    savings=savings,
+                    output_dir=Path(tmp_dir),
+                    nre_result=(
+                        request.audit_comparison.nre_result
+                        if request.audit_comparison is not None
+                        else None
+                    ),
+                    audit_comparison=request.audit_comparison,
+                    locale=request.locale,
+                )
+        except (OSError, TypeError, ValueError) as exc:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                artifact_format=fmt,
+                error_message=str(exc),
+            )
+
+    try:
+        if fmt == "PDF":
+            pdf_fn = reporting.export_executive_pdf
+            written = Path(
+                pdf_fn(
+                    report_payload,
+                    target_path,
+                    nre_result=(
+                        request.audit_comparison.nre_result
+                        if request.audit_comparison is not None
+                        else None
+                    ),
+                    audit_comparison=request.audit_comparison,
+                    locale=request.locale,
+                )
+            )
+        else:
+            retscreen_fn = reporting.export_retscreen_handoff
+            written = Path(retscreen_fn(report_payload, target_path, fmt=fmt.lower()))
+    except (OSError, TypeError, ValueError) as exc:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            artifact_format=fmt,
+            error_message=str(exc),
+        )
+
+    if not written.exists() or written.stat().st_size == 0:
+        return ExportReviewArtifactOutput(
+            status=ToolStatus.ERROR,
+            artifact_format=fmt,
+            error_message=f"Failed to write non-empty export artifact '{fmt}'.",
+        )
+
+    return ExportReviewArtifactOutput(
+        status=ToolStatus.OK,
+        output_path=_resolve_workspace_rel(written, workspace_dir),
+        artifact_format=fmt,
+        sha256=_sha256_file_hex(written),
+        size_bytes=written.stat().st_size,
     )

@@ -28,6 +28,7 @@ CONTRACTOR_HARNESS_PATH: Final[Path] = (
     Path(__file__).resolve().parent / "contractor_harness" / "AGENTS.md"
 )
 CONTRACTOR_HARNESS_ARCNAME: Final[str] = "contractor_harness/AGENTS.md"
+PRIVACY_BRIEF_ARCNAME: Final[str] = "docs/privacy_deployment_brief.md"
 _DEFAULT_REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
 _FIXED_ZIP_DATE_TIME: Final[tuple[int, int, int, int, int, int]] = (2020, 1, 1, 0, 0, 0)
@@ -59,6 +60,7 @@ EXPECTED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
         "list_pre_audit_flags",
         "delete_pre_audit_flag",
         "record_static_factor_checklist",
+        "export_review_artifact",
     }
 )
 
@@ -71,6 +73,7 @@ _REQUIRED_ARCHIVE_FILES: Final[tuple[str, ...]] = (
     "modules/mcp_app/__init__.py",
     "contracts/__init__.py",
     CONTRACTOR_HARNESS_ARCNAME,
+    PRIVACY_BRIEF_ARCNAME,
 )
 _INCLUDED_SOURCE_DIRS: Final[tuple[str, ...]] = ("contracts", "modules")
 
@@ -171,6 +174,8 @@ def _validate_safe_archive_path(raw_name: str, *, allow_dir_suffix: bool = False
 
 def _is_excluded_path(rel_posix: str) -> bool:
     """Return True if a normalized POSIX relative path matches any exclusion rule."""
+    if rel_posix.lower() == PRIVACY_BRIEF_ARCNAME.lower():
+        return False
     parts = rel_posix.split("/")
     lower_parts = [part.lower() for part in parts]
 
@@ -356,6 +361,7 @@ def _collect_archive_sources(
     repo_root: Path,
     manifest_path: Path,
     harness_path: Path,
+    privacy_brief_path: Path,
 ) -> dict[str, Path]:
     """Collect allowed runtime source files keyed by normalized POSIX archive path."""
     if harness_path.is_symlink():
@@ -364,10 +370,17 @@ def _collect_archive_sources(
         )
     if not harness_path.is_file():
         raise FileNotFoundError(f"Required contractor harness file not found: {harness_path}")
+    if privacy_brief_path.is_symlink():
+        raise ValueError(
+            f"Symlinks are forbidden inside MCPB bundle sources: {PRIVACY_BRIEF_ARCNAME}"
+        )
+    if not privacy_brief_path.is_file():
+        raise FileNotFoundError(f"Required privacy brief file not found: {privacy_brief_path}")
 
     sources: dict[str, Path] = {
         "manifest.json": manifest_path,
         CONTRACTOR_HARNESS_ARCNAME: harness_path,
+        PRIVACY_BRIEF_ARCNAME: privacy_brief_path,
     }
 
     for root_file in ("pyproject.toml", "uv.lock"):
@@ -403,8 +416,12 @@ def build_mcpb_archive(output_path: Path, *, repo_root: Path | None = None) -> P
     candidate_harness = resolved_root / "deploy" / "mcpb" / "contractor_harness" / "AGENTS.md"
     harness_src = candidate_harness if candidate_harness.is_file() else CONTRACTOR_HARNESS_PATH
 
+    candidate_privacy = resolved_root / PRIVACY_BRIEF_ARCNAME
+    default_privacy = _DEFAULT_REPO_ROOT / PRIVACY_BRIEF_ARCNAME
+    privacy_src = candidate_privacy if candidate_privacy.is_file() else default_privacy
+
     validate_mcpb_manifest(manifest_src)
-    sources = _collect_archive_sources(resolved_root, manifest_src, harness_src)
+    sources = _collect_archive_sources(resolved_root, manifest_src, harness_src, privacy_src)
 
     resolved_output = Path(output_path)
     resolved_output.parent.mkdir(parents=True, exist_ok=True)

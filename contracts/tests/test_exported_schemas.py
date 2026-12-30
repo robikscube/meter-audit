@@ -28,6 +28,8 @@ from contracts import (
     ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
+    ExportReviewArtifactInput,
+    ExportReviewArtifactOutput,
     FetchWeatherInput,
     FetchWeatherOutput,
     FitBaselineInput,
@@ -75,6 +77,7 @@ from contracts.tests.factories import (
     make_meter_series,
     make_nre_detection_result,
     make_period_weather_summary,
+    make_pii_redaction_summary,
     make_pre_audit_flag,
     make_pre_audit_flags_log,
     make_program_compliance_verdict,
@@ -303,6 +306,20 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         checklist_md_path="logs/pre_audit_checklist.md",
     ),
     "jurisdiction_profile_hint": make_jurisdiction_profile_hint(),
+    "pii_redaction_summary": make_pii_redaction_summary(),
+    "export_review_artifact_input": ExportReviewArtifactInput(
+        artifact_id="art-pdf-001",
+        site_id="site-syr-01",
+        artifact_format="PDF",
+        report_payload=make_executive_report(),
+    ),
+    "export_review_artifact_output": ExportReviewArtifactOutput(
+        status=ToolStatus.OK,
+        output_path="exports/site-syr-01_executive_report.pdf",
+        artifact_format="PDF",
+        sha256="a" * 64,
+        size_bytes=4096,
+    ),
 }
 
 
@@ -310,7 +327,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 70
+    assert len(SCHEMA_MODELS) == 73
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

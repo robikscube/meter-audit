@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import SchemaMappingError
+from modules.ingestion.pii_scrubber import PiiTokenizer
 
 _START_DATE_ALIASES = (
     "start_date",
@@ -195,10 +196,22 @@ def extract_unit_from_header(header: str) -> str | None:
     return None
 
 
+def _scrub(text: str, tokenizer: PiiTokenizer | None) -> str:
+    return tokenizer.scrub_text(text) if tokenizer is not None else text
+
+
+def _scrub_list(items: Sequence[str], tokenizer: PiiTokenizer | None) -> list[str]:
+    if tokenizer is None:
+        return list(items)
+    return [tokenizer.scrub_text(item) for item in items]
+
+
 def _resolve_hint(
     columns: Sequence[str],
     hint_value: str,
     role: str,
+    *,
+    tokenizer: PiiTokenizer | None = None,
 ) -> str:
     for col in columns:
         if col == hint_value:
@@ -208,8 +221,8 @@ def _resolve_hint(
         if _norm_header(col) == norm_hint:
             return col
     raise SchemaMappingError(
-        f"Hinted column '{hint_value}' for role '{role}' not found. "
-        f"Available columns: {list(columns)}"
+        f"Hinted column '{_scrub(hint_value, tokenizer)}' for role '{role}' not found. "
+        f"Available columns: {_scrub_list(columns, tokenizer)}"
     )
 
 
@@ -251,16 +264,19 @@ def _pick_single_required(
     columns: Sequence[str],
     ranked: list[tuple[int, str]],
     role: str,
+    *,
+    tokenizer: PiiTokenizer | None = None,
 ) -> str:
     if not ranked:
         raise SchemaMappingError(
             f"Could not identify a column for required role '{role}'. "
-            f"Available columns: {list(columns)}. Pass column_hints to disambiguate."
+            f"Available columns: {_scrub_list(columns, tokenizer)}. "
+            "Pass column_hints to disambiguate."
         )
     if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
         tied = [col for score, col in ranked if score == ranked[0][0]]
         raise SchemaMappingError(
-            f"Ambiguous columns for required role '{role}': {tied}. "
+            f"Ambiguous columns for required role '{role}': {_scrub_list(tied, tokenizer)}. "
             f"Pass column_hints={{'{role}': '<column_name>'}} to disambiguate."
         )
     # Also flag close ties in the same score tier when multiple distinct usage/value cols exist.
@@ -278,7 +294,8 @@ def _pick_single_required(
             return unit_specific[0]
         if len(tied_tier) > 1:
             raise SchemaMappingError(
-                f"Ambiguous columns for required role '{role}': {tied_tier}. "
+                f"Ambiguous columns for required role '{role}': "
+                f"{_scrub_list(tied_tier, tokenizer)}. "
                 f"Pass column_hints={{'{role}': '<column_name>'}} to disambiguate."
             )
     return ranked[0][1]
@@ -295,11 +312,13 @@ def map_columns(
     column_hints: Mapping[str, str] | None = None,
     *,
     audit: AuditTrailBuilder | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
 ) -> ColumnMapping:
     """Resolve raw headers to canonical meter column roles with full audit logging."""
     if not columns:
         raise SchemaMappingError("Cannot map columns from an empty column list.")
 
+    tokenizer = pii_tokenizer or (audit.pii_tokenizer if audit is not None else None)
     hints = column_hints or {}
     used: set[str] = set()
 
@@ -309,21 +328,23 @@ def map_columns(
     end_col: str | None = None
 
     if start_hint is not None:
-        timestamp_col = _resolve_hint(columns, start_hint, "timestamp")
+        timestamp_col = _resolve_hint(columns, start_hint, "timestamp", tokenizer=tokenizer)
         used.add(timestamp_col)
         if end_hint is not None:
-            end_col = _resolve_hint(columns, end_hint, "end_date")
+            end_col = _resolve_hint(columns, end_hint, "end_date", tokenizer=tokenizer)
             used.add(end_col)
     else:
         start_candidates = _rank_candidates(columns, _START_DATE_ALIASES)
         end_candidates = _rank_candidates(columns, _END_DATE_ALIASES)
         if end_hint is not None:
-            end_col = _resolve_hint(columns, end_hint, "end_date")
+            end_col = _resolve_hint(columns, end_hint, "end_date", tokenizer=tokenizer)
             used.add(end_col)
             ts_candidates = _rank_candidates(
                 columns, _START_DATE_ALIASES + _TIMESTAMP_ALIASES, exclude_cols=used
             )
-            timestamp_col = _pick_single_required(columns, ts_candidates, "timestamp")
+            timestamp_col = _pick_single_required(
+                columns, ts_candidates, "timestamp", tokenizer=tokenizer
+            )
             used.add(timestamp_col)
         elif start_candidates and end_candidates and start_candidates[0][1] != end_candidates[0][1]:
             timestamp_col = start_candidates[0][1]
@@ -331,13 +352,15 @@ def map_columns(
             used.update({timestamp_col, end_col})
         else:
             ts_candidates = _rank_candidates(columns, _TIMESTAMP_ALIASES, exclude_cols=used)
-            timestamp_col = _pick_single_required(columns, ts_candidates, "timestamp")
+            timestamp_col = _pick_single_required(
+                columns, ts_candidates, "timestamp", tokenizer=tokenizer
+            )
             used.add(timestamp_col)
 
     # 2. Value / consumption
     value_hint = hints.get("value")
     if value_hint is not None:
-        value_col = _resolve_hint(columns, value_hint, "value")
+        value_col = _resolve_hint(columns, value_hint, "value", tokenizer=tokenizer)
     else:
         value_candidates = _rank_candidates(
             columns,
@@ -345,13 +368,17 @@ def map_columns(
             exclude_cols=used,
             penalize_tokens=_VALUE_EXCLUSION_TOKENS,
         )
-        value_col = _pick_single_required(columns, value_candidates, "value")
+        value_col = _pick_single_required(
+            columns, value_candidates, "value", tokenizer=tokenizer
+        )
     used.add(value_col)
 
     # 3. Optional unit, quality flag, meter_id columns
     unit_hint_col = hints.get("unit_column")
     if unit_hint_col is not None:
-        unit_col: str | None = _resolve_hint(columns, unit_hint_col, "unit_column")
+        unit_col: str | None = _resolve_hint(
+            columns, unit_hint_col, "unit_column", tokenizer=tokenizer
+        )
     else:
         unit_col = _pick_optional(_rank_candidates(columns, _UNIT_ALIASES, exclude_cols=used))
     if unit_col is not None:
@@ -359,7 +386,9 @@ def map_columns(
 
     quality_hint_col = hints.get("quality_flag")
     if quality_hint_col is not None:
-        quality_col: str | None = _resolve_hint(columns, quality_hint_col, "quality_flag")
+        quality_col: str | None = _resolve_hint(
+            columns, quality_hint_col, "quality_flag", tokenizer=tokenizer
+        )
     else:
         quality_col = _pick_optional(
             _rank_candidates(columns, _QUALITY_ALIASES, exclude_cols=used)
@@ -369,7 +398,9 @@ def map_columns(
 
     meter_hint_col = hints.get("meter_id")
     if meter_hint_col is not None:
-        meter_id_col: str | None = _resolve_hint(columns, meter_hint_col, "meter_id")
+        meter_id_col: str | None = _resolve_hint(
+            columns, meter_hint_col, "meter_id", tokenizer=tokenizer
+        )
     else:
         meter_id_col = _pick_optional(
             _rank_candidates(columns, _METER_ID_ALIASES, exclude_cols=used)
@@ -379,7 +410,9 @@ def map_columns(
 
     peak_kw_hint = hints.get("peak_kw")
     if peak_kw_hint is not None:
-        peak_kw_col: str | None = _resolve_hint(columns, peak_kw_hint, "peak_kw")
+        peak_kw_col: str | None = _resolve_hint(
+            columns, peak_kw_hint, "peak_kw", tokenizer=tokenizer
+        )
     else:
         peak_kw_col = _pick_optional(
             _rank_candidates(
@@ -394,7 +427,9 @@ def map_columns(
 
     peak_kva_hint = hints.get("peak_kva")
     if peak_kva_hint is not None:
-        peak_kva_col: str | None = _resolve_hint(columns, peak_kva_hint, "peak_kva")
+        peak_kva_col: str | None = _resolve_hint(
+            columns, peak_kva_hint, "peak_kva", tokenizer=tokenizer
+        )
     else:
         peak_kva_col = _pick_optional(
             _rank_candidates(

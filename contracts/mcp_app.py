@@ -43,6 +43,7 @@ PreAuditTargetType = Literal["chart_range", "table_row", "nre_marker"]
 BillTableRowStatus = Literal["ok", "missing", "dropout", "estimated", "outlier"]
 ExportArtifactFormat = Literal["PDF", "XLSX", "CSV", "ZIP"]
 ReviewBoardMode = Literal["audit_ready", "exploratory"]
+ReviewBoardAggregationLevel = Literal["raw", "daily", "weekly", "biweekly"]
 
 
 class MarkupSelection(ContractModel):
@@ -162,6 +163,8 @@ class ReviewBoardPayload(ContractModel):
     exports: tuple[ExportArtifactStatus, ...] = ()
     flags: tuple[PreAuditFlag, ...] = ()
     resource_uri: StrictNonEmptyStr = MCP_APP_RESOURCE_URI
+    aggregation_level: ReviewBoardAggregationLevel = "raw"
+    full_resolution_available: StrictBool = False
 
     @model_validator(mode="after")
     def _validate_fail_closed_invariants(self) -> ReviewBoardPayload:

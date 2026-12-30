@@ -55,7 +55,7 @@ def test_daily_fetch_leap_year_alignment_and_roundtrip(tmp_path: Path) -> None:
     )
     out = fetch_weather(
         req,
-        config=WeatherClientConfig(cache_dir=tmp_path),
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
         http_client=client,
     )
 
@@ -99,7 +99,11 @@ def test_monthly_half_open_matches_contract_factory(tmp_path: Path) -> None:
         end_date=date(2024, 3, 1),
         granularity=Granularity.MONTHLY,
     )
-    out = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    out = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
@@ -126,7 +130,11 @@ def test_monthly_full_year_ignores_yyyy13_key(tmp_path: Path) -> None:
         end_date=date(2024, 12, 31),
         granularity=Granularity.MONTHLY,
     )
-    out = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    out = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
@@ -157,7 +165,11 @@ def test_monthly_multi_year_span(tmp_path: Path) -> None:
         end_date=date(2024, 2, 28),
         granularity=Granularity.MONTHLY,
     )
-    out = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    out = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
@@ -191,7 +203,11 @@ def test_missing_sentinels_scrubbed_never_interpolated(tmp_path: Path) -> None:
         end_date=date(2024, 1, 8),
         granularity=Granularity.DAILY,
     )
-    out = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    out = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
@@ -225,7 +241,11 @@ def test_all_missing_returns_insufficient_data(tmp_path: Path) -> None:
         end_date=date(2024, 1, 2),
         granularity=Granularity.DAILY,
     )
-    out = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    out = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
 
     assert out.status == ToolStatus.INSUFFICIENT_DATA
     assert out.weather_series is not None
@@ -252,14 +272,26 @@ def test_cache_hit_and_bypass(tmp_path: Path) -> None:
         granularity=Granularity.DAILY,
     )
 
-    first = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
-    second = fetch_weather(req, config=WeatherClientConfig(cache_dir=tmp_path), http_client=client)
+    first = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
+    second = fetch_weather(
+        req,
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
+        http_client=client,
+    )
     assert calls == 1
     assert first.weather_series == second.weather_series
 
     third = fetch_weather(
         req,
-        config=WeatherClientConfig(cache_dir=tmp_path, use_cache=False),
+        config=WeatherClientConfig(
+            cache_dir=tmp_path,
+            use_cache=False,
+            enable_station_matching=False,
+        ),
         http_client=client,
     )
     assert calls == 2
@@ -318,7 +350,12 @@ def test_400_fails_fast_and_exhausted_retries_return_error(tmp_path: Path) -> No
     )
     out = fetch_weather(
         req,
-        config=WeatherClientConfig(cache_dir=tmp_path, max_retries=3, backoff_base_seconds=0.0),
+        config=WeatherClientConfig(
+            cache_dir=tmp_path,
+            max_retries=3,
+            backoff_base_seconds=0.0,
+            enable_station_matching=False,
+        ),
         http_client=bad_client,
     )
     assert out.status == ToolStatus.ERROR
@@ -377,7 +414,7 @@ def test_end_to_end_us_and_canadian_postal_fetch(tmp_path: Path) -> None:
         )
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    cfg = WeatherClientConfig(cache_dir=tmp_path)
+    cfg = WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False)
 
     us_out = fetch_weather(
         FetchWeatherInput(

@@ -57,6 +57,7 @@ from evals.v2_1_evals import _load_daily_csv_contracts
 REQUIRED_BUNDLE_PREFIXES: tuple[str, ...] = ("inputs/", "model/", "outputs/")
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FORBIDDEN_MCPB_PREFIXES: tuple[str, ...] = ("apps/demo_ui/", "docs/")
+_ALLOWED_MCPB_DOCS: frozenset[str] = frozenset({"docs/privacy_deployment_brief.md"})
 _FORBIDDEN_MCPB_EXACT: frozenset[str] = frozenset(
     {"apps/demo_ui", "docs", "prd.md", "AGENTS.md", "design.md"}
 )
@@ -251,8 +252,11 @@ def evaluate_mcpb_manifest_and_archive(
     forbidden_hits = [
         name
         for name in entries
-        if name in _FORBIDDEN_MCPB_EXACT
-        or any(name.startswith(prefix) for prefix in _FORBIDDEN_MCPB_PREFIXES)
+        if name not in _ALLOWED_MCPB_DOCS
+        and (
+            name in _FORBIDDEN_MCPB_EXACT
+            or any(name.startswith(prefix) for prefix in _FORBIDDEN_MCPB_PREFIXES)
+        )
     ]
     metrics["mcpb_forbidden_entries"] = len(forbidden_hits)
     if forbidden_hits:
@@ -520,7 +524,12 @@ def run_eval10_audit_bundle_and_mcpb(
                 )
             else:
                 exp_res = exp_out.export_result
-                valid_bundle_path = Path(exp_res.bundle_path)
+                raw_bundle_path = Path(exp_res.bundle_path)
+                valid_bundle_path = (
+                    raw_bundle_path
+                    if raw_bundle_path.is_absolute()
+                    else (workspace / raw_bundle_path)
+                )
                 metrics["bundle_file_count"] = exp_res.file_count
                 if not valid_bundle_path.is_file():
                     failures.append(f"Criterion 1: exported bundle missing: {valid_bundle_path}")

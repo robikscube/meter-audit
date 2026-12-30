@@ -312,7 +312,7 @@ def _make_rows(count: int, *, note_suffix: str = "") -> list[BillTableRow]:
 def test_public_constants_and_resource_meta_deep_copy() -> None:
     assert MCP_APP_RESOURCE_URI == "ui://meter-audit/review-board"
     assert MCP_APP_MIME_TYPE == "text/html;profile=mcp-app"
-    assert MAX_INITIAL_PAYLOAD_BYTES == 1_048_576
+    assert MAX_INITIAL_PAYLOAD_BYTES == 98_000
     assert DEFAULT_IFRAME_CSP == {
         "connectDomains": [],
         "resourceDomains": [],
@@ -404,7 +404,7 @@ def test_initial_rows_capped_at_100_preserving_total_row_count() -> None:
 
 def test_payload_budget_shrinks_initial_rows_under_limit() -> None:
     report = _make_executive_report()
-    # Each row ~15 KB so 100 rows (~1.5 MB) exceeds MAX_INITIAL_PAYLOAD_BYTES.
+    # Each row ~15 KB so 100 rows (~1.5 MB) exceeds MAX_INITIAL_PAYLOAD_BYTES (98,000 B).
     heavy_rows = _make_rows(100, note_suffix="x" * 15_000)
     payload = build_review_board_payload(
         executive_report=report,

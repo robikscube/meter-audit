@@ -21,7 +21,7 @@ from modules.weather import (
     CandidateStation,
     EcccGeometClient,
     LocationResolutionError,
-    NoaaNceiClient,
+    NoaaGhcnhClient,
     ResolvedLocation,
     WeatherClientConfig,
     align_observation_to_hour_utc,
@@ -30,8 +30,8 @@ from modules.weather import (
     fetch_weather,
     fetch_weather_with_cascade,
     parse_eccc_hourly_geojson,
+    parse_ghcnh_temperature,
     parse_noaa_hourly_csv,
-    parse_noaa_isd_tmp,
 )
 from modules.weather.eccc_geomet import ECCC_HOURLY_ATTRIBUTION, parse_eccc_stations_geojson
 from modules.weather.tests.conftest import make_nasa_power_payload
@@ -48,9 +48,12 @@ ALLOWED_WEATHER_HOSTS = frozenset(
 
 
 def _make_noaa_hourly_csv(
-    rows: Sequence[tuple[str, str, float, float, float | str, str, str, str]],
+    rows: Sequence[tuple[str, str, float, float, float | str, str, str, str, str]],
 ) -> str:
-    header = "STATION,NAME,LATITUDE,LONGITUDE,ELEVATION,DATE,REPORT_TYPE,TMP"
+    header = (
+        "STATION,NAME,LATITUDE,LONGITUDE,ELEVATION,DATE,REPORT_TYPE,"
+        "temperature,temperature_Quality_Code"
+    )
     lines = [header]
     for row in rows:
         lines.append(",".join(f'"{col}"' for col in row))
@@ -129,35 +132,38 @@ def test_align_observation_to_hour_utc() -> None:
     assert off_down == 900.0
 
 
-def test_parse_noaa_isd_tmp_scaling_qc_and_sentinels() -> None:
-    assert parse_noaa_isd_tmp("+0255,1") == (25.5, 0)
-    assert parse_noaa_isd_tmp("-0120,5") == (-12.0, 0)
-    assert parse_noaa_isd_tmp("+0000,1") == (0.0, 0)
-    assert parse_noaa_isd_tmp("+0100,0") == (10.0, 1)
-    assert parse_noaa_isd_tmp("+0100,C") == (10.0, 1)
-    assert parse_noaa_isd_tmp("+0100,I") == (10.0, 1)
-    assert parse_noaa_isd_tmp("+0050") == (5.0, 2)
+def test_parse_ghcnh_temperature_qc_and_sentinels() -> None:
+    assert parse_ghcnh_temperature("25.5", "1") == (25.5, 0)
+    assert parse_ghcnh_temperature("-12.0", "5") == (-12.0, 0)
+    assert parse_ghcnh_temperature(0.0, "1") == (0.0, 0)
+    assert parse_ghcnh_temperature("10.0", "0") == (10.0, 1)
+    assert parse_ghcnh_temperature("10.0", "C") == (10.0, 1)
+    assert parse_ghcnh_temperature("10.0", "I") == (10.0, 1)
+    assert parse_ghcnh_temperature("5.0", "") == (5.0, 2)
 
     # Sentinels, bad QC codes, out-of-range, blanks
-    for bad in (
-        None,
-        "",
-        "   ",
-        "+9999,9",
-        "9999,1",
-        "-9999,1",
-        "-999,1",
-        "+0100,2",  # suspect
-        "+0100,3",  # erroneous
-        "+0100,6",  # legacy suspect
-        "+0100,7",  # legacy erroneous
-        "+0100,9",  # missing QC
-        "+0100,M",  # missing flag
-        "+0800,1",  # 80 °C > 70 °C bound
-        "-0950,1",  # -95 °C < -90 °C bound
-        "abc,1",
+    for bad_temp, bad_qc in (
+        (None, "1"),
+        ("", "1"),
+        ("   ", "1"),
+        ("999.9", "1"),
+        ("-999.9", "1"),
+        ("9999", "1"),
+        ("-9999", "1"),
+        ("-999", "1"),
+        ("10.0", "2"),  # suspect
+        ("10.0", "3"),  # erroneous
+        ("10.0", "6"),  # legacy suspect
+        ("10.0", "7"),  # legacy erroneous
+        ("10.0", "9"),  # missing QC
+        ("10.0", "M"),  # missing flag
+        ("80.0", "1"),  # 80 °C > 70 °C bound
+        ("-95.0", "1"),  # -95 °C < -90 °C bound
+        ("abc", "1"),
     ):
-        assert parse_noaa_isd_tmp(bad) == (None, None), f"Expected rejection for {bad!r}"
+        assert parse_ghcnh_temperature(bad_temp, bad_qc) == (None, None), (
+            f"Expected rejection for ({bad_temp!r}, {bad_qc!r})"
+        )
 
 
 def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
@@ -172,7 +178,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T12:12:00",
                 "FM-16",
-                "+0020,1",
+                "2.0",
+                "1",
             ),
             (
                 "USW00014771",
@@ -182,7 +189,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T12:00:00",
                 "FM-15",
-                "+0015,1",
+                "1.5",
+                "1",
             ),
             # Routine :54 snaps to 13:00Z; invalid :58 sentinel must NOT overwrite valid :54
             (
@@ -193,7 +201,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T12:54:00",
                 "FM-15",
-                "-0035,1",
+                "-3.5",
+                "1",
             ),
             (
                 "USW00014771",
@@ -203,7 +212,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T12:58:00",
                 "FM-16",
-                "+9999,9",
+                "999.9",
+                "9",
             ),
             # Equal offset (6 min): QC '1' beats QC '0'
             (
@@ -214,7 +224,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T14:06:00",
                 "FM-15",
-                "+0040,0",
+                "4.0",
+                "0",
             ),
             (
                 "USW00014771",
@@ -224,7 +235,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T13:54:00",
                 "FM-15",
-                "+0045,1",
+                "4.5",
+                "1",
             ),
             # Hour with only invalid reading -> recorded as None
             (
@@ -235,7 +247,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T15:00:00",
                 "FM-15",
-                "+0010,3",
+                "1.0",
+                "3",
             ),
             # Summary-of-day rows must be ignored completely
             (
@@ -246,7 +259,8 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T23:59:00",
                 "SOD",
-                "+0500,1",
+                "50.0",
+                "1",
             ),
             (
                 "USW00014771",
@@ -256,12 +270,14 @@ def test_parse_noaa_hourly_csv_snapping_tiebreak_and_summary_skip() -> None:
                 125.0,
                 "2024-01-01T23:59:00",
                 "SOM",
-                "+0500,1",
+                "50.0",
+                "1",
             ),
         ]
     )
     parsed = parse_noaa_hourly_csv(csv_text)
     station, hourly = parsed["USW00014771"]
+    assert station.provider == "noaa_ghcnh"
     assert station.station_id == "USW00014771"
     assert hourly[datetime(2024, 1, 1, 12, 0, tzinfo=UTC)] == pytest.approx(1.5)
     assert hourly[datetime(2024, 1, 1, 13, 0, tzinfo=UTC)] == pytest.approx(-3.5)
@@ -277,9 +293,10 @@ def test_noaa_hourly_dst_spring_forward_alignment() -> None:
         date(2024, 3, 11),
         timezone="America/New_York",
     )
-    rows: list[tuple[str, str, float, float, float | str, str, str, str]] = []
+    rows: list[tuple[str, str, float, float, float | str, str, str, str, str]] = []
     for idx, ts in enumerate(expected_hours):
-        tmp_field = "+9999,9" if idx in {5, 10} else f"{int((idx - 10) * 5):+05d},1"
+        temp_val = "999.9" if idx in {5, 10} else f"{(idx - 10) * 0.5:.1f}"
+        qc_val = "9" if idx in {5, 10} else "1"
         rows.append(
             (
                 "USW00014771",
@@ -289,7 +306,8 @@ def test_noaa_hourly_dst_spring_forward_alignment() -> None:
                 125.9,
                 ts.strftime("%Y-%m-%dT%H:%M:%S"),
                 "FM-15",
-                tmp_field,
+                temp_val,
+                qc_val,
             )
         )
 
@@ -297,17 +315,17 @@ def test_noaa_hourly_dst_spring_forward_alignment() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host in ALLOWED_WEATHER_HOSTS
-        assert request.url.params["dataset"] == "global-hourly"
-        assert request.url.params["dataTypes"] == "TMP"
+        assert request.url.params["dataset"] == "global-historical-climatology-network-hourly"
+        assert "temperature" in request.url.params["dataTypes"]
         assert request.url.params["startDate"] == "2024-03-10"
         assert request.url.params["endDate"] == "2024-03-12"
         return httpx.Response(200, text=csv_text)
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    noaa = NoaaNceiClient(client=client)
+    noaa = NoaaGhcnhClient(client=client)
     series = noaa.fetch_hourly_station_series(
         CandidateStation(
-            provider="noaa_ncei",
+            provider="noaa_ghcnh",
             station_id="USW00014771",
             latitude=43.1111,
             longitude=-76.1039,
@@ -324,6 +342,8 @@ def test_noaa_hourly_dst_spring_forward_alignment() -> None:
     assert len(series.points) == 47
     assert series.missing_temperature_count == 2
     assert series.missing_temperature_pct == pytest.approx((2 / 47) * 100.0, abs=1e-2)
+    assert series.coverage_pct == pytest.approx(100.0 - series.missing_temperature_pct, abs=1e-2)
+    assert series.source_tier == "ground_station"
     assert series.points[5].temperature_c is None
     assert series.points[10].temperature_c is None
     assert WeatherSeries.model_validate_json(series.model_dump_json()) == series
@@ -359,7 +379,11 @@ def test_nasa_power_hourly_fetch_sentinels_tz_and_cache(tmp_path: Path) -> None:
         )
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    cfg = WeatherClientConfig(cache_dir=tmp_path, timezone="America/Toronto")
+    cfg = WeatherClientConfig(
+        cache_dir=tmp_path,
+        timezone="America/Toronto",
+        enable_station_matching=False,
+    )
     hourly_req = FetchWeatherInput(
         location=LocationQuery(latitude=43.6532, longitude=-79.3832, country_code="CA"),
         start_date=date(2024, 1, 1),
@@ -409,7 +433,7 @@ def test_nasa_power_hourly_all_missing_and_invalid_tz(tmp_path: Path) -> None:
     )
     insufficient = fetch_weather(
         req,
-        config=WeatherClientConfig(cache_dir=tmp_path),
+        config=WeatherClientConfig(cache_dir=tmp_path, enable_station_matching=False),
         http_client=client,
     )
     assert insufficient.status == ToolStatus.INSUFFICIENT_DATA
@@ -418,7 +442,11 @@ def test_nasa_power_hourly_all_missing_and_invalid_tz(tmp_path: Path) -> None:
 
     bad_tz = fetch_weather(
         req,
-        config=WeatherClientConfig(cache_dir=tmp_path, timezone="Invalid/Zone"),
+        config=WeatherClientConfig(
+            cache_dir=tmp_path,
+            timezone="Invalid/Zone",
+            enable_station_matching=False,
+        ),
         http_client=client,
     )
     assert bad_tz.status == ToolStatus.VALIDATION_ERROR
@@ -512,7 +540,15 @@ def test_eccc_hourly_station_discovery_parsing_and_pagination() -> None:
                 json={
                     "type": "FeatureCollection",
                     "features": first_page_features,
-                    "links": [{"rel": "next", "href": "https://api.weather.gc.ca/next"}],
+                    "links": [
+                        {
+                            "rel": "next",
+                            "href": (
+                                "https://api.weather.gc.ca/collections/climate-hourly/items"
+                                "?f=json&CLIMATE_IDENTIFIER=6106001&offset=24&limit=24"
+                            ),
+                        }
+                    ],
                 },
             )
         if offset == "24":
@@ -533,7 +569,7 @@ def test_eccc_hourly_station_discovery_parsing_and_pagination() -> None:
         page_limit=24,
     )
 
-    assert seen_offsets == ["0", "24", "48"]
+    assert seen_offsets == ["0", "24"]
     assert series.station.provider == "eccc_geomet"
     assert series.station.attribution == ECCC_HOURLY_ATTRIBUTION
     assert series.station.distance_km is not None and series.station.distance_km > 0.0
@@ -544,21 +580,22 @@ def test_eccc_hourly_station_discovery_parsing_and_pagination() -> None:
 
 def test_hourly_cascade_us_multistation_and_nasa_fallback(tmp_path: Path) -> None:
     expected = expected_hourly_timestamps(date(2024, 1, 1), date(2024, 1, 2))
-    rows_gappy_and_good: list[tuple[str, str, float, float, float | str, str, str, str]] = []
+    rows_gappy_and_good: list[tuple[str, str, float, float, float | str, str, str, str, str]] = []
     for idx, ts in enumerate(expected):
         stamp = ts.strftime("%Y-%m-%dT%H:%M:%S")
         # Near station misses 6/48 = 12.5% (> 10% threshold)
-        temp_a = "+9999,9" if idx < 6 else "+0020,1"
+        temp_a = "999.9" if idx < 6 else "2.0"
+        qc_a = "9" if idx < 6 else "1"
         rows_gappy_and_good.append(
-            ("USW00000001", "NEAR GAPPY", 43.05, -76.15, 120.0, stamp, "FM-15", temp_a)
+            ("USW00000001", "NEAR GAPPY", 43.05, -76.15, 120.0, stamp, "FM-15", temp_a, qc_a)
         )
         rows_gappy_and_good.append(
-            ("USW00000002", "AP GOOD", 43.11, -76.10, 125.0, stamp, "FM-15", "+0030,1")
+            ("USW00000002", "AP GOOD", 43.11, -76.10, 125.0, stamp, "FM-15", "3.0", "1")
         )
 
     def handler_noaa_fallback(request: httpx.Request) -> httpx.Response:
         assert request.url.host in ALLOWED_WEATHER_HOSTS
-        assert request.url.params["dataset"] == "global-hourly"
+        assert request.url.params["dataset"] == "global-historical-climatology-network-hourly"
         return httpx.Response(200, text=_make_noaa_hourly_csv(rows_gappy_and_good))
 
     client = httpx.Client(transport=httpx.MockTransport(handler_noaa_fallback))
@@ -575,14 +612,18 @@ def test_hourly_cascade_us_multistation_and_nasa_fallback(tmp_path: Path) -> Non
     )
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
-    assert out.weather_series.station.provider == "noaa_ncei"
-    assert out.weather_series.station.station_id == "USW00000002"
+    assert out.weather_series.station.provider == "noaa_ghcnh"
+    assert out.weather_series.station.station_id == "USW00000001"
+    assert out.weather_series.source_tier == "ground_station_gap_filled"
+    assert out.weather_series.backup_station_ids == ("USW00000002",)
+    assert out.weather_series.missing_temperature_count == 0
+    assert out.weather_series.coverage_pct == 100.0
     assert out.weather_series.expected_interval_count == 48
     assert out.weather_series.station.fallback_reason is not None
-    assert "USW00000001" in out.weather_series.station.fallback_reason
-    assert "12.50%" in out.weather_series.station.fallback_reason
+    assert "USW00000002" in out.weather_series.station.fallback_reason
+    assert "filled 6" in out.weather_series.station.fallback_reason
 
-    # Now fail both NOAA stations' completeness -> cascade to NASA POWER hourly
+    # Now fail NOAA completeness -> cascade to NASA POWER hourly
     nasa_t2m = {ts.strftime("%Y%m%d%H"): 1.5 for ts in expected}
     gappy_rows = [
         (
@@ -593,7 +634,8 @@ def test_hourly_cascade_us_multistation_and_nasa_fallback(tmp_path: Path) -> Non
             120.0,
             ts.strftime("%Y-%m-%dT%H:%M:%S"),
             "FM-15",
-            "+9999,9",
+            "999.9",
+            "9",
         )
         for ts in expected[:12]
     ]
@@ -617,6 +659,7 @@ def test_hourly_cascade_us_multistation_and_nasa_fallback(tmp_path: Path) -> Non
     assert out2.status == ToolStatus.OK
     assert out2.weather_series is not None
     assert out2.weather_series.station.provider == "nasa_power"
+    assert out2.weather_series.source_tier == "satellite_fallback"
     assert out2.weather_series.expected_interval_count == 48
     assert out2.weather_series.station.fallback_reason is not None
     assert "USW00000001" in out2.weather_series.station.fallback_reason
@@ -650,9 +693,10 @@ def test_hourly_cascade_canada_eccc_to_noaa_to_nasa_and_other_country(tmp_path: 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
     assert out.weather_series.station.provider == "nasa_power"
+    assert out.weather_series.source_tier == "satellite_fallback"
     assert out.weather_series.station.fallback_reason is not None
     assert "eccc_geomet" in out.weather_series.station.fallback_reason
-    assert "noaa_ncei" in out.weather_series.station.fallback_reason
+    assert "noaa_ghcnh" in out.weather_series.station.fallback_reason
 
     gb_hosts: list[str] = []
 

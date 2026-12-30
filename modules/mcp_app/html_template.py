@@ -835,14 +835,14 @@ _BOARD_JS = r"""
     paginate_meter_rows: true,
     save_pre_audit_flag: true,
     list_pre_audit_flags: true,
-    delete_pre_audit_flag: true
+    delete_pre_audit_flag: true,
+    export_review_artifact: true
   };
   var ALLOWED_OUTBOUND = {
     "ui/initialize": true,
     "ui/request-display-mode": true,
     "ui/update-model-context": true,
     "ui/message": true,
-    "ui/download-file": true,
     "tools/call": true
   };
 
@@ -881,7 +881,15 @@ _BOARD_JS = r"""
       noFlags: "No pre-audit flags saved yet.",
       noRows: "No rows match the active filter.",
       noData: "Waiting for structured review payload from host...",
-      download: "Download via Host",
+      download: "Save to /exports/",
+      savedToExports: "Saved to ",
+      aggBadgePrefix: "Aggregated: ",
+      aggDrilldownNote: " (hourly drill-down in Tab 2)",
+      aggLabels: {
+        daily: "daily",
+        weekly: "weekly",
+        biweekly: "biweekly"
+      },
       exportLocked: "Certified exports disabled on insufficient baseline data.",
       summaryTitle: "Grounded Summary",
       checklistTitle: "ISO 50015 / IPMVP Option C Checklist",
@@ -943,7 +951,15 @@ _BOARD_JS = r"""
       noFlags: "Aucun marqueur pré-audit enregistré.",
       noRows: "Aucune ligne ne correspond au filtre.",
       noData: "En attente des données structurées de l'hôte...",
-      download: "Télécharger",
+      download: "Enregistrer dans /exports/",
+      savedToExports: "Enregistré dans ",
+      aggBadgePrefix: "Agrégé : ",
+      aggDrilldownNote: " (détail horaire dans l'onglet 2)",
+      aggLabels: {
+        daily: "quotidien",
+        weekly: "hebdomadaire",
+        biweekly: "bimensuel"
+      },
       exportLocked: "Exports certifiés désactivés : données de référence insuffisantes.",
       summaryTitle: "Synthèse vérifiée",
       checklistTitle: "Liste ISO 50015 / IPMVP Option C",
@@ -1060,6 +1076,7 @@ _BOARD_JS = r"""
     activeFlagId: null,
     editingFlagId: null,
     lastSavedSummary: null,
+    exportStatusById: {},
     nextFlagSeq: 1,
     nextId: 1,
     pending: {},
@@ -1462,14 +1479,41 @@ _BOARD_JS = r"""
 
   function invokeDownloadArtifact(artifact) {
     if (!state.payload || state.payload.mode === "exploratory" || !artifact.ready) return;
-    sendJsonRpcRequest("ui/download-file", {
-      contents: [
-        {
-          type: "resource_link",
-          uri: "file:///" + artifact.path.replace(/^\/+/, ""),
-          name: artifact.path
-        }
-      ]
+    var p = state.payload;
+    var sav = getActiveSavings();
+    var gof = getActiveGof();
+    var args = {
+      artifact_id: artifact.id,
+      site_id: p.site_id,
+      artifact_format: artifact.format,
+      locale: state.locale
+    };
+    if (p.executive_report) args.report_payload = p.executive_report;
+    if (p.audit_comparison) args.audit_comparison = p.audit_comparison;
+    if (gof) args.goodness_of_fit = gof;
+    if (sav) args.savings = sav;
+    if (p.audit_comparison && p.audit_comparison.baseline_profile) {
+      args.meter_profile = p.audit_comparison.baseline_profile;
+    } else if (p.executive_report && p.executive_report.meter_profile) {
+      args.meter_profile = p.executive_report.meter_profile;
+    }
+    if (p.audit_comparison && p.audit_comparison.reporting_profile) {
+      args.post_meter_profile = p.audit_comparison.reporting_profile;
+    }
+    sendJsonRpcRequest("tools/call", {
+      name: "export_review_artifact",
+      arguments: args
+    }).then(function (res) {
+      var data = extractToolResult(res);
+      if (data && data.offlinePreview) return;
+      if (data && data.status === "ok" && data.output_path) {
+        var shaNote = data.sha256 ? " (SHA-256: " + String(data.sha256).slice(0, 12) + "...)" : "";
+        state.exportStatusById[artifact.id] = t("savedToExports") + data.output_path + shaNote;
+        announce(state.exportStatusById[artifact.id]);
+        renderReportTab();
+      } else if (data && data.error_message) {
+        setError(data.error_message);
+      }
     }).catch(function (err) {
       setError(err.message);
     });
@@ -1538,6 +1582,7 @@ _BOARD_JS = r"""
     state.activeFlagId = null;
     state.editingFlagId = null;
     state.lastSavedSummary = null;
+    state.exportStatusById = {};
     state.selection = null;
     state.dragStartIdx = null;
     state.dragCurrentIdx = null;
@@ -1762,6 +1807,16 @@ _BOARD_JS = r"""
         text: p.mode === "exploratory" ? "EXPLORATORY" : "IPMVP / ASHRAE G14"
       })
     ]);
+    if (p.aggregation_level && p.aggregation_level !== "raw") {
+      var aggText = (t("aggLabels")[p.aggregation_level] || p.aggregation_level);
+      var badgeLabel = t("aggBadgePrefix") + aggText +
+        (p.full_resolution_available ? t("aggDrilldownNote") : "");
+      left.appendChild(el("span", {
+        className: "ma-pill ma-tabular",
+        "data-aggregation-level": p.aggregation_level,
+        text: badgeLabel
+      }));
+    }
     var series = p.series || [];
     if (series.length) {
       left.appendChild(el("span", {
@@ -2918,11 +2973,16 @@ _BOARD_JS = r"""
     exportsList.forEach(function (art) {
       var disabled = isExp || !art.ready;
       var lbl = state.locale === "fr" ? art.label_fr : art.label;
+      var savedMsg = state.exportStatusById[art.id];
+      var infoChildren = [
+        el("div", { text: lbl }),
+        el("div", { className: "ma-muted ma-tabular", text: art.path })
+      ];
+      if (savedMsg) {
+        infoChildren.push(el("div", { className: "ma-pill ma-tabular", text: savedMsg }));
+      }
       expCard.appendChild(el("div", { className: "ma-export-row" }, [
-        el("div", {}, [
-          el("div", { text: lbl }),
-          el("div", { className: "ma-muted ma-tabular", text: art.path })
-        ]),
+        el("div", {}, infoChildren),
         el("button", {
           type: "button",
           className: "ma-btn",
@@ -3190,7 +3250,7 @@ _BOARD_JS = r"""
 
   sendJsonRpcRequest("ui/initialize", {
     protocolVersion: "2025-11-21",
-    appInfo: { name: "meter-audit-review-board", version: "2.6.0" },
+    appInfo: { name: "meter-audit-review-board", version: "2.8.0" },
     appCapabilities: {}
   }).then(function (res) {
     if (res && (res.hostContext || res.hostInfo)) {

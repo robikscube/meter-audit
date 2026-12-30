@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 20 V2.7 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 21 V2.8 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -52,6 +52,8 @@ from contracts import (
     ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
+    ExportReviewArtifactInput,
+    ExportReviewArtifactOutput,
     FetchWeatherInput,
     FetchWeatherOutput,
     FitBaselineInput,
@@ -91,8 +93,17 @@ from contracts import (
     WeatherSeries,
 )
 from modules.ingestion import AlignedRow, assess_quality_and_sufficiency, profile_meter_file_tool
+from modules.ingestion.pii_scrubber import PiiTokenizer, load_or_create_tokenizer
+from modules.mcp_app import (
+    HARD_SEP1865_LIMIT_BYTES,
+    MAX_INITIAL_PAYLOAD_BYTES,
+    sanitize_audit_comparison_for_view,
+    sanitize_exploratory_trend_for_view,
+)
 from modules.mcp_server.app_tools import (
+    PII_TOKEN_MAP_REL,
     delete_pre_audit_flag_impl,
+    export_review_artifact_impl,
     get_app_only_tool_meta,
     get_review_board_mime_type,
     get_review_board_resource_meta,
@@ -213,6 +224,172 @@ def _enforce_workspace_path(
     return str(resolved)
 
 
+def _resolve_workspace_rel_path(path_obj: Path, workspace_dir: Path | None) -> str:
+    if workspace_dir is None or not path_obj.is_absolute():
+        return path_obj.as_posix() if not path_obj.is_absolute() else str(path_obj)
+    try:
+        return (
+            path_obj.resolve(strict=False)
+            .relative_to(workspace_dir.resolve(strict=False))
+            .as_posix()
+        )
+    except ValueError:
+        return path_obj.name
+
+
+def _resolve_workspace_tokenizer(
+    workspace_dir: Path | None,
+) -> tuple[PiiTokenizer, Path | None]:
+    if workspace_dir is None:
+        return PiiTokenizer(), None
+    try:
+        token_map_path = resolve_workspace_path(
+            PII_TOKEN_MAP_REL,
+            workspace_dir=workspace_dir,
+            allow_missing=True,
+            extra_allowed_roots=(),
+        )
+    except SecurityValidationError:
+        return PiiTokenizer(), None
+    try:
+        tokenizer = load_or_create_tokenizer(token_map_path)
+    except (OSError, ValueError):
+        tokenizer = PiiTokenizer()
+    return tokenizer, token_map_path
+
+
+def _scrub_error_text(
+    message: str,
+    *,
+    tokenizer: PiiTokenizer | None = None,
+    workspace_dir: Path | None = None,
+    raw_path: str | None = None,
+) -> str:
+    scrubbed = message
+    if workspace_dir is not None:
+        scrubbed = scrubbed.replace(str(workspace_dir), "<workspace>")
+        scrubbed = scrubbed.replace(str(workspace_dir.resolve(strict=False)), "<workspace>")
+    tok = tokenizer if tokenizer is not None else PiiTokenizer()
+    if raw_path is not None and raw_path:
+        scrubbed = scrubbed.replace(raw_path, tok.scrub_path(raw_path))
+    return tok.scrub_text(scrubbed)
+
+
+def _enforce_view_payload_budget_exploratory(
+    payload: ExploratoryTrendPayload,
+    *,
+    max_bytes: int = MAX_INITIAL_PAYLOAD_BYTES,
+) -> ExploratoryTrendPayload:
+    raw_bytes = len(payload.model_dump_json().encode("utf-8"))
+    if raw_bytes < max_bytes:
+        return payload
+    sanitized, _level = sanitize_exploratory_trend_for_view(payload, max_bytes=max_bytes)
+    return sanitized
+
+
+def _enforce_compare_output_budget(
+    output: CompareRetrofitPeriodsOutput,
+    *,
+    target_bytes: int = MAX_INITIAL_PAYLOAD_BYTES,
+    artifact_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+) -> CompareRetrofitPeriodsOutput:
+    serialized_len = len(output.model_dump_json().encode("utf-8"))
+    if serialized_len < target_bytes:
+        return output
+
+    # OpenDSM hourly serialized_model_json alone can exceed 190 KB; persist it locally
+    # (artifact_dir or workspace_dir/logs/baseline_models/) and omit from the view payload
+    # so the entire SEP-1865 tool response stays strictly < 100 KB while KPIs stay verbatim.
+    working = output
+    if working.baseline_model is not None:
+        model_bytes = len(working.baseline_model.model_dump_json().encode("utf-8"))
+        if serialized_len >= target_bytes and model_bytes > target_bytes // 2:
+            model_artifact = working.baseline_model
+            safe_path = _resolve_artifact_path(artifact_dir, model_artifact.baseline_model_id)
+            if safe_path is None and workspace_dir is not None:
+                try:
+                    safe_id = validate_safe_identifier(
+                        model_artifact.baseline_model_id, field_name="baseline_model_id"
+                    )
+                    resolved = resolve_workspace_path(
+                        f"logs/baseline_models/{safe_id}.json",
+                        workspace_dir=workspace_dir,
+                        allow_missing=True,
+                        extra_allowed_roots=(),
+                    )
+                    safe_path = str(resolved)
+                except SecurityValidationError:
+                    safe_path = None
+            if safe_path is not None:
+                save_baseline_artifact(model_artifact, safe_path)
+            working = working.model_copy(update={"baseline_model": None})
+            if len(working.model_dump_json().encode("utf-8")) < target_bytes:
+                return working
+
+    if working.audit_comparison is not None:
+        shell = working.model_copy(
+            update={
+                "audit_comparison": working.audit_comparison.model_copy(
+                    update={
+                        "baseline_profile": working.audit_comparison.baseline_profile.model_copy(
+                            update={"normalized_series": None}
+                        ),
+                        "reporting_profile": working.audit_comparison.reporting_profile.model_copy(
+                            update={"normalized_series": None}
+                        ),
+                        "energy_vs_temp_points": (),
+                        "calendar_aligned_series": (),
+                    }
+                )
+            }
+        )
+        shell_bytes = len(shell.model_dump_json().encode("utf-8"))
+        model_bytes = (
+            len(working.baseline_model.model_dump_json().encode("utf-8"))
+            if working.baseline_model is not None
+            else 0
+        )
+        cmp_budget = max(
+            8_000,
+            target_bytes - max(0, shell_bytes - 4_000) - min(model_bytes, 4_000),
+        )
+        cmp_budget = min(cmp_budget, target_bytes - 2_000)
+        sanitized_cmp, _ = sanitize_audit_comparison_for_view(
+            working.audit_comparison,
+            max_bytes=cmp_budget,
+        )
+        candidate = working.model_copy(update={"audit_comparison": sanitized_cmp})
+        if len(candidate.model_dump_json().encode("utf-8")) < HARD_SEP1865_LIMIT_BYTES:
+            return candidate
+        # Final safeguard: clear calendar_aligned_series while keeping KPIs verbatim.
+        fallback_cmp, _ = sanitize_audit_comparison_for_view(
+            working.audit_comparison,
+            max_bytes=cmp_budget,
+            clear_calendar_series=True,
+        )
+        candidate = working.model_copy(update={"audit_comparison": fallback_cmp})
+        if (
+            len(candidate.model_dump_json().encode("utf-8")) >= HARD_SEP1865_LIMIT_BYTES
+            and candidate.baseline_model is not None
+        ):
+            model_artifact = candidate.baseline_model
+            safe_path = _resolve_artifact_path(artifact_dir, model_artifact.baseline_model_id)
+            if safe_path is not None:
+                save_baseline_artifact(model_artifact, safe_path)
+            candidate = candidate.model_copy(update={"baseline_model": None})
+        return candidate
+
+    if working.exploratory_trend is not None:
+        sanitized_exp, _ = sanitize_exploratory_trend_for_view(
+            working.exploratory_trend,
+            max_bytes=max(8_000, target_bytes - 2_000),
+        )
+        return working.model_copy(update={"exploratory_trend": sanitized_exp})
+
+    return working
+
+
 def _profile_input_in_sandbox(
     request: ProfileMeterFileInput,
     *,
@@ -221,7 +398,8 @@ def _profile_input_in_sandbox(
     field_prefix: str = "file_path",
     weather_override: WeatherSeries | None = None,
 ) -> ProfileMeterFileOutput:
-    """Enforce remote host-path blocking, workspace containment, and ephemeral upload cleanup."""
+    """Enforce remote host-path blocking, workspace containment, PII scrub, and upload cleanup."""
+    tokenizer, token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
     try:
         resolved_file_path = _enforce_workspace_path(
             request.file_path,
@@ -235,7 +413,12 @@ def _profile_input_in_sandbox(
         return ProfileMeterFileOutput(
             status=ToolStatus.VALIDATION_ERROR,
             profile=None,
-            error_message=str(exc),
+            error_message=_scrub_error_text(
+                str(exc),
+                tokenizer=tokenizer,
+                workspace_dir=cfg.workspace_dir,
+                raw_path=request.file_path,
+            ),
         )
 
     effective_weather = request.weather_series or weather_override
@@ -256,12 +439,21 @@ def _profile_input_in_sandbox(
                     weather_series=effective_weather,
                     companion_value_columns=request.companion_value_columns,
                 )
-                return profile_meter_file_tool(delegated)
+                return profile_meter_file_tool(
+                    delegated,
+                    pii_tokenizer=tokenizer,
+                    token_map_path=token_map_path,
+                )
         except SecurityValidationError as exc:
             return ProfileMeterFileOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 profile=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    tokenizer=tokenizer,
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=request.filename,
+                ),
             )
 
     updates: dict[str, Any] = {}
@@ -270,7 +462,11 @@ def _profile_input_in_sandbox(
     if request.weather_series is None and effective_weather is not None:
         updates["weather_series"] = effective_weather
     delegated = request.model_copy(update=updates) if updates else request
-    return profile_meter_file_tool(delegated)
+    return profile_meter_file_tool(
+        delegated,
+        pii_tokenizer=tokenizer,
+        token_map_path=token_map_path,
+    )
 
 
 def _wrap_series_as_profile(
@@ -413,6 +609,7 @@ def _fetch_period_weather(
     location: LocationQuery | None,
     profile: MeterProfile,
     enable_station_matching: bool,
+    program_profile: ProgramProfileId | None = None,
 ) -> FetchWeatherOutput | None:
     if provided is not None:
         return FetchWeatherOutput(status=ToolStatus.OK, weather_series=provided)
@@ -423,10 +620,15 @@ def _fetch_period_weather(
         start_date=profile.date_start,
         end_date=profile.date_end,
         granularity=profile.granularity,
+        program_profile=program_profile,
     )
     if enable_station_matching:
         return weather_fetch_with_cascade(weather_req)
-    return weather_fetch_weather(weather_req)
+    return weather_fetch_weather(
+        weather_req,
+        program_profile=program_profile,
+        enable_station_matching=False,
+    )
 
 
 def create_mcp_server(
@@ -438,7 +640,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 20 V2.7 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 21 V2.8 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -561,15 +763,17 @@ def create_mcp_server(
         start_date: date,
         end_date: date,
         granularity: Granularity,
-        enable_station_matching: bool = False,
+        enable_station_matching: bool = True,
+        program_profile: ProgramProfileId | None = None,
     ) -> FetchWeatherOutput:
-        """Retrieve historical outdoor temperature (NASA POWER or NOAA/ECCC station cascade)."""
+        """Retrieve outdoor temperature via ground-station-first ECCC/GHCNh/NASA POWER cascade."""
         try:
             request = FetchWeatherInput(
                 location=location,
                 start_date=start_date,
                 end_date=end_date,
                 granularity=granularity,
+                program_profile=program_profile,
             )
         except ValidationError as exc:
             return FetchWeatherOutput(
@@ -577,10 +781,10 @@ def create_mcp_server(
                 weather_series=None,
                 error_message=str(exc),
             )
-        output = (
-            weather_fetch_with_cascade(request)
-            if enable_station_matching
-            else weather_fetch_weather(request)
+        output = weather_fetch_weather(
+            request,
+            program_profile=program_profile,
+            enable_station_matching=enable_station_matching,
         )
         if output.status != ToolStatus.OK or output.weather_series is None:
             return output
@@ -788,7 +992,17 @@ def create_mcp_server(
                 savings=None,
                 error_message=str(exc),
             )
-        return mv_calculate_savings(request)
+        savings_out = mv_calculate_savings(request)
+        if len(savings_out.model_dump_json().encode("utf-8")) >= HARD_SEP1865_LIMIT_BYTES:
+            return CalculateSavingsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                savings=None,
+                error_message=(
+                    f"calculate_savings response exceeds strict {HARD_SEP1865_LIMIT_BYTES}-byte "
+                    "SEP-1865 view payload ceiling."
+                ),
+            )
+        return savings_out
 
     @server.tool()
     def detect_nre(
@@ -862,7 +1076,7 @@ def create_mcp_server(
         pre_summary, post_summary, weather_comparison = _summarize_and_compare_weather(
             weather_series, post_weather_series
         )
-        return _call_exploratory_trend(
+        payload = _call_exploratory_trend(
             payload_id=payload_id,
             site_id=site_id,
             meter_profile=meter_profile,
@@ -874,6 +1088,7 @@ def create_mcp_server(
             weather_comparison=weather_comparison,
             alignment_mode=alignment_mode,
         )
+        return _enforce_view_payload_budget_exploratory(payload)
 
     @server.tool(meta=tool_resource_meta)
     def compare_retrofit_periods(
@@ -885,7 +1100,7 @@ def create_mcp_server(
         pre_weather_series: WeatherSeries | None = None,
         post_weather_series: WeatherSeries | None = None,
         location: LocationQuery | None = None,
-        enable_station_matching: bool = False,
+        enable_station_matching: bool = True,
         model_type: ModelType | None = None,
         alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
         rate_per_kwh: float | None = None,
@@ -1073,12 +1288,14 @@ def create_mcp_server(
                 location=request.location,
                 profile=pre_profile,
                 enable_station_matching=request.enable_station_matching,
+                program_profile=request.program_profile,
             )
             post_w_out = _fetch_period_weather(
                 provided=request.post_weather_series,
                 location=request.location,
                 profile=post_profile,
                 enable_station_matching=request.enable_station_matching,
+                program_profile=request.program_profile,
             )
         except ValidationError as exc:
             return CompareRetrofitPeriodsOutput(
@@ -1178,13 +1395,15 @@ def create_mcp_server(
                     audit_ready=False,
                     error_message=f"Failed to build exploratory comparison payload: {exc}",
                 )
-            return CompareRetrofitPeriodsOutput(
-                status=ToolStatus.INSUFFICIENT_DATA,
-                audit_ready=False,
-                audit_comparison=None,
-                exploratory_trend=exploratory,
-                baseline_model=None,
-                jurisdiction_hint=cmp_hint,
+            return _enforce_compare_output_budget(
+                CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.INSUFFICIENT_DATA,
+                    audit_ready=False,
+                    audit_comparison=None,
+                    exploratory_trend=exploratory,
+                    baseline_model=None,
+                    jurisdiction_hint=cmp_hint,
+                )
             )
 
         if (
@@ -1244,13 +1463,15 @@ def create_mcp_server(
                     audit_ready=False,
                     error_message=f"Failed to build exploratory comparison payload: {exc}",
                 )
-            return CompareRetrofitPeriodsOutput(
-                status=ToolStatus.INSUFFICIENT_DATA,
-                audit_ready=False,
-                audit_comparison=None,
-                exploratory_trend=exploratory,
-                baseline_model=None,
-                jurisdiction_hint=cmp_hint,
+            return _enforce_compare_output_budget(
+                CompareRetrofitPeriodsOutput(
+                    status=ToolStatus.INSUFFICIENT_DATA,
+                    audit_ready=False,
+                    audit_comparison=None,
+                    exploratory_trend=exploratory,
+                    baseline_model=None,
+                    jurisdiction_hint=cmp_hint,
+                )
             )
 
         if fit_out.status != ToolStatus.OK or fit_out.baseline_model is None:
@@ -1365,13 +1586,17 @@ def create_mcp_server(
             if safe_model_path is not None:
                 save_baseline_artifact(model_artifact, safe_model_path)
 
-        return CompareRetrofitPeriodsOutput(
-            status=ToolStatus.OK,
-            audit_ready=True,
-            audit_comparison=cast(AuditComparisonPayload, comparison_payload),
-            exploratory_trend=None,
-            baseline_model=model_artifact,
-            jurisdiction_hint=cmp_hint,
+        return _enforce_compare_output_budget(
+            CompareRetrofitPeriodsOutput(
+                status=ToolStatus.OK,
+                audit_ready=True,
+                audit_comparison=cast(AuditComparisonPayload, comparison_payload),
+                exploratory_trend=None,
+                baseline_model=model_artifact,
+                jurisdiction_hint=cmp_hint,
+            ),
+            artifact_dir=artifact_dir,
+            workspace_dir=cfg.workspace_dir,
         )
 
     @server.tool()
@@ -1472,7 +1697,7 @@ def create_mcp_server(
 
         return ExportRetscreenHandoffOutput(
             status=ToolStatus.OK,
-            output_path=str(written),
+            output_path=_resolve_workspace_rel_path(written, cfg.workspace_dir),
             row_count=len(request.report_payload.savings.monthly_comparison),
             sha256=_sha256_file(written) if written.exists() else None,
         )
@@ -1568,7 +1793,7 @@ def create_mcp_server(
         return BuildAuditEvidenceBundleOutput(
             status=ToolStatus.OK,
             manifest=cast(AuditEvidenceManifest, manifest),
-            bundle_path=str(zip_path),
+            bundle_path=_resolve_workspace_rel_path(zip_path, cfg.workspace_dir),
         )
 
     @server.tool()
@@ -1733,7 +1958,17 @@ def create_mcp_server(
 
         return ExportAuditBundleOutput(
             status=ToolStatus.OK,
-            export_result=cast(AuditBundleExportResult, export_result),
+            export_result=(
+                cast(AuditBundleExportResult, export_result).model_copy(
+                    update={
+                        "bundle_path": _resolve_workspace_rel_path(
+                            Path(export_result.bundle_path), cfg.workspace_dir
+                        )
+                    }
+                )
+                if cfg.workspace_dir is not None
+                else cast(AuditBundleExportResult, export_result)
+            ),
         )
 
     @server.tool()
@@ -1806,7 +2041,7 @@ def create_mcp_server(
         status_filter: BillTableRowStatus | None = None,
         fuel_type: FuelType | None = None,
     ) -> PaginateMeterRowsOutput:
-        """App-only read-only pagination for normalized CSV/Excel meter rows (< 1 MiB)."""
+        """App-only read-only pagination for normalized CSV/Excel meter rows (< 100 KB)."""
         try:
             reject_host_path_in_remote_mode(
                 file_path, field_name="file_path", remote_mode=effective_remote
@@ -1947,6 +2182,62 @@ def create_mcp_server(
         return record_static_factor_checklist_impl(
             request.checklist,
             workspace_dir=cfg.workspace_dir,
+        )
+
+    @server.tool(meta=app_only_tool_meta)
+    def export_review_artifact(
+        artifact_id: str,
+        site_id: str,
+        artifact_format: Literal["PDF", "XLSX", "CSV", "ZIP"],
+        report_payload: ExecutiveReportPayload | None = None,
+        audit_comparison: AuditComparisonPayload | None = None,
+        baseline_model: BaselineModelArtifact | None = None,
+        goodness_of_fit: GoodnessOfFitResult | None = None,
+        savings: SavingsResult | None = None,
+        meter_profile: MeterProfile | None = None,
+        post_meter_profile: MeterProfile | None = None,
+        raw_input_paths: tuple[str, ...] = (),
+        weather_series: WeatherSeries | None = None,
+        post_weather_series: WeatherSeries | None = None,
+        locale: LocaleCode = "en",
+    ) -> ExportReviewArtifactOutput:
+        """App-only writer exporting verified PDF/XLSX/CSV/ZIP artifacts to /exports/."""
+        if effective_remote:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                artifact_format=artifact_format,
+                error_message=(
+                    "export_review_artifact is disabled in remote mode; "
+                    "workspace /exports/ writes require local mode."
+                ),
+            )
+        try:
+            request = ExportReviewArtifactInput(
+                artifact_id=artifact_id,
+                site_id=site_id,
+                artifact_format=artifact_format,
+                report_payload=report_payload,
+                audit_comparison=audit_comparison,
+                baseline_model=baseline_model,
+                goodness_of_fit=goodness_of_fit,
+                savings=savings,
+                meter_profile=meter_profile,
+                post_meter_profile=post_meter_profile,
+                raw_input_paths=raw_input_paths,
+                weather_series=weather_series,
+                post_weather_series=post_weather_series,
+                locale=locale,
+            )
+        except ValidationError as exc:
+            return ExportReviewArtifactOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                artifact_format=artifact_format,
+                error_message=str(exc),
+            )
+        return export_review_artifact_impl(
+            request,
+            workspace_dir=cfg.workspace_dir,
+            extra_allowed_roots=cfg.extra_allowed_read_dirs,
         )
 
     return server

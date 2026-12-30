@@ -48,6 +48,7 @@ APP_ONLY_TOOLS = {
     "save_pre_audit_flag",
     "list_pre_audit_flags",
     "delete_pre_audit_flag",
+    "export_review_artifact",
 }
 
 
@@ -173,7 +174,7 @@ def test_tool_meta_visibility_and_resource_uri(tmp_path: Path) -> None:
     async def _run() -> None:
         async with Client(server) as client:
             listed = await client.list_tools()
-            assert len(listed.tools) == 20
+            assert len(listed.tools) == 21
             by_name = {tool.name: tool for tool in listed.tools}
 
             for linked_name in LINKED_UI_TOOLS:

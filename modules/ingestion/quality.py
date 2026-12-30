@@ -343,8 +343,10 @@ def _detect_zero_dropouts(
                 dropped_companions.append((c_name, active_median, max(span_vals)))
 
         if dropped_companions:
+            tokenizer = audit.pii_tokenizer
             companion_details = "; ".join(
-                f"{c_name} (active_median={med:.4f} kWh, max={s_max:.6f} kWh)"
+                f"{tokenizer.scrub_text(c_name) if tokenizer is not None else c_name} "
+                f"(active_median={med:.4f} kWh, max={s_max:.6f} kWh)"
                 for c_name, med, s_max in dropped_companions
             )
             evidence = (
@@ -701,6 +703,25 @@ def _format_remediation_guidance(
             for g in dropout_gaps[:5]
         ]
         parts.append(f"Review zero-dropout span(s) nulled as missing: {'; '.join(d_labels)}.")
+    else:
+        nulled_spans = [s for s in zero_dropout_spans if s.converted_to_null]
+        if nulled_spans:
+            s_labels = [
+                (
+                    f"{s.span_start.isoformat()}"
+                    if s.span_start == s.span_end
+                    else f"{s.span_start.isoformat()} to {s.span_end.isoformat()}"
+                )
+                for s in nulled_spans[:5]
+            ]
+            suffix = (
+                f" (+{len(nulled_spans) - 5} more span(s))"
+                if len(nulled_spans) > 5
+                else ""
+            )
+            parts.append(
+                f"Review zero-dropout span(s) nulled as missing: {'; '.join(s_labels)}{suffix}."
+            )
 
     preserved_zeros = [s for s in zero_dropout_spans if not s.converted_to_null]
     if preserved_zeros and (explicit_gaps or dropout_gaps or fail_reasons):
@@ -717,6 +738,8 @@ def _format_remediation_guidance(
             + " ".join(fail_reasons)
         )
 
+    if not parts:
+        return None
     return " ".join(parts)
 
 

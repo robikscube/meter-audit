@@ -15,7 +15,7 @@ from contracts import Granularity, WeatherSeries
 from modules.weather.cache import WeatherFileCache
 from modules.weather.errors import WeatherProviderError
 from modules.weather.geocoding import ResolvedLocation
-from modules.weather.http_utils import get_json_with_retries
+from modules.weather.http_utils import get_json_with_retries, validate_allowed_https_url
 from modules.weather.nasa_power import expected_hourly_timestamps, scrub_temperature
 from modules.weather.station_matching import (
     CandidateStation,
@@ -25,12 +25,16 @@ from modules.weather.station_matching import (
     bounding_box_for_radius,
     build_weather_series_from_daily,
     build_weather_series_from_hourly,
+    merge_station_series_gap_fill,
     rank_candidate_stations,
 )
 
+ECCC_ALLOWED_HOSTS: frozenset[str] = frozenset({"api.weather.gc.ca"})
 ECCC_STATIONS_URL = "https://api.weather.gc.ca/collections/climate-stations/items"
 ECCC_DAILY_URL = "https://api.weather.gc.ca/collections/climate-daily/items"
 ECCC_HOURLY_URL = "https://api.weather.gc.ca/collections/climate-hourly/items"
+DEFAULT_ECCC_PAGE_LIMIT = 5000
+DEFAULT_ECCC_MAX_PAGES = 50
 ECCC_ATTRIBUTION = (
     "Environment and Climate Change Canada (ECCC) MSC GeoMet OGC API "
     "(Open Government Licence - Canada)"
@@ -233,14 +237,16 @@ def parse_eccc_daily_geojson(payload: dict[str, Any]) -> dict[date, float | None
     return daily
 
 
-def _has_next_link(payload: dict[str, Any]) -> bool:
+def _find_next_link_href(payload: dict[str, Any]) -> str | None:
     links = payload.get("links")
     if not isinstance(links, list):
-        return False
-    return any(
-        isinstance(link, dict) and link.get("rel") == "next" and isinstance(link.get("href"), str)
-        for link in links
-    )
+        return None
+    for link in links:
+        if isinstance(link, dict) and link.get("rel") == "next":
+            href = link.get("href")
+            if isinstance(href, str) and href.strip():
+                return href.strip()
+    return None
 
 
 class EcccGeometClient:
@@ -261,10 +267,18 @@ class EcccGeometClient:
         self._backoff_base_seconds = backoff_base_seconds
         self._sleep_fn = sleep_fn
 
-    def _get_cached_json(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+    def _get_cached_json(self, url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+        validate_allowed_https_url(
+            url,
+            allowed_hosts=ECCC_ALLOWED_HOSTS,
+            provider_label="ECCC GeoMet",
+        )
         cache_key: str | None = None
         if self._cache is not None:
-            cache_key = self._cache.make_key("eccc_geomet", {"url": url, "params": params})
+            cache_key = self._cache.make_key(
+                "eccc_geomet",
+                {"url": url, "params": params or {}},
+            )
             cached = self._cache.get("eccc_geomet", cache_key)
             if cached is not None:
                 return cached
@@ -281,6 +295,94 @@ class EcccGeometClient:
         if self._cache is not None and cache_key is not None:
             self._cache.set("eccc_geomet", cache_key, payload)
         return payload
+
+    def _paginate_features(
+        self,
+        *,
+        base_url: str,
+        initial_params: dict[str, str],
+        station_id: str,
+        page_limit: int,
+        max_pages: int,
+    ) -> list[dict[str, Any]]:
+        """Fetch all GeoJSON pages following `links[rel='next'].href` verbatim.
+
+        Falls back to advancing ``offset += len(features)`` (never ``page_idx * page_limit``)
+        when a server omits ``links[rel='next']`` yet returns a full page. Raises
+        ``WeatherProviderError`` if ``max_pages`` is exhausted before pagination finishes.
+        """
+        if page_limit <= 0:
+            raise ValueError("page_limit must be positive.")
+        if max_pages <= 0:
+            raise ValueError("max_pages must be positive.")
+
+        pages: list[dict[str, Any]] = []
+        next_url: str = base_url
+        next_params: dict[str, str] | None = {
+            **initial_params,
+            "limit": str(page_limit),
+            "offset": "0",
+        }
+        offset = 0
+        seen_hrefs: set[str] = set()
+
+        for page_idx in range(max_pages):
+            payload = self._get_cached_json(next_url, params=next_params)
+            pages.append(payload)
+
+            features = payload.get("features")
+            if not isinstance(features, list):
+                raise WeatherProviderError(
+                    f"ECCC GeoMet response for station {station_id} is missing 'features' list."
+                )
+            feature_count = len(features)
+            rel_next = _find_next_link_href(payload)
+
+            if rel_next is not None:
+                validated_next = validate_allowed_https_url(
+                    rel_next,
+                    allowed_hosts=ECCC_ALLOWED_HOSTS,
+                    provider_label="ECCC GeoMet",
+                )
+                if validated_next in seen_hrefs:
+                    raise WeatherProviderError(
+                        f"ECCC GeoMet pagination loop detected for station {station_id} "
+                        f"at URL '{validated_next}'."
+                    )
+                if page_idx + 1 >= max_pages:
+                    raise WeatherProviderError(
+                        f"ECCC GeoMet pagination exhausted max_pages={max_pages} for station "
+                        f"{station_id} while rel='next' link remained."
+                    )
+                seen_hrefs.add(validated_next)
+                offset += feature_count
+                next_url = validated_next
+                next_params = None
+                continue
+
+            if feature_count == 0 or feature_count < page_limit:
+                return pages
+
+            # In OGC API Features, an explicit `links` array without `rel='next'` signals
+            # the final page even when `len(features) == page_limit`.
+            if isinstance(payload.get("links"), list):
+                return pages
+
+            # Fallback when `links` is omitted and server returned a full page.
+            if page_idx + 1 >= max_pages:
+                raise WeatherProviderError(
+                    f"ECCC GeoMet pagination exhausted max_pages={max_pages} for station "
+                    f"{station_id} after receiving a full page ({feature_count} features)."
+                )
+            offset += feature_count
+            next_url = base_url
+            next_params = {
+                **initial_params,
+                "limit": str(page_limit),
+                "offset": str(offset),
+            }
+
+        return pages
 
     def discover_stations(
         self,
@@ -325,8 +427,8 @@ class EcccGeometClient:
         *,
         timezone: str = "UTC",
         fallback_reason: str | None = None,
-        page_limit: int = 500,
-        max_pages: int = 40,
+        page_limit: int = DEFAULT_ECCC_PAGE_LIMIT,
+        max_pages: int = DEFAULT_ECCC_MAX_PAGES,
     ) -> WeatherSeries:
         """Fetch paginated `climate-hourly` observations for one ECCC station."""
         hourly_temps: dict[datetime, float | None] = {}
@@ -336,23 +438,20 @@ class EcccGeometClient:
             f"{hourly_grid[-1].strftime('%Y-%m-%dT%H:%M:%SZ')}"
         )
 
-        for page_idx in range(max_pages):
-            offset = page_idx * page_limit
-            params = {
+        pages = self._paginate_features(
+            base_url=ECCC_HOURLY_URL,
+            initial_params={
                 "f": "json",
                 "CLIMATE_IDENTIFIER": station.station_id,
                 "datetime": datetime_range,
-                "limit": str(page_limit),
-                "offset": str(offset),
-            }
-            payload = self._get_cached_json(ECCC_HOURLY_URL, params)
+            },
+            station_id=station.station_id,
+            page_limit=page_limit,
+            max_pages=max_pages,
+        )
+        for payload in pages:
             page_hourly = parse_eccc_hourly_geojson(payload, station_timezone=timezone)
             hourly_temps.update(page_hourly)
-
-            features = payload.get("features")
-            feature_count = len(features) if isinstance(features, list) else 0
-            if not _has_next_link(payload) and feature_count < page_limit:
-                break
 
         return build_weather_series_from_hourly(
             station=station,
@@ -364,6 +463,7 @@ class EcccGeometClient:
             attribution=ECCC_HOURLY_ATTRIBUTION,
             timezone=timezone,
             fallback_reason=fallback_reason,
+            source_tier="ground_station",
         )
 
     def fetch_station_series(
@@ -376,8 +476,8 @@ class EcccGeometClient:
         *,
         timezone: str = "UTC",
         fallback_reason: str | None = None,
-        page_limit: int = 500,
-        max_pages: int = 20,
+        page_limit: int = DEFAULT_ECCC_PAGE_LIMIT,
+        max_pages: int = DEFAULT_ECCC_MAX_PAGES,
     ) -> WeatherSeries:
         """Fetch paginated `climate-hourly` or `climate-daily` observations for one station."""
         if granularity == Granularity.HOURLY:
@@ -389,29 +489,26 @@ class EcccGeometClient:
                 timezone=timezone,
                 fallback_reason=fallback_reason,
                 page_limit=page_limit,
-                max_pages=max(max_pages, 40),
+                max_pages=max_pages,
             )
 
         daily_temps: dict[date, float | None] = {}
         datetime_range = f"{start_date.isoformat()}T00:00:00Z/{end_date.isoformat()}T23:59:59Z"
 
-        for page_idx in range(max_pages):
-            offset = page_idx * page_limit
-            params = {
+        pages = self._paginate_features(
+            base_url=ECCC_DAILY_URL,
+            initial_params={
                 "f": "json",
                 "CLIMATE_IDENTIFIER": station.station_id,
                 "datetime": datetime_range,
-                "limit": str(page_limit),
-                "offset": str(offset),
-            }
-            payload = self._get_cached_json(ECCC_DAILY_URL, params)
+            },
+            station_id=station.station_id,
+            page_limit=page_limit,
+            max_pages=max_pages,
+        )
+        for payload in pages:
             page_daily = parse_eccc_daily_geojson(payload)
             daily_temps.update(page_daily)
-
-            features = payload.get("features")
-            feature_count = len(features) if isinstance(features, list) else 0
-            if not _has_next_link(payload) and feature_count < page_limit:
-                break
 
         return build_weather_series_from_daily(
             station=station,
@@ -424,6 +521,7 @@ class EcccGeometClient:
             attribution=ECCC_ATTRIBUTION,
             timezone=timezone,
             fallback_reason=fallback_reason,
+            source_tier="ground_station",
         )
 
     def fetch_ranked_with_fallback(
@@ -437,7 +535,12 @@ class EcccGeometClient:
         match_config: StationMatchConfig | None = None,
         candidate_stations: Sequence[CandidateStation] | None = None,
     ) -> tuple[WeatherSeries | None, list[str]]:
-        """Try top-k ranked ECCC stations, cascading on HTTP error or >max_missing_pct gaps."""
+        """Fetch top-k ranked ECCC stations with 1st/2nd/3rd nearest-station gap filling.
+
+        Fetches the primary ranked station first. If any timestamp slots are ``None``,
+        fetches the 2nd and 3rd nearest stations and fills ONLY missing slots without
+        overwriting primary observations.
+        """
         cfg = match_config if match_config is not None else StationMatchConfig()
         reasons: list[str] = []
 
@@ -470,7 +573,9 @@ class EcccGeometClient:
             )
             return None, reasons
 
-        best_series: WeatherSeries | None = None
+        primary_series: WeatherSeries | None = None
+        backup_series: list[WeatherSeries] = []
+
         for item in ranked:
             station = item.station
             try:
@@ -486,18 +591,28 @@ class EcccGeometClient:
                 reasons.append(f"eccc_geomet station {station.station_id} failed: {exc}")
                 continue
 
-            if (
-                best_series is None
-                or series.missing_temperature_pct < best_series.missing_temperature_pct
-            ):
-                best_series = series
+            if primary_series is None:
+                if series.missing_temperature_count == len(series.points):
+                    reasons.append(
+                        f"eccc_geomet station {station.station_id} had 100.00% missing"
+                    )
+                    backup_series.append(series)
+                    continue
+                primary_series = series
+                if primary_series.missing_temperature_count == 0:
+                    return primary_series, reasons
+                continue
 
-            if series.missing_temperature_pct <= cfg.max_missing_pct:
-                return series, reasons
+            backup_series.append(series)
 
+        if primary_series is None:
+            return (backup_series[0], reasons) if backup_series else (None, reasons)
+
+        merged, _, fill_notes = merge_station_series_gap_fill(primary_series, backup_series)
+        reasons.extend(fill_notes)
+        if merged.missing_temperature_pct > cfg.max_missing_pct:
             reasons.append(
-                f"eccc_geomet station {station.station_id} had "
-                f"{series.missing_temperature_pct:.2f}% missing (> {cfg.max_missing_pct:.2f}%)"
+                f"eccc_geomet station {merged.station.station_id} had "
+                f"{merged.missing_temperature_pct:.2f}% missing (> {cfg.max_missing_pct:.2f}%)"
             )
-
-        return best_series, reasons
+        return merged, reasons

@@ -190,7 +190,12 @@ def test_parse_eccc_geojson_and_pagination(tmp_path: Path) -> None:
                 min_temp=-10.0,
             ),
         ],
-        "links": [{"rel": "next", "href": "https://api.weather.gc.ca/next-page"}],
+        "links": [
+            {
+                "rel": "next",
+                "href": "https://api.weather.gc.ca/collections/climate-daily/items?offset=2&limit=2",
+            }
+        ],
     }
     page_2 = {
         "type": "FeatureCollection",
@@ -264,12 +269,16 @@ def test_us_noaa_multistation_completeness_fallback(tmp_path: Path) -> None:
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
-    assert out.weather_series.station.provider == "noaa_ncei"
-    assert out.weather_series.station.station_id == "USW00000002"
+    assert out.weather_series.station.provider == "noaa_ghcnh"
+    # Primary closer station (USW00000001) kept, days 3 & 4 gap-filled from USW00000002.
+    assert out.weather_series.station.station_id == "USW00000001"
+    assert out.weather_series.source_tier == "ground_station_gap_filled"
+    assert out.weather_series.backup_station_ids == ("USW00000002",)
     assert out.weather_series.missing_temperature_pct == 0.0
+    assert out.weather_series.coverage_pct == 100.0
     assert out.weather_series.station.fallback_reason is not None
-    assert "USW00000001" in out.weather_series.station.fallback_reason
-    assert "20.00%" in out.weather_series.station.fallback_reason
+    assert "USW00000002" in out.weather_series.station.fallback_reason
+    assert "filled 2" in out.weather_series.station.fallback_reason
     assert "power.larc.nasa.gov" not in seen_hosts
 
 
@@ -365,9 +374,10 @@ def test_canada_cascade_eccc_to_noaa_to_nasa(tmp_path: Path) -> None:
 
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
-    assert out.weather_series.station.provider == "noaa_ncei"
+    assert out.weather_series.station.provider == "noaa_ghcnh"
     assert out.weather_series.station.fallback_reason is not None
     assert "eccc_geomet" in out.weather_series.station.fallback_reason
+    assert "cross-border" in out.weather_series.station.fallback_reason
     assert seen_order == ["api.weather.gc.ca", "www.ncei.noaa.gov"]
 
 
@@ -402,9 +412,10 @@ def test_canada_cascade_all_ground_fail_to_nasa(tmp_path: Path) -> None:
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
     assert out.weather_series.station.provider == "nasa_power"
+    assert out.weather_series.source_tier == "satellite_fallback"
     assert out.weather_series.station.fallback_reason is not None
     assert "eccc_geomet" in out.weather_series.station.fallback_reason
-    assert "noaa_ncei" in out.weather_series.station.fallback_reason
+    assert "noaa_ghcnh" in out.weather_series.station.fallback_reason
 
 
 def test_other_country_skips_station_apis(tmp_path: Path) -> None:

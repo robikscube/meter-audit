@@ -41,6 +41,26 @@ DateGapReason = Literal[
 ]
 
 
+class PiiRedactionSummary(ContractModel):
+    """Non-sensitive metadata summarizing deterministic local PII tokenization."""
+
+    redaction_applied: StrictBool = False
+    total_redactions: NonNegativeInt = 0
+    token_counts: dict[str, NonNegativeInt] = Field(default_factory=dict)
+    token_map_rel_path: Literal["logs/pii_token_map.json"] | None = None
+
+    @model_validator(mode="after")
+    def _validate_redaction_counts(self) -> PiiRedactionSummary:
+        if self.total_redactions > 0 and not self.redaction_applied:
+            raise ValueError("redaction_applied must be True when total_redactions > 0.")
+        if self.token_counts and sum(self.token_counts.values()) != self.total_redactions:
+            raise ValueError(
+                f"total_redactions ({self.total_redactions}) must equal "
+                f"sum(token_counts.values()) ({sum(self.token_counts.values())})."
+            )
+        return self
+
+
 class MeterPoint(ContractModel):
     """Single meter reading interval."""
 
@@ -209,6 +229,7 @@ class MeterProfile(ContractModel):
     sufficiency: DataSufficiencyReport
     audit_trail: tuple[TransformationRecord, ...] = ()
     normalized_series: MeterSeries | None = None
+    pii_redaction: PiiRedactionSummary | None = None
 
     @model_validator(mode="after")
     def _validate_profile(self) -> MeterProfile:

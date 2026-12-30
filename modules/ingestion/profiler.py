@@ -33,6 +33,12 @@ from modules.ingestion.exceptions import (
 )
 from modules.ingestion.io_loader import load_raw_table
 from modules.ingestion.pdf_extractor import VlmPageExtractor
+from modules.ingestion.pii_scrubber import (
+    PiiTokenizer,
+    build_pii_redaction_summary,
+    load_or_create_tokenizer,
+    persist_pii_token_map,
+)
 from modules.ingestion.quality import assess_quality_and_sufficiency
 from modules.ingestion.schema_mapper import map_columns
 from modules.ingestion.timestamps import (
@@ -144,6 +150,8 @@ def _extract_companion_rows(
     df: Any,
     available_columns: Sequence[str],
     companion_value_columns: Sequence[str] | None,
+    *,
+    pii_tokenizer: PiiTokenizer | None = None,
 ) -> list[tuple[tuple[str, float | None], ...]] | None:
     if not companion_value_columns:
         return None
@@ -157,9 +165,17 @@ def _extract_companion_rows(
                 None,
             )
             if match is None:
+                safe_req = (
+                    pii_tokenizer.scrub_text(requested) if pii_tokenizer is not None else requested
+                )
+                safe_cols = (
+                    [pii_tokenizer.scrub_text(c) for c in available_columns]
+                    if pii_tokenizer is not None
+                    else list(available_columns)
+                )
                 raise SchemaMappingError(
-                    f"Companion column '{requested}' not found. "
-                    f"Available columns: {list(available_columns)}."
+                    f"Companion column '{safe_req}' not found. "
+                    f"Available columns: {safe_cols}."
                 )
             resolved_cols.append(match)
 
@@ -191,11 +207,18 @@ def profile_meter_file(
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
     display_file_path: str | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
+    token_map_path: Path | None = None,
 ) -> MeterProfile:
     """Profile, clean, and normalize a raw CSV/Excel/PDF/Green Button XML meter file."""
     hints = column_hints or {}
     path = Path(file_path)
-    audit = AuditTrailBuilder()
+    tokenizer = (
+        pii_tokenizer
+        if pii_tokenizer is not None
+        else load_or_create_tokenizer(token_map_path)
+    )
+    audit = AuditTrailBuilder(pii_tokenizer=tokenizer)
 
     resolved_fuel_hint: FuelType | str | None = (
         fuel_type if fuel_type is not None else hints.get("fuel_type")
@@ -208,10 +231,16 @@ def profile_meter_file(
         fuel_type=resolved_fuel_hint,
         vlm_extractor=vlm_extractor,
         audit=audit,
+        pii_tokenizer=tokenizer,
     )
 
     # 2. Map headers to canonical roles (including optional peak_kw / peak_kva)
-    mapping = map_columns(raw_table.detected_columns, hints, audit=audit)
+    mapping = map_columns(
+        raw_table.detected_columns,
+        hints,
+        audit=audit,
+        pii_tokenizer=tokenizer,
+    )
 
     # 3. Parse & unit-normalize values (with mixed-unit & regional HHV support)
     unit_col_vals = raw_table.df[mapping.unit_col].tolist() if mapping.unit_col else None
@@ -251,7 +280,10 @@ def profile_meter_file(
         else None
     )
     companion_rows = _extract_companion_rows(
-        raw_table.df, raw_table.detected_columns, companion_value_columns
+        raw_table.df,
+        raw_table.detected_columns,
+        companion_value_columns,
+        pii_tokenizer=tokenizer,
     )
 
     # 4. Parse timestamps, normalize timezone/DST to UTC, deduplicate, detect granularity
@@ -324,11 +356,59 @@ def profile_meter_file(
             affected_rows=len(non_null_kva),
         )
 
-    # 7. Build immutable, validated contracts
-    effective_display_path = display_file_path if display_file_path is not None else str(path)
-    stem = _slugify(Path(effective_display_path).stem)
-    final_site_id = site_id or hints.get("site_id") or f"site-{stem}"
-    final_series_id = series_id or hints.get("series_id") or f"series-{stem}"
+    # 7. Build immutable, validated contracts with deterministic PII scrubbing
+    raw_display_path = display_file_path if display_file_path is not None else str(path)
+    scrubbed_display_path = tokenizer.scrub_path(
+        raw_display_path,
+        keep_safe_rel_dir=display_file_path is not None,
+    )
+    stem = _slugify(Path(scrubbed_display_path).stem)
+    explicit_site = site_id or hints.get("site_id")
+    explicit_series = series_id or hints.get("series_id")
+    final_site_id = (
+        tokenizer.scrub_text(explicit_site) if explicit_site else f"site-{stem}"
+    )
+    final_series_id = (
+        tokenizer.scrub_text(explicit_series) if explicit_series else f"series-{stem}"
+    )
+
+    scrubbed_detected_columns = tuple(
+        tokenizer.scrub_text(col) for col in raw_table.detected_columns
+    )
+    scrubbed_ts_col = tokenizer.scrub_text(mapping.timestamp_col)
+    scrubbed_val_col = tokenizer.scrub_text(mapping.value_col)
+    scrubbed_peak_kw_col = (
+        tokenizer.scrub_text(mapping.peak_kw_col) if mapping.peak_kw_col is not None else None
+    )
+    scrubbed_peak_kva_col = (
+        tokenizer.scrub_text(mapping.peak_kva_col) if mapping.peak_kva_col is not None else None
+    )
+    scrubbed_zero_spans = tuple(
+        span.model_copy(update={"evidence": tokenizer.scrub_text(span.evidence)})
+        for span in quality.zero_dropout_spans
+    )
+    scrubbed_sufficiency = quality.sufficiency.model_copy(
+        update={
+            "zero_dropout_spans": scrubbed_zero_spans,
+            "reasons": tuple(tokenizer.scrub_text(r) for r in quality.sufficiency.reasons),
+            "remediation_guidance": (
+                tokenizer.scrub_text(quality.sufficiency.remediation_guidance)
+                if quality.sufficiency.remediation_guidance is not None
+                else None
+            ),
+        }
+    )
+
+    token_map_persisted = False
+    if token_map_path is not None:
+        persist_pii_token_map(tokenizer.to_token_map_dict(), token_map_path)
+        token_map_persisted = True
+
+    pii_summary = build_pii_redaction_summary(
+        tokenizer,
+        redaction_applied=True,
+        token_map_persisted=token_map_persisted,
+    )
     audit_trail = audit.build()
 
     normalized_series = MeterSeries(
@@ -347,12 +427,12 @@ def profile_meter_file(
     )
 
     return MeterProfile(
-        file_path=effective_display_path,
-        detected_columns=raw_table.detected_columns,
-        mapped_timestamp_column=mapping.timestamp_col,
-        mapped_value_column=mapping.value_col,
-        peak_kw_column=mapping.peak_kw_col,
-        peak_kva_column=mapping.peak_kva_col,
+        file_path=scrubbed_display_path,
+        detected_columns=scrubbed_detected_columns,
+        mapped_timestamp_column=scrubbed_ts_col,
+        mapped_value_column=scrubbed_val_col,
+        peak_kw_column=scrubbed_peak_kw_col,
+        peak_kva_column=scrubbed_peak_kva_col,
         detected_peak_kw=detected_peak_kw,
         detected_peak_kva=detected_peak_kva,
         meter_scope=meter_scope,
@@ -363,10 +443,11 @@ def profile_meter_file(
         total_intervals=quality.total_intervals,
         missing_interval_count=quality.missing_interval_count,
         outlier_timestamps=quality.outlier_timestamps,
-        zero_dropout_spans=quality.zero_dropout_spans,
-        sufficiency=quality.sufficiency,
+        zero_dropout_spans=scrubbed_zero_spans,
+        sufficiency=scrubbed_sufficiency,
         audit_trail=audit_trail,
         normalized_series=normalized_series,
+        pii_redaction=pii_summary,
     )
 
 
@@ -387,6 +468,8 @@ def clean_meter_file(
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
+    token_map_path: Path | None = None,
 ) -> MeterSeries:
     """Clean and normalize a raw meter file directly into a frozen MeterSeries."""
     profile = profile_meter_file(
@@ -405,6 +488,8 @@ def clean_meter_file(
         min_required_days=min_required_days,
         duplicate_conflict_policy=duplicate_conflict_policy,
         vlm_extractor=vlm_extractor,
+        pii_tokenizer=pii_tokenizer,
+        token_map_path=token_map_path,
     )
     assert profile.normalized_series is not None
     return profile.normalized_series
@@ -432,8 +517,15 @@ def profile_meter_file_tool(
     request: ProfileMeterFileInput,
     *,
     vlm_extractor: VlmPageExtractor | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
+    token_map_path: Path | None = None,
 ) -> ProfileMeterFileOutput:
     """Execute `profile_meter_file` conforming to the v2.1 MCP tool contract envelope."""
+    tokenizer = (
+        pii_tokenizer
+        if pii_tokenizer is not None
+        else load_or_create_tokenizer(token_map_path)
+    )
     try:
         if request.file_path is not None:
             profile = profile_meter_file(
@@ -446,6 +538,8 @@ def profile_meter_file_tool(
                 weather_series=request.weather_series,
                 companion_value_columns=request.companion_value_columns,
                 vlm_extractor=vlm_extractor,
+                pii_tokenizer=tokenizer,
+                token_map_path=token_map_path,
             )
         else:
             assert request.inline_content_base64 is not None
@@ -467,6 +561,8 @@ def profile_meter_file_tool(
                     companion_value_columns=request.companion_value_columns,
                     vlm_extractor=vlm_extractor,
                     display_file_path=safe_name,
+                    pii_tokenizer=tokenizer,
+                    token_map_path=token_map_path,
                 )
     except (
         SchemaMappingError,
@@ -474,16 +570,22 @@ def profile_meter_file_tool(
         UnsupportedUnitError,
         ValidationError,
     ) as exc:
+        msg = tokenizer.scrub_text(str(exc))
+        if request.file_path is not None:
+            msg = msg.replace(request.file_path, tokenizer.scrub_path(request.file_path))
         return ProfileMeterFileOutput(
             status=ToolStatus.VALIDATION_ERROR,
             profile=None,
-            error_message=str(exc),
+            error_message=msg,
         )
     except (FileLoadError, OSError) as exc:
+        msg = tokenizer.scrub_text(str(exc))
+        if request.file_path is not None:
+            msg = msg.replace(request.file_path, tokenizer.scrub_path(request.file_path))
         return ProfileMeterFileOutput(
             status=ToolStatus.ERROR,
             profile=None,
-            error_message=str(exc),
+            error_message=msg,
         )
 
     status = ToolStatus.OK if profile.sufficiency.passed else ToolStatus.INSUFFICIENT_DATA

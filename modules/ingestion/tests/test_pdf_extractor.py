@@ -94,11 +94,12 @@ def _build_hybrid_pdf(path: Path) -> Path:
 
 
 def test_redact_account_numbers() -> None:
-    redacted, count, masked = redact_account_numbers("Account Number: 1234-5678-9012 due soon")
+    redacted, count, token = redact_account_numbers("Account Number: 1234-5678-9012 due soon")
     assert count == 1
-    assert masked == "****9012"
+    assert token == "ACCT_001"
     assert "1234-5678" not in redacted
-    assert "****9012" in redacted
+    assert "9012" not in redacted
+    assert "ACCT_001" in redacted
 
 
 def test_born_digital_table_pdf_full_pipeline_and_redaction(tmp_path: Path) -> None:
@@ -124,13 +125,14 @@ def test_born_digital_table_pdf_full_pipeline_and_redaction(tmp_path: Path) -> N
     assert result.page_count == 1
     assert result.scanned_pages == ()
     assert result.needs_human_review is False
-    assert result.account_number_redacted == "****1234"
+    assert result.account_number_redacted == "ACCT_001"
     assert result.provider_name == "Empire State Electric Utility"
     assert len(result.rows) == 12
     assert result.rows[0].peak_kw == pytest.approx(18.5)
     assert result.rows[0].total_cost == pytest.approx(143.5)
     assert result.rows[0].page_number == 1
     assert "9988-7766" not in (result.rows[0].raw_excerpt or "")
+    assert "1234" not in (result.rows[0].raw_excerpt or "")
 
     profile = profile_meter_file(pdf_path)
     assert profile.granularity == Granularity.MONTHLY
@@ -191,7 +193,8 @@ def test_born_digital_text_summary_block_pdf(tmp_path: Path) -> None:
     res = extract_utility_bill_pdf(pdf_path)
     assert res.source_method == "pdfplumber"
     assert res.provider_name == "Metro Gas & Electric"
-    assert res.account_number_redacted == "****3322"
+    assert res.account_number_redacted == "ACCT_001"
+    assert "55443322" not in (res.rows[0].raw_excerpt or "")
     assert len(res.rows) == 1
     assert res.rows[0].usage_value == pytest.approx(1420.0)
     assert res.rows[0].unit == "kWh"

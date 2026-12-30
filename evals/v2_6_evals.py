@@ -92,6 +92,7 @@ _FORBIDDEN_MCPB_PREFIXES: Final[tuple[str, ...]] = (
     "docs/",
     "packages/",
 )
+_ALLOWED_MCPB_DOCS: Final[frozenset[str]] = frozenset({"docs/privacy_deployment_brief.md"})
 _FORBIDDEN_MCPB_EXACT: Final[frozenset[str]] = frozenset(
     {"apps/demo_ui", "docs", "packages", "prd.md", "AGENTS.md", "design.md", "DESIGN.md"}
 )
@@ -543,8 +544,11 @@ def evaluate_v2_6_mcpb_archive(
     forbidden_hits = [
         name
         for name in entries
-        if name in _FORBIDDEN_MCPB_EXACT
-        or any(name.startswith(prefix) for prefix in _FORBIDDEN_MCPB_PREFIXES)
+        if name not in _ALLOWED_MCPB_DOCS
+        and (
+            name in _FORBIDDEN_MCPB_EXACT
+            or any(name.startswith(prefix) for prefix in _FORBIDDEN_MCPB_PREFIXES)
+        )
     ]
     metrics["mcpb_forbidden_entries"] = len(forbidden_hits)
     if forbidden_hits:

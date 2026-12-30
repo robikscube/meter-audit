@@ -13,8 +13,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-SCHEMA_VERSION: Final[Literal["2.7.0"]] = "2.7.0"
-SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0", "2.2.0", "2.5.0", "2.6.0", "2.7.0"]
+SCHEMA_VERSION: Final[Literal["2.8.0"]] = "2.8.0"
+SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0", "2.2.0", "2.5.0", "2.6.0", "2.7.0", "2.8.0"]
 
 
 def _validate_finite_float(value: object) -> float:
@@ -141,6 +141,13 @@ DemandBillingUnit = Literal["kw", "kva"]
 ComparisonAlignmentMode = Literal["calendar_month_day", "elapsed_day"]
 AuditBundleFormat = Literal["zip", "directory"]
 AuditBundleLayout = Literal["v2_1_flat", "v2_5_structured"]
+WeatherSourceTier = Literal[
+    "ground_station",
+    "ground_station_gap_filled",
+    "satellite_fallback",
+    "tmy_local",
+    "tmy_satellite",
+]
 ProgramProfileId = Literal[
     "ashrae_14_2023",
     "ieso_epp_v1_2_2",

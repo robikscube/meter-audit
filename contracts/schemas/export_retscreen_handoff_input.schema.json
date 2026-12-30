@@ -481,7 +481,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -489,7 +489,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -629,7 +630,7 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -637,7 +638,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -787,7 +789,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -795,7 +797,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -872,7 +875,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -880,7 +883,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1494,8 +1498,19 @@
           "default": null,
           "title": "Peak Kw Column"
         },
+        "pii_redaction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiiRedactionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1503,7 +1518,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1603,7 +1619,7 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1611,7 +1627,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1705,6 +1722,46 @@
         "avoided_kwh"
       ],
       "title": "MonthlyComparisonRow",
+      "type": "object"
+    },
+    "PiiRedactionSummary": {
+      "additionalProperties": false,
+      "description": "Non-sensitive metadata summarizing deterministic local PII tokenization.",
+      "properties": {
+        "redaction_applied": {
+          "default": false,
+          "title": "Redaction Applied",
+          "type": "boolean"
+        },
+        "token_counts": {
+          "additionalProperties": {
+            "ge": 0,
+            "type": "integer"
+          },
+          "title": "Token Counts",
+          "type": "object"
+        },
+        "token_map_rel_path": {
+          "anyOf": [
+            {
+              "const": "logs/pii_token_map.json",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Map Rel Path"
+        },
+        "total_redactions": {
+          "default": 0,
+          "ge": 0,
+          "title": "Total Redactions",
+          "type": "integer"
+        }
+      },
+      "title": "PiiRedactionSummary",
       "type": "object"
     },
     "ProgramComplianceVerdict": {
@@ -2035,7 +2092,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2043,7 +2100,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2225,7 +2283,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2233,7 +2291,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"

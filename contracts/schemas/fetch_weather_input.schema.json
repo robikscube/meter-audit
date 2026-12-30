@@ -81,6 +81,26 @@
     "location": {
       "$ref": "#/$defs/LocationQuery"
     },
+    "program_profile": {
+      "anyOf": [
+        {
+          "enum": [
+            "ashrae_14_2023",
+            "ieso_epp_v1_2_2",
+            "ieso_xlerate_v3_2",
+            "ens_p4p",
+            "hq_sge_sem",
+            "cpuc_nmec_v2_1"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Program Profile"
+    },
     "start_date": {
       "format": "date",
       "title": "Start Date",

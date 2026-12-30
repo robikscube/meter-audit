@@ -23,6 +23,7 @@ from contracts.base import (
     StrictDate,
     StrictNonEmptyStr,
     TemperatureC,
+    WeatherSourceTier,
     validate_strictly_increasing_timestamps,
 )
 
@@ -53,16 +54,21 @@ class WeatherStationMetadata(ContractModel):
         "nasa_power",
         "eeweather_noaa",
         "noaa_ncei",
+        "noaa_ghcnh",
         "eccc_geomet",
         "meteostat",
         "pvgis_tmy",
         "tmy3_local",
     ]
     station_id: StrictNonEmptyStr
+    station_name: StrictNonEmptyStr | None = None
     latitude: LatitudeFloat
     longitude: LongitudeFloat
     elevation_m: FiniteFloat | None = None
     distance_km: NonNegativeFloat | None = None
+    source_tier: WeatherSourceTier | None = None
+    backup_station_ids: tuple[StrictNonEmptyStr, ...] = ()
+    compliance_warning: StrictNonEmptyStr | None = None
     attribution: StrictNonEmptyStr
     fallback_reason: StrictNonEmptyStr | None = None
 
@@ -93,6 +99,15 @@ class WeatherSeries(ContractModel):
     missing_temperature_count: NonNegativeInt
     missing_temperature_pct: PercentageFloat
     is_tmy: StrictBool = False
+    station_id: StrictNonEmptyStr | None = None
+    station_name: StrictNonEmptyStr | None = None
+    latitude: LatitudeFloat | None = None
+    longitude: LongitudeFloat | None = None
+    distance_km: NonNegativeFloat | None = None
+    coverage_pct: PercentageFloat | None = None
+    source_tier: WeatherSourceTier | None = None
+    backup_station_ids: tuple[StrictNonEmptyStr, ...] = ()
+    compliance_warning: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
     def _validate_series(self) -> WeatherSeries:
@@ -113,6 +128,71 @@ class WeatherSeries(ContractModel):
             raise ValueError(
                 f"missing_temperature_pct ({self.missing_temperature_pct}) does not match "
                 f"computed missing percentage ({expected_pct:.4f})."
+            )
+        if self.coverage_pct is not None:
+            expected_coverage = 100.0 - self.missing_temperature_pct
+            if abs(self.coverage_pct - expected_coverage) > 1e-2:
+                raise ValueError(
+                    f"coverage_pct ({self.coverage_pct}) does not match "
+                    f"100 - missing_temperature_pct ({expected_coverage:.4f})."
+                )
+        if self.station_id is not None and self.station_id != self.station.station_id:
+            raise ValueError(
+                f"station_id ({self.station_id}) must match "
+                f"station.station_id ({self.station.station_id})."
+            )
+        if (
+            self.station_name is not None
+            and self.station.station_name is not None
+            and self.station_name != self.station.station_name
+        ):
+            raise ValueError(
+                f"station_name ({self.station_name}) must match "
+                f"station.station_name ({self.station.station_name})."
+            )
+        if self.latitude is not None and abs(self.latitude - self.station.latitude) > 1e-6:
+            raise ValueError(
+                f"latitude ({self.latitude}) must match station.latitude ({self.station.latitude})."
+            )
+        if self.longitude is not None and abs(self.longitude - self.station.longitude) > 1e-6:
+            raise ValueError(
+                f"longitude ({self.longitude}) must match "
+                f"station.longitude ({self.station.longitude})."
+            )
+        if (
+            self.distance_km is not None
+            and self.station.distance_km is not None
+            and abs(self.distance_km - self.station.distance_km) > 1e-3
+        ):
+            raise ValueError(
+                f"distance_km ({self.distance_km}) must match "
+                f"station.distance_km ({self.station.distance_km})."
+            )
+        if (
+            self.source_tier is not None
+            and self.station.source_tier is not None
+            and self.source_tier != self.station.source_tier
+        ):
+            raise ValueError(
+                f"source_tier ({self.source_tier}) must match "
+                f"station.source_tier ({self.station.source_tier})."
+            )
+        if (
+            self.backup_station_ids
+            and self.station.backup_station_ids
+            and self.backup_station_ids != self.station.backup_station_ids
+        ):
+            raise ValueError(
+                f"backup_station_ids ({self.backup_station_ids}) must match "
+                f"station.backup_station_ids ({self.station.backup_station_ids})."
+            )
+        if (
+            self.compliance_warning is not None
+            and self.station.compliance_warning is not None
+            and self.compliance_warning != self.station.compliance_warning
+        ):
+            raise ValueError(
+                "compliance_warning must match station.compliance_warning when both are provided."
             )
         return self
 

@@ -240,7 +240,26 @@ def _opendsm_daily_counterfactual_parity(
         if pred_val is not None and pd.notna(pred_val):
             ref_map[pd.Timestamp(ts).date()] = float(pred_val)
 
-    post_pts = [pt for pt in energy_vs_temp_points if pt.period == "post"]
+    from contracts import FitBaselineInput, ModelType
+    from modules.mv_engine import fit_baseline, predict_counterfactual_points
+
+    binned_post_pts = [pt for pt in energy_vs_temp_points if pt.period == "post"]
+    if not binned_post_pts:
+        raise RuntimeError("Eval 9 expected non-empty post energy_vs_temp_points.")
+    fit_out = fit_baseline(
+        FitBaselineInput(
+            meter_series=pre_meter,
+            weather_series=pre_weather,
+            baseline_start=pre_weather.start_date,
+            baseline_end=pre_weather.end_date,
+            model_type=ModelType.CALTRACK_DAILY,
+        )
+    )
+    if fit_out.baseline_model is None:
+        raise RuntimeError(
+            f"mv_engine fit_baseline failed in Eval 9 parity: {fit_out.error_message}"
+        )
+    post_pts = list(predict_counterfactual_points(fit_out.baseline_model, post_meter, post_weather))
     max_delta = 0.0
     compared = 0
     for pt in post_pts:

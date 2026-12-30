@@ -49,7 +49,7 @@ def test_live_noaa_ncei_syracuse_cascade_smoke(tmp_path: Path) -> None:
     out = fetch_weather_with_cascade(req, config=WeatherClientConfig(cache_dir=tmp_path))
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
-    assert out.weather_series.station.provider in {"noaa_ncei", "nasa_power"}
+    assert out.weather_series.station.provider in {"noaa_ghcnh", "noaa_ncei", "nasa_power"}
     assert len(out.weather_series.points) == 5
 
 
@@ -64,7 +64,12 @@ def test_live_eccc_geomet_ottawa_cascade_smoke(tmp_path: Path) -> None:
     out = fetch_weather_with_cascade(req, config=WeatherClientConfig(cache_dir=tmp_path))
     assert out.status == ToolStatus.OK
     assert out.weather_series is not None
-    assert out.weather_series.station.provider in {"eccc_geomet", "noaa_ncei", "nasa_power"}
+    assert out.weather_series.station.provider in {
+        "eccc_geomet",
+        "noaa_ghcnh",
+        "noaa_ncei",
+        "nasa_power",
+    }
     assert len(out.weather_series.points) == 5
 
 

@@ -12,7 +12,7 @@ from contracts.mcp_app import (
     NOT_AUDIT_READY_BANNER,
 )
 
-MAX_INITIAL_PAYLOAD_BYTES: Final[int] = 1_048_576  # strictly < 1 MiB
+MAX_INITIAL_PAYLOAD_BYTES: Final[int] = 98_000  # strictly < 102,400 B (100 KiB)
 
 DEFAULT_IFRAME_CSP: Final[dict[str, list[str]]] = {
     "connectDomains": [],
@@ -28,7 +28,6 @@ ALLOWED_BRIDGE_METHODS: Final[tuple[str, ...]] = (
     "ui/request-display-mode",
     "ui/update-model-context",
     "ui/message",
-    "ui/download-file",
     "tools/call",
 )
 
@@ -37,6 +36,7 @@ ALLOWED_APP_ONLY_TOOLS: Final[tuple[str, ...]] = (
     "save_pre_audit_flag",
     "list_pre_audit_flags",
     "delete_pre_audit_flag",
+    "export_review_artifact",
 )
 
 REQUIRED_DOMAIN_TOKENS: Final[tuple[str, ...]] = (
@@ -213,6 +213,11 @@ def verify_html_csp_and_design_invariants(html: str) -> list[str]:
         violations.append(f"Missing fail-closed banner text: '{NOT_AUDIT_READY_BANNER}'.")
 
     # SEP-1865 bridge methods & app-only tool names.
+    if "ui/download-file" in template_only:
+        violations.append(
+            "Forbidden iframe download method 'ui/download-file' detected; "
+            "use app-only 'export_review_artifact' writing to workspace_dir/exports/."
+        )
     for method in ALLOWED_BRIDGE_METHODS:
         if method not in template_only:
             violations.append(f"Missing SEP-1865 bridge method: '{method}'.")

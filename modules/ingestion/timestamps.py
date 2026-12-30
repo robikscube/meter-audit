@@ -93,8 +93,10 @@ def _detect_slash_dayfirst(
     if not matched_any:
         return False
     if first_gt_12 and second_gt_12:
+        tokenizer = audit.pii_tokenizer
+        safe_field = tokenizer.scrub_text(field_name) if tokenizer is not None else field_name
         raise TimestampNormalizationError(
-            f"Column '{field_name}' mixes DD/MM and MM/DD date formats. "
+            f"Column '{safe_field}' mixes DD/MM and MM/DD date formats. "
             "Pass column_hints={'date_format': '...'} or standard ISO-8601 dates."
         )
     if first_gt_12:

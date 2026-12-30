@@ -48,7 +48,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_2_and_backward_compatibility() -> None:
-    assert SCHEMA_VERSION == "2.7.0"
+    assert SCHEMA_VERSION == "2.8.0"
 
     for legacy_version in ("1.0.0", "2.0.0", "2.1.0"):
         raw_meter = json.loads(make_meter_series().model_dump_json())

@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import PdfExtractionError
+from modules.ingestion.pii_scrubber import PiiTokenizer
 from modules.ingestion.schema_mapper import extract_unit_from_header
 
 DEFAULT_RENDER_DPI = 200
@@ -30,8 +31,14 @@ _MIN_TEXT_CHARS_PER_PAGE = 25
 _MAX_EXCERPT_LEN = 180
 
 _ACCOUNT_LABEL_RE = re.compile(
-    r"(?i)\b(account\s*(?:#|no\.?|number)?\s*[:#\-]?\s*)([A-Za-z0-9][A-Za-z0-9\-]{3,23})\b"
+    r"(?i)(?<![A-Za-z0-9])"
+    r"((?:num[ée]ro\s+de\s+compte|no\.?\s*de\s+compte|n[°º]\s*de\s+compte|"
+    r"account\s*(?:#|no\.?|number)?|acct\.?\s*(?:#|no\.?|number)?|compte\s*(?:#|no\.?)?)"
+    r"\s*[:#\-]?\s*)"
+    r"([A-Za-z0-9][A-Za-z0-9\-]{3,23})"
+    r"(?![A-Za-z0-9])"
 )
+_OWN_TOKEN_RE = re.compile(r"^(?:CUST|ACCT|METER|ADDR|EMAIL|PHONE)_\d{3,}$")
 _PROVIDER_LABEL_RE = re.compile(
     r"(?im)^\s*(?:utility|provider|supplier|billed\s+by)\s*[:\-]\s*([^\r\n]{2,80})$"
 )
@@ -161,27 +168,34 @@ class VlmPageExtractor(Protocol):
     ) -> Sequence[ExtractedBillRow | Mapping[str, Any]]: ...
 
 
-def _mask_account_token(raw_account: str) -> str:
-    alnum = re.sub(r"[^A-Za-z0-9]", "", raw_account)
-    if len(alnum) <= 4:
-        return "****"
-    return f"****{alnum[-4:]}"
+def redact_account_numbers(
+    text: str,
+    *,
+    tokenizer: PiiTokenizer | None = None,
+) -> tuple[str, int, str | None]:
+    """Tokenize account numbers deterministically, returning `(redacted_text, count, last_token)`.
 
-
-def redact_account_numbers(text: str) -> tuple[str, int, str | None]:
-    """Redact account numbers in text, returning `(redacted_text, count, last_masked_id)`."""
+    Replaces legacy partial ``****1234`` masking with full opaque tokens (e.g. ``ACCT_001``)
+    via :class:`PiiTokenizer`.
+    """
+    active_tokenizer = tokenizer if tokenizer is not None else PiiTokenizer()
     count = 0
-    last_masked: str | None = None
+    last_token: str | None = None
 
     def _replace(match: re.Match[str]) -> str:
-        nonlocal count, last_masked
+        nonlocal count, last_token
+        raw_acct = match.group(2)
+        if _OWN_TOKEN_RE.match(raw_acct):
+            return match.group(0)
+        if sum(1 for ch in raw_acct if ch.isdigit()) < 3:
+            return match.group(0)
         count += 1
-        masked = _mask_account_token(match.group(2))
-        last_masked = masked
-        return f"{match.group(1)}{masked}"
+        token = active_tokenizer.tokenize(raw_acct, "account_number")
+        last_token = token
+        return f"{match.group(1)}{token}"
 
     redacted = _ACCOUNT_LABEL_RE.sub(_replace, text)
-    return redacted, count, last_masked
+    return redacted, count, last_token
 
 
 def _truncate_excerpt(text: str) -> str:
@@ -284,6 +298,7 @@ def _extract_rows_from_tables(
     page_number: int,
     provider_name: str | None,
     account_redacted: str | None,
+    tokenizer: PiiTokenizer,
 ) -> list[ExtractedBillRow]:
     extracted: list[ExtractedBillRow] = []
 
@@ -380,7 +395,11 @@ def _extract_rows_from_tables(
                 if "total_cost" in col_map and col_map["total_cost"] < len(cells)
                 else None
             )
-            excerpt, _, _ = redact_account_numbers(" | ".join(c for c in cells if c))
+            excerpt, _, _ = redact_account_numbers(
+                " | ".join(c for c in cells if c),
+                tokenizer=tokenizer,
+            )
+            excerpt = tokenizer.scrub_text(excerpt)
 
             extracted.append(
                 ExtractedBillRow(
@@ -543,6 +562,7 @@ def _coerce_vlm_row(
     page_number: int,
     fallback_provider: str | None,
     fallback_account_redacted: str | None,
+    tokenizer: PiiTokenizer,
 ) -> tuple[ExtractedBillRow, int]:
     """Validate and sanitize a single VLM-returned bill row."""
     if isinstance(item, ExtractedBillRow):
@@ -559,15 +579,22 @@ def _coerce_vlm_row(
 
     redaction_count = 0
     account_redacted = base.account_number_redacted or fallback_account_redacted
-    if base.account_number_redacted is not None and not base.account_number_redacted.startswith(
-        "*"
+    if base.account_number_redacted is not None and not _OWN_TOKEN_RE.match(
+        base.account_number_redacted
     ):
-        account_redacted = _mask_account_token(base.account_number_redacted)
+        account_redacted = tokenizer.tokenize(base.account_number_redacted, "account_number")
         redaction_count += 1
+
+    redacted_provider = base.provider_name or fallback_provider
+    if redacted_provider is not None:
+        redacted_provider = tokenizer.scrub_text(redacted_provider)
 
     redacted_excerpt = base.raw_excerpt
     if redacted_excerpt is not None:
-        redacted_excerpt, excerpt_hits, _ = redact_account_numbers(redacted_excerpt)
+        redacted_excerpt, excerpt_hits, _ = redact_account_numbers(
+            redacted_excerpt, tokenizer=tokenizer
+        )
+        redacted_excerpt = tokenizer.scrub_text(redacted_excerpt)
         redaction_count += excerpt_hits
         redacted_excerpt = _truncate_excerpt(redacted_excerpt)
 
@@ -575,7 +602,7 @@ def _coerce_vlm_row(
         update={
             "source_method": "multimodal_vlm",
             "page_number": page_number,
-            "provider_name": base.provider_name or fallback_provider,
+            "provider_name": redacted_provider,
             "account_number_redacted": account_redacted,
             "raw_excerpt": redacted_excerpt,
             "needs_human_review": True,
@@ -590,19 +617,27 @@ def extract_utility_bill_pdf(
     vlm_extractor: VlmPageExtractor | None = None,
     render_dpi: int = DEFAULT_RENDER_DPI,
     audit: AuditTrailBuilder | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
 ) -> PdfExtractionResult:
     """Extract structured utility bill rows from a born-digital or scanned PDF."""
+    tokenizer = (
+        pii_tokenizer
+        or (audit.pii_tokenizer if audit is not None else None)
+        or PiiTokenizer()
+    )
     path = Path(file_path)
+    safe_name = tokenizer.scrub_path(path)
     if not path.exists():
-        raise PdfExtractionError(f"PDF file not found: {path}", needs_human_review=False)
+        raise PdfExtractionError(f"PDF file not found: {safe_name}", needs_human_review=False)
 
-    local_audit = audit if audit is not None else AuditTrailBuilder()
+    local_audit = audit if audit is not None else AuditTrailBuilder(pii_tokenizer=tokenizer)
 
     try:
         pdf = pdfplumber.open(path)
     except Exception as exc:
         raise PdfExtractionError(
-            f"Failed to open PDF utility bill '{path.name}' (needs_human_review=True): {exc}",
+            f"Failed to open PDF utility bill '{safe_name}' (needs_human_review=True): "
+            f"{tokenizer.scrub_text(str(exc))}",
             needs_human_review=True,
         ) from exc
 
@@ -617,7 +652,7 @@ def extract_utility_bill_pdf(
         page_count = len(pdf.pages)
         if page_count == 0:
             raise PdfExtractionError(
-                f"PDF utility bill '{path.name}' contains zero pages (needs_human_review=True).",
+                f"PDF utility bill '{safe_name}' contains zero pages (needs_human_review=True).",
                 needs_human_review=True,
             )
 
@@ -628,12 +663,17 @@ def extract_utility_bill_pdf(
                 scanned_pages.append(idx)
                 continue
 
-            redacted_text, hits, masked_acct = redact_account_numbers(raw_text)
+            redacted_text, hits, acct_token = redact_account_numbers(
+                raw_text, tokenizer=tokenizer
+            )
+            redacted_text = tokenizer.scrub_text(redacted_text)
             total_redactions += hits
-            if masked_acct is not None and account_redacted is None:
-                account_redacted = masked_acct
+            if acct_token is not None and account_redacted is None:
+                account_redacted = acct_token
             if provider_name is None:
-                provider_name = _detect_provider(redacted_text)
+                detected_prov = _detect_provider(redacted_text)
+                if detected_prov is not None:
+                    provider_name = tokenizer.scrub_text(detected_prov)
 
             tables = page.extract_tables() or []
             page_rows = _extract_rows_from_tables(
@@ -641,6 +681,7 @@ def extract_utility_bill_pdf(
                 page_number=idx,
                 provider_name=provider_name,
                 account_redacted=account_redacted,
+                tokenizer=tokenizer,
             )
             if not page_rows:
                 page_rows = _extract_rows_from_text(
@@ -656,10 +697,10 @@ def extract_utility_bill_pdf(
     local_audit.record(
         "pdf_text_extraction",
         (
-            f"Stage 1 pdfplumber inspected {page_count} page(s) in '{path.name}': "
+            f"Stage 1 pdfplumber inspected {page_count} page(s) in '{safe_name}': "
             f"extracted {len(stage1_rows)} row(s); sparse/scanned pages={scanned_pages or 'none'}."
         ),
-        source_field=path.name,
+        source_field=safe_name,
         target_field="pdfplumber",
         affected_rows=len(stage1_rows),
     )
@@ -668,8 +709,8 @@ def extract_utility_bill_pdf(
         local_audit.record(
             "account_redaction",
             (
-                f"Redacted {total_redactions} account-number occurrence(s) "
-                f"(masked format: {account_redacted or '****'})."
+                f"Tokenized {total_redactions} account-number occurrence(s) "
+                f"(token format: {account_redacted or 'ACCT_001'})."
             ),
             source_field="account_number",
             target_field="account_number_redacted",
@@ -689,7 +730,7 @@ def extract_utility_bill_pdf(
     if target_vlm_pages:
         if vlm_extractor is None:
             raise PdfExtractionError(
-                f"needs_human_review=True: PDF '{path.name}' requires OCR/VLM extraction for "
+                f"needs_human_review=True: PDF '{safe_name}' requires OCR/VLM extraction for "
                 f"page(s) {target_vlm_pages} (scanned or unstructured layout), and no multimodal "
                 "VLM extractor is configured. Provide a VLM callable or upload CSV/Excel data.",
                 needs_human_review=True,
@@ -703,7 +744,7 @@ def extract_utility_bill_pdf(
                 f"Rendered {len(rendered_images)} page(s) {target_vlm_pages} via pypdfium2 "
                 f"at {render_dpi} DPI for Stage 2 multimodal VLM fallback."
             ),
-            source_field=path.name,
+            source_field=safe_name,
             target_field="pypdfium2",
             affected_rows=len(rendered_images),
         )
@@ -714,7 +755,7 @@ def extract_utility_bill_pdf(
                 rendered_images[page_num],
                 page_num,
                 (
-                    f"file={path.name}; page={page_num}/{page_count}; "
+                    f"file={safe_name}; page={page_num}/{page_count}; "
                     f"provider={provider_name or 'unknown'}"
                 ),
             )
@@ -725,6 +766,7 @@ def extract_utility_bill_pdf(
                     page_number=page_num,
                     fallback_provider=provider_name,
                     fallback_account_redacted=account_redacted,
+                    tokenizer=tokenizer,
                 )
                 vlm_redactions += r_hits
                 page_vlm_rows.append(coerced)
@@ -748,7 +790,7 @@ def extract_utility_bill_pdf(
         if vlm_redactions > 0:
             local_audit.record(
                 "account_redaction",
-                f"Redacted {vlm_redactions} account-number value(s) from VLM output.",
+                f"Tokenized {vlm_redactions} account-number value(s) from VLM output.",
                 source_field="account_number",
                 target_field="account_number_redacted",
                 affected_rows=vlm_redactions,
@@ -758,7 +800,7 @@ def extract_utility_bill_pdf(
     if not all_rows:
         raise PdfExtractionError(
             f"needs_human_review=True: No structured utility bill rows could be extracted "
-            f"from '{path.name}'.",
+            f"from '{safe_name}'.",
             needs_human_review=True,
             scanned_pages=tuple(target_vlm_pages),
         )
@@ -790,7 +832,7 @@ def extract_utility_bill_pdf(
         method = "pdfplumber"
 
     return PdfExtractionResult(
-        file_path=str(path),
+        file_path=safe_name,
         page_count=page_count,
         source_method=method,
         rows=tuple(all_rows_sorted),

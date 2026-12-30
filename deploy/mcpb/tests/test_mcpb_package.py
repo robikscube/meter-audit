@@ -1,4 +1,4 @@
-"""Unit and negative tests for meter-audit's MCPB v0.4 (2.7.0) manifest and archive builder."""
+"""Unit and negative tests for meter-audit's MCPB v0.4 (2.8.0) manifest and archive builder."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from deploy.mcpb import (
     validate_mcpb_archive,
     validate_mcpb_manifest,
 )
-from deploy.mcpb.build_mcpb import EXPECTED_TOOL_NAMES
+from deploy.mcpb.build_mcpb import EXPECTED_TOOL_NAMES, PRIVACY_BRIEF_ARCNAME
 from deploy.mcpb.build_mcpb import main as cli_main
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -72,6 +72,9 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
     (repo / "apps" / "demo_ui").mkdir(parents=True)
     (repo / "packages" / "mcp-app-ui" / "src").mkdir(parents=True)
     (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "privacy_deployment_brief.md").write_text(
+        "# Privacy Deployment Brief\n", encoding="utf-8"
+    )
     (repo / "evals").mkdir(parents=True)
     (repo / ".git").mkdir(parents=True)
 
@@ -104,12 +107,12 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_manifest_is_valid_mcpb_v04_with_19_tools() -> None:
+def test_manifest_is_valid_mcpb_v04_with_20_tools() -> None:
     manifest = validate_mcpb_manifest(MANIFEST_PATH)
 
     assert manifest["manifest_version"] == "0.4"
     assert manifest["name"] == "meter-audit"
-    assert manifest["version"] == "2.7.0"
+    assert manifest["version"] == "2.8.0"
     assert manifest["server"]["type"] == "uv"
     assert manifest["server"]["entry_point"] == "modules/mcp_server/__main__.py"
     assert manifest["server"]["mcp_config"]["command"] == "uv"
@@ -124,7 +127,7 @@ def test_manifest_is_valid_mcpb_v04_with_19_tools() -> None:
     assert manifest["compatibility"]["runtimes"]["python"] == ">=3.11,<3.14"
 
     tools_by_name = {t["name"]: t["description"] for t in manifest["tools"]}
-    assert len(tools_by_name) == 20
+    assert len(tools_by_name) == 21
     assert set(tools_by_name) == EXPECTED_TOOL_NAMES
     assert "export_audit_bundle" in tools_by_name
     assert "verify_audit_bundle" in tools_by_name
@@ -134,6 +137,7 @@ def test_manifest_is_valid_mcpb_v04_with_19_tools() -> None:
         "save_pre_audit_flag",
         "list_pre_audit_flags",
         "delete_pre_audit_flag",
+        "export_review_artifact",
     ):
         assert app_tool in tools_by_name
         assert "app" in tools_by_name[app_tool].lower()
@@ -147,8 +151,8 @@ def test_build_excludes_forbidden_files_from_synthetic_repo(tmp_path: Path) -> N
 
     assert _sha256(built_a) == _sha256(built_b)
     summary = validate_mcpb_archive(built_a)
-    assert summary["version"] == "2.7.0"
-    assert summary["tool_count"] == 20
+    assert summary["version"] == "2.8.0"
+    assert summary["tool_count"] == 21
 
     with zipfile.ZipFile(built_a, "r") as zf:
         infos = zf.infolist()
@@ -161,6 +165,7 @@ def test_build_excludes_forbidden_files_from_synthetic_repo(tmp_path: Path) -> N
 
     assert set(names) == {
         CONTRACTOR_HARNESS_ARCNAME,
+        PRIVACY_BRIEF_ARCNAME,
         "contracts/__init__.py",
         "manifest.json",
         "modules/mcp_app/__init__.py",
@@ -169,6 +174,7 @@ def test_build_excludes_forbidden_files_from_synthetic_repo(tmp_path: Path) -> N
         "pyproject.toml",
         "uv.lock",
     }
+    assert "docs/progress.md" not in names
     assert "apps/demo_ui/web.py" not in names
     assert "packages/mcp-app-ui/src/index.ts" not in names
     assert "AGENTS.md" not in names
@@ -189,9 +195,9 @@ def test_build_mcpb_archive_is_deterministic_and_valid(tmp_path: Path) -> None:
     summary = validate_mcpb_archive(archive_a)
     assert summary["sha256"] == sha_a
     assert summary["manifest_version"] == "0.4"
-    assert summary["version"] == "2.7.0"
+    assert summary["version"] == "2.8.0"
     assert summary["server_type"] == "uv"
-    assert summary["tool_count"] == 20
+    assert summary["tool_count"] == 21
     assert summary["workspace_dir_required"] is True
 
     with zipfile.ZipFile(archive_a, "r") as zf:
@@ -206,6 +212,7 @@ def test_build_mcpb_archive_is_deterministic_and_valid(tmp_path: Path) -> None:
         assert "modules/mcp_app/__init__.py" in names
         assert "contracts/__init__.py" in names
         assert CONTRACTOR_HARNESS_ARCNAME in names
+        assert PRIVACY_BRIEF_ARCNAME in names
 
         for info in infos:
             assert info.date_time == (2020, 1, 1, 0, 0, 0)
@@ -215,7 +222,8 @@ def test_build_mcpb_archive_is_deterministic_and_valid(tmp_path: Path) -> None:
         for name in names:
             assert not name.startswith("apps/demo_ui/")
             assert not name.startswith("packages/")
-            assert not name.startswith("docs/")
+            if name.startswith("docs/"):
+                assert name == PRIVACY_BRIEF_ARCNAME
             assert not name.startswith("evals/")
             assert not name.startswith(".git/")
             assert not name.startswith(".venv/")
@@ -341,12 +349,22 @@ def test_negative_zip_slip_entries_rejected(tmp_path: Path, bad_entry: str) -> N
         validate_mcpb_archive(tampered)
 
 
+def test_negative_injected_other_doc_in_archive(tmp_path: Path) -> None:
+    repo = _build_synthetic_repo(tmp_path)
+    valid_zip = build_mcpb_archive(tmp_path / "valid.mcpb", repo_root=repo)
+    tampered = _append_zip_entry(
+        valid_zip, tmp_path / "docs_leak.mcpb", "docs/progress.md", b"# leak"
+    )
+    with pytest.raises(ValueError, match="Excluded path"):
+        validate_mcpb_archive(tampered)
+
+
 def test_cli_validate_and_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli_main(["--validate-only"]) == 0
     manifest_out = json.loads(capsys.readouterr().out)
     assert manifest_out["manifest_version"] == "0.4"
-    assert manifest_out["version"] == "2.7.0"
-    assert manifest_out["tool_count"] == 20
+    assert manifest_out["version"] == "2.8.0"
+    assert manifest_out["tool_count"] == 21
 
     repo = _build_synthetic_repo(tmp_path)
     target = tmp_path / "cli.mcpb"

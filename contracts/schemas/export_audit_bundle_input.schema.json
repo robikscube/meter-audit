@@ -153,7 +153,7 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -161,7 +161,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -251,7 +252,7 @@
           "type": "object"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -259,7 +260,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -823,7 +825,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -831,7 +833,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1035,7 +1038,7 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1043,7 +1046,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1253,7 +1257,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1261,7 +1265,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1338,7 +1343,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1346,7 +1351,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1960,8 +1966,19 @@
           "default": null,
           "title": "Peak Kw Column"
         },
+        "pii_redaction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiiRedactionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1969,7 +1986,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2069,7 +2087,7 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2077,7 +2095,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2319,7 +2338,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2327,7 +2346,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2459,6 +2479,46 @@
         "coverage_pct"
       ],
       "title": "PeriodWeatherSummary",
+      "type": "object"
+    },
+    "PiiRedactionSummary": {
+      "additionalProperties": false,
+      "description": "Non-sensitive metadata summarizing deterministic local PII tokenization.",
+      "properties": {
+        "redaction_applied": {
+          "default": false,
+          "title": "Redaction Applied",
+          "type": "boolean"
+        },
+        "token_counts": {
+          "additionalProperties": {
+            "ge": 0,
+            "type": "integer"
+          },
+          "title": "Token Counts",
+          "type": "object"
+        },
+        "token_map_rel_path": {
+          "anyOf": [
+            {
+              "const": "logs/pii_token_map.json",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Map Rel Path"
+        },
+        "total_redactions": {
+          "default": 0,
+          "ge": 0,
+          "title": "Total Redactions",
+          "type": "integer"
+        }
+      },
+      "title": "PiiRedactionSummary",
       "type": "object"
     },
     "ProgramComplianceVerdict": {
@@ -2789,7 +2849,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2797,7 +2857,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2979,7 +3040,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2987,7 +3048,8 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -3213,6 +3275,55 @@
       "additionalProperties": false,
       "description": "Aligned historical outdoor air temperature series in degrees Celsius.",
       "properties": {
+        "backup_station_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Backup Station Ids",
+          "type": "array"
+        },
+        "compliance_warning": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compliance Warning"
+        },
+        "coverage_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 100.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Pct"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
         "end_date": {
           "format": "date",
           "title": "End Date",
@@ -3239,6 +3350,34 @@
           "title": "Is Tmy",
           "type": "boolean"
         },
+        "latitude": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 90.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latitude"
+        },
+        "longitude": {
+          "anyOf": [
+            {
+              "ge": -180.0,
+              "le": 180.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Longitude"
+        },
         "missing_temperature_count": {
           "ge": 0,
           "title": "Missing Temperature Count",
@@ -3259,7 +3398,7 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.7.0",
+          "default": "2.8.0",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -3267,10 +3406,30 @@
             "2.2.0",
             "2.5.0",
             "2.6.0",
-            "2.7.0"
+            "2.7.0",
+            "2.8.0"
           ],
           "title": "Schema Version",
           "type": "string"
+        },
+        "source_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "ground_station",
+                "ground_station_gap_filled",
+                "satellite_fallback",
+                "tmy_local",
+                "tmy_satellite"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tier"
         },
         "start_date": {
           "format": "date",
@@ -3279,6 +3438,32 @@
         },
         "station": {
           "$ref": "#/$defs/WeatherStationMetadata"
+        },
+        "station_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Id"
+        },
+        "station_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Name"
         },
         "timezone": {
           "default": "UTC",
@@ -3319,6 +3504,28 @@
           "minLength": 1,
           "title": "Attribution",
           "type": "string"
+        },
+        "backup_station_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Backup Station Ids",
+          "type": "array"
+        },
+        "compliance_warning": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compliance Warning"
         },
         "distance_km": {
           "anyOf": [
@@ -3375,6 +3582,7 @@
             "nasa_power",
             "eeweather_noaa",
             "noaa_ncei",
+            "noaa_ghcnh",
             "eccc_geomet",
             "meteostat",
             "pvgis_tmy",
@@ -3383,10 +3591,42 @@
           "title": "Provider",
           "type": "string"
         },
+        "source_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "ground_station",
+                "ground_station_gap_filled",
+                "satellite_fallback",
+                "tmy_local",
+                "tmy_satellite"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tier"
+        },
         "station_id": {
           "minLength": 1,
           "title": "Station Id",
           "type": "string"
+        },
+        "station_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Name"
         }
       },
       "required": [

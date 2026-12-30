@@ -28,6 +28,7 @@ from modules.ingestion.pdf_extractor import (
     extract_utility_bill_pdf,
     pdf_result_to_dataframe,
 )
+from modules.ingestion.pii_scrubber import PiiTokenizer
 
 _CSV_EXTENSIONS = {".csv", ".tsv", ".txt"}
 _OPENPYXL_EXTENSIONS = {".xlsx", ".xlsm"}
@@ -408,6 +409,18 @@ def _normalize_european_decimals(
     return result
 
 
+def _scrub_path(path: Path, tokenizer: PiiTokenizer | None) -> str:
+    if tokenizer is None:
+        return path.name
+    return tokenizer.scrub_path(path)
+
+
+def _scrub_text(text: str, tokenizer: PiiTokenizer | None) -> str:
+    if tokenizer is None:
+        return text
+    return tokenizer.scrub_text(text)
+
+
 def _build_raw_table(
     rows: list[list[Any]],
     *,
@@ -418,8 +431,10 @@ def _build_raw_table(
     excel_epoch: str | None,
     audit: AuditTrailBuilder,
 ) -> RawTable:
+    tokenizer = audit.pii_tokenizer
+    display_ref = _scrub_path(Path(file_path), tokenizer)
     if not rows:
-        raise FileLoadError(f"No rows found in file: {file_path}")
+        raise FileLoadError(f"No rows found in file: {display_ref}")
 
     header_idx = _find_header_index(rows)
     skipped_preamble = header_idx
@@ -465,7 +480,9 @@ def _build_raw_table(
         )
 
     if not data_rows:
-        raise FileLoadError(f"No data rows remain after header/footer trimming in: {file_path}")
+        raise FileLoadError(
+            f"No data rows remain after header/footer trimming in: {display_ref}"
+        )
 
     columns, kept_indices = _sanitize_headers(raw_header, data_rows, audit)
     records = [
@@ -491,12 +508,14 @@ def _load_csv(path: Path, audit: AuditTrailBuilder) -> RawTable:
     raw_bytes = path.read_bytes()
     text, encoding = _decode_bytes(raw_bytes, audit)
     delimiter = _detect_delimiter(text, path.suffix.lower())
+    tokenizer = audit.pii_tokenizer
+    safe_name = _scrub_path(path, tokenizer)
     if delimiter != ",":
         label = "\\t" if delimiter == "\t" else delimiter
         audit.record(
             "delimiter_detection",
             f"Detected non-comma CSV delimiter '{label}'.",
-            source_field=path.name,
+            source_field=safe_name,
             target_field=label,
         )
 
@@ -528,16 +547,19 @@ def _score_sheet_rows(rows: list[list[Any]]) -> float:
 
 
 def _load_openpyxl(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder) -> RawTable:
+    tokenizer = audit.pii_tokenizer
+    safe_name = _scrub_path(path, tokenizer)
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         epoch_dt = wb.epoch
         excel_epoch = epoch_dt.strftime("%Y-%m-%d") if isinstance(epoch_dt, datetime) else None
         sheet_names = list(wb.sheetnames)
         if not sheet_names:
-            raise FileLoadError(f"Excel workbook has no sheets: {path}")
+            raise FileLoadError(f"Excel workbook has no sheets: {safe_name}")
 
         selected_name: str
         selected_rows: list[list[Any]]
+        safe_sheet_names = [_scrub_text(s, tokenizer) for s in sheet_names]
 
         if sheet_hint is not None:
             matched_sheet = next(
@@ -546,16 +568,18 @@ def _load_openpyxl(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder)
             )
             if matched_sheet is None:
                 raise FileLoadError(
-                    f"Requested sheet '{sheet_hint}' not found. Available sheets: {sheet_names}"
+                    f"Requested sheet '{_scrub_text(sheet_hint, tokenizer)}' not found. "
+                    f"Available sheets: {safe_sheet_names}"
                 )
             selected_name = matched_sheet
+            safe_selected = _scrub_text(selected_name, tokenizer)
             ws = wb[selected_name]
             selected_rows = [list(r) for r in ws.iter_rows(values_only=True)]
             audit.record(
                 "sheet_selection",
-                f"Selected Excel sheet '{selected_name}' from explicit hint.",
-                source_field=path.name,
-                target_field=selected_name,
+                f"Selected Excel sheet '{safe_selected}' from explicit hint.",
+                source_field=safe_name,
+                target_field=safe_selected,
             )
         else:
             best_score = -2.0
@@ -569,22 +593,23 @@ def _load_openpyxl(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder)
                     best_score = score
                     selected_name = sname
                     selected_rows = srows
+            safe_selected = _scrub_text(selected_name, tokenizer)
             if selected_name != sheet_names[0] or len(sheet_names) > 1:
                 audit.record(
                     "sheet_selection",
                     (
-                        f"Selected Excel sheet '{selected_name}' "
-                        f"from workbook sheets {sheet_names}."
+                        f"Selected Excel sheet '{safe_selected}' "
+                        f"from workbook sheets {safe_sheet_names}."
                     ),
-                    source_field=path.name,
-                    target_field=selected_name,
+                    source_field=safe_name,
+                    target_field=safe_selected,
                 )
 
         if excel_epoch == "1904-01-01":
             audit.record(
                 "excel_epoch_detection",
                 "Detected Mac legacy 1904-01-01 Excel date epoch.",
-                source_field=selected_name,
+                source_field=safe_selected,
                 target_field=excel_epoch,
             )
     finally:
@@ -602,6 +627,8 @@ def _load_openpyxl(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder)
 
 
 def _load_calamine(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder) -> RawTable:
+    tokenizer = audit.pii_tokenizer
+    safe_name = _scrub_path(path, tokenizer)
     if importlib.util.find_spec("python_calamine") is None:
         raise FileLoadError(
             f"Unsupported legacy Excel/ODS format '{path.suffix}' without optional "
@@ -611,15 +638,18 @@ def _load_calamine(path: Path, sheet_hint: str | None, audit: AuditTrailBuilder)
     try:
         df = pd.read_excel(path, sheet_name=sheet_arg, header=None, engine="calamine")
     except Exception as exc:
-        raise FileLoadError(f"Failed to read '{path}' with calamine engine: {exc}") from exc
+        raise FileLoadError(
+            f"Failed to read '{safe_name}' with calamine engine: {_scrub_text(str(exc), tokenizer)}"
+        ) from exc
 
     rows: list[list[Any]] = df.values.tolist()
     sheet_name = sheet_hint if sheet_hint is not None else "sheet_0"
+    safe_sheet = _scrub_text(sheet_name, tokenizer)
     audit.record(
         "sheet_selection",
-        f"Loaded '{path.name}' ({sheet_name}) using optional calamine backend.",
-        source_field=path.name,
-        target_field=sheet_name,
+        f"Loaded '{safe_name}' ({safe_sheet}) using optional calamine backend.",
+        source_field=safe_name,
+        target_field=safe_sheet,
     )
     return _build_raw_table(
         rows,
@@ -637,11 +667,16 @@ def _load_pdf(
     audit: AuditTrailBuilder,
     vlm_extractor: VlmPageExtractor | None = None,
 ) -> RawTable:
-    result = extract_utility_bill_pdf(path, vlm_extractor=vlm_extractor, audit=audit)
+    result = extract_utility_bill_pdf(
+        path,
+        vlm_extractor=vlm_extractor,
+        audit=audit,
+        pii_tokenizer=audit.pii_tokenizer,
+    )
     df = pdf_result_to_dataframe(result)
     return RawTable(
         df=df,
-        file_path=str(path),
+        file_path=result.file_path,
         detected_columns=tuple(str(col) for col in df.columns),
         encoding=None,
         delimiter=None,
@@ -657,11 +692,16 @@ def _load_green_button(
     audit: AuditTrailBuilder,
     fuel_type: FuelType | str | None = None,
 ) -> RawTable:
-    result = parse_green_button_xml(path, fuel_type=fuel_type, audit=audit)
+    result = parse_green_button_xml(
+        path,
+        fuel_type=fuel_type,
+        audit=audit,
+        pii_tokenizer=audit.pii_tokenizer,
+    )
     df = green_button_result_to_dataframe(result)
     return RawTable(
         df=df,
-        file_path=str(path),
+        file_path=_scrub_path(path, audit.pii_tokenizer),
         detected_columns=tuple(str(col) for col in df.columns),
         encoding="utf-8",
         delimiter=None,
@@ -680,15 +720,18 @@ def load_raw_table(
     fuel_type: FuelType | str | None = None,
     vlm_extractor: VlmPageExtractor | None = None,
     audit: AuditTrailBuilder | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
 ) -> RawTable:
     """Load a messy CSV/TSV, Excel, PDF, or Green Button ESPI XML file into a RawTable."""
     path = Path(file_path)
+    tokenizer = pii_tokenizer or (audit.pii_tokenizer if audit is not None else None)
+    safe_ref = _scrub_path(path, tokenizer)
     if not path.exists():
-        raise FileLoadError(f"Meter file not found: {path}")
+        raise FileLoadError(f"Meter file not found: {safe_ref}")
     if not path.is_file():
-        raise FileLoadError(f"Path is not a file: {path}")
+        raise FileLoadError(f"Path is not a file: {safe_ref}")
 
-    local_audit = audit if audit is not None else AuditTrailBuilder()
+    local_audit = audit if audit is not None else AuditTrailBuilder(pii_tokenizer=tokenizer)
     ext = path.suffix.lower()
 
     if ext in _CSV_EXTENSIONS:

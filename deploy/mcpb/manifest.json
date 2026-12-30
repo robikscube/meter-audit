@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "meter-audit",
   "display_name": "meter-audit (Automated M&V 2.0)",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server with SEP-1865 interactive review board, Bluebeam-style pre-audit markup, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
   "author": {
     "name": "robikscube",
@@ -53,7 +53,7 @@
     },
     {
       "name": "fetch_weather",
-      "description": "Retrieve historical outdoor air temperature (NASA POWER or NOAA/ECCC station cascade)."
+      "description": "Retrieve historical outdoor air temperature via ground-station-first cascade (ECCC MSC GeoMet / NOAA GHCNh / flagged NASA POWER fallback)."
     },
     {
       "name": "fetch_tmy_weather",
@@ -109,7 +109,7 @@
     },
     {
       "name": "paginate_meter_rows",
-      "description": "App-only (visibility: [\"app\"]) on-demand pagination, sorting, and filtering for normalized meter CSV/Excel slices inside workspace_dir (< 1 MiB response budget)."
+      "description": "App-only (visibility: [\"app\"]) on-demand pagination, sorting, and filtering for normalized meter CSV/Excel slices inside workspace_dir (< 100 KB response budget)."
     },
     {
       "name": "save_pre_audit_flag",
@@ -126,6 +126,10 @@
     {
       "name": "record_static_factor_checklist",
       "description": "Persist a 5-dimension pre-retrofit static factor & utility disqualifier checklist non-destructively to logs/pre_audit_flags.json and logs/pre_audit_checklist.md inside workspace_dir."
+    },
+    {
+      "name": "export_review_artifact",
+      "description": "App-only (visibility: [\"app\"]) export writer storing verified PDF/XLSX/CSV/ZIP artifacts strictly under workspace_dir/exports/ (fail-closed on exploratory or insufficient data)."
     }
   ],
   "compatibility": {

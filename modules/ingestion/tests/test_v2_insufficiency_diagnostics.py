@@ -230,3 +230,62 @@ def test_clean_series_has_no_missing_months_gaps_or_remediation(tmp_path: Path) 
     assert suff.missing_calendar_months == ()
     assert suff.date_gaps == ()
     assert suff.remediation_guidance is None
+
+
+def test_remediation_guidance_non_empty_for_zero_dropout_only_deficit() -> None:
+    from modules.ingestion.quality import _format_remediation_guidance
+
+    single_span = (
+        ZeroDropoutSpan(
+            span_start=date(2024, 5, 10),
+            span_end=date(2024, 5, 10),
+            zero_days=1,
+            classification="meter_dropout_zero_filled",
+            converted_to_null=True,
+            evidence="Single zero hour nulled per CalTRACK §2.2.1.4.",
+        ),
+    )
+    msg = _format_remediation_guidance(
+        Granularity.HOURLY,
+        observed_days=730,
+        min_required_days=365,
+        observed_billing_periods=None,
+        min_required_billing_periods=None,
+        observed_hours=17519,
+        min_required_hours=7884,
+        missing_calendar_months=(),
+        date_gaps=(),
+        zero_dropout_spans=single_span,
+        fail_reasons=(),
+    )
+    assert msg is not None
+    assert msg != ""
+    assert "2024-05-10" in msg
+    assert "zero-dropout" in msg
+
+    many_spans = tuple(
+        ZeroDropoutSpan(
+            span_start=date(2024, 5, d),
+            span_end=date(2024, 5, d + 1),
+            zero_days=2,
+            classification="meter_dropout_zero_filled",
+            converted_to_null=True,
+            evidence="Sub-day zero reading nulled.",
+        )
+        for d in (1, 5, 9, 13, 17, 21)
+    )
+    msg_many = _format_remediation_guidance(
+        Granularity.HOURLY,
+        observed_days=730,
+        min_required_days=365,
+        observed_billing_periods=None,
+        min_required_billing_periods=None,
+        observed_hours=17500,
+        min_required_hours=7884,
+        missing_calendar_months=(),
+        date_gaps=(),
+        zero_dropout_spans=many_spans,
+        fail_reasons=(),
+    )
+    assert msg_many is not None
+    assert "(+1 more span(s))" in msg_many

@@ -2,16 +2,75 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from modules.weather.errors import WeatherProviderError
 
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+DEFAULT_ALLOWED_WEATHER_HOSTS: frozenset[str] = frozenset(
+    {
+        "power.larc.nasa.gov",
+        "www.ncei.noaa.gov",
+        "ncei.noaa.gov",
+        "api.weather.gc.ca",
+        "re.jrc.ec.europa.eu",
+    }
+)
+
+
+def validate_allowed_https_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_WEATHER_HOSTS,
+    provider_label: str = "Weather API",
+) -> str:
+    """Validate an outbound HTTPS URL against a strict host allowlist (SSRF guard)."""
+    candidate = url.strip()
+    if not candidate:
+        raise WeatherProviderError(f"{provider_label} returned an empty URL.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in candidate) or (
+        "\\" in candidate
+    ):
+        raise WeatherProviderError(f"{provider_label} URL contains disallowed characters.")
+
+    parsed = urlsplit(candidate)
+    if parsed.scheme.lower() != "https":
+        raise WeatherProviderError(
+            f"{provider_label} URL scheme '{parsed.scheme or '<none>'}' blocked; HTTPS required."
+        )
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise WeatherProviderError(f"{provider_label} URL credentials are not permitted.")
+    if parsed.port is not None and parsed.port != 443:
+        raise WeatherProviderError(
+            f"{provider_label} URL port {parsed.port} blocked; only port 443 allowed."
+        )
+    hostname = parsed.hostname
+    if not hostname:
+        raise WeatherProviderError(f"{provider_label} URL is missing a valid hostname.")
+
+    normalized_host = hostname.rstrip(".").lower()
+    try:
+        ipaddress.ip_address(normalized_host)
+    except ValueError:
+        pass
+    else:
+        raise WeatherProviderError(
+            f"{provider_label} IP literal host '{normalized_host}' is blocked."
+        )
+
+    normalized_allowlist = {host.strip().rstrip(".").lower() for host in allowed_hosts}
+    if normalized_host not in normalized_allowlist:
+        raise WeatherProviderError(
+            f"{provider_label} host '{normalized_host}' is not in the SSRF egress allowlist."
+        )
+    return candidate
 
 
 def parse_retry_after(header_value: str | None) -> float | None:

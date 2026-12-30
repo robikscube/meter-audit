@@ -60,6 +60,7 @@ EXPECTED_TOOLS = {
     "list_pre_audit_flags",
     "delete_pre_audit_flag",
     "record_static_factor_checklist",
+    "export_review_artifact",
 }
 
 

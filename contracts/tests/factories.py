@@ -46,6 +46,7 @@ from contracts import (
     NreChangePoint,
     NreDetectionResult,
     PeriodWeatherSummary,
+    PiiRedactionSummary,
     PreAuditFlag,
     PreAuditFlagsLog,
     ProgramComplianceVerdict,
@@ -979,4 +980,25 @@ def make_jurisdiction_profile_hint() -> JurisdictionProfileHint:
         suggested_profiles=("ieso_epp_v1_2_2", "ieso_xlerate_v3_2"),
         fallback_profile="ashrae_14_2023",
         requires_user_confirmation=True,
+    )
+
+
+def make_pii_redaction_summary(*, applied: bool = True) -> PiiRedactionSummary:
+    if not applied:
+        return PiiRedactionSummary(
+            redaction_applied=False,
+            total_redactions=0,
+            token_counts={},
+            token_map_rel_path=None,
+        )
+    return PiiRedactionSummary(
+        redaction_applied=True,
+        total_redactions=4,
+        token_counts={
+            "customer_name": 1,
+            "account_number": 1,
+            "meter_serial": 1,
+            "civic_address": 1,
+        },
+        token_map_rel_path="logs/pii_token_map.json",
     )

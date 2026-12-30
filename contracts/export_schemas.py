@@ -18,7 +18,7 @@ from contracts.mcp_app import (
     ReviewBoardPayload,
     TimeSeriesPlotPoint,
 )
-from contracts.meter import MeterProfile, MeterSeries
+from contracts.meter import MeterProfile, MeterSeries, PiiRedactionSummary
 from contracts.mv import (
     BaselineModelArtifact,
     ComplianceGateResult,
@@ -64,6 +64,8 @@ from contracts.tools import (
     ExportAuditBundleOutput,
     ExportRetscreenHandoffInput,
     ExportRetscreenHandoffOutput,
+    ExportReviewArtifactInput,
+    ExportReviewArtifactOutput,
     FetchWeatherInput,
     FetchWeatherOutput,
     FitBaselineInput,
@@ -156,6 +158,9 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "record_static_factor_checklist_input": RecordStaticFactorChecklistInput,
     "record_static_factor_checklist_output": RecordStaticFactorChecklistOutput,
     "jurisdiction_profile_hint": JurisdictionProfileHint,
+    "pii_redaction_summary": PiiRedactionSummary,
+    "export_review_artifact_input": ExportReviewArtifactInput,
+    "export_review_artifact_output": ExportReviewArtifactOutput,
 }
 
 

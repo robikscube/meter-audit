@@ -15,7 +15,13 @@ from typing import Any, Literal
 
 import httpx
 
-from contracts import Granularity, WeatherPoint, WeatherSeries, WeatherStationMetadata
+from contracts import (
+    Granularity,
+    WeatherPoint,
+    WeatherSeries,
+    WeatherSourceTier,
+    WeatherStationMetadata,
+)
 from modules.weather.cache import WeatherFileCache
 from modules.weather.errors import WeatherProviderError
 from modules.weather.geocoding import ResolvedLocation
@@ -150,29 +156,45 @@ def aggregate_tmy_hourly_to_series(
             )
 
     missing_pct = round((missing_count / len(points)) * 100.0, 4)
+    coverage_pct = max(0.0, min(100.0, round(100.0 - missing_pct, 4)))
+    source_tier: WeatherSourceTier = (
+        "tmy_local" if provider == "tmy3_local" else "tmy_satellite"
+    )
     series_id = (
         f"weather-{provider}-tmy-{granularity.value}-"
         f"{station_id}-{reference_year}"
+    )
+    station_meta = WeatherStationMetadata(
+        provider=provider,
+        station_id=station_id,
+        station_name=station_id,
+        latitude=latitude,
+        longitude=longitude,
+        elevation_m=elevation_m,
+        distance_km=0.0,
+        source_tier=source_tier,
+        backup_station_ids=(),
+        attribution=attribution,
     )
     return WeatherSeries(
         weather_series_id=series_id,
         granularity=granularity,
         unit="degC",
-        station=WeatherStationMetadata(
-            provider=provider,
-            station_id=station_id,
-            latitude=latitude,
-            longitude=longitude,
-            elevation_m=elevation_m,
-            distance_km=0.0,
-            attribution=attribution,
-        ),
+        station=station_meta,
         start_date=start_date,
         end_date=end_date,
         points=tuple(points),
         missing_temperature_count=missing_count,
         missing_temperature_pct=missing_pct,
         is_tmy=True,
+        station_id=station_meta.station_id,
+        station_name=station_meta.station_name,
+        latitude=station_meta.latitude,
+        longitude=station_meta.longitude,
+        distance_km=0.0,
+        coverage_pct=coverage_pct,
+        source_tier=source_tier,
+        backup_station_ids=(),
     )
 
 

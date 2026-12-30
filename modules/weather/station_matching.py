@@ -1,4 +1,4 @@
-"""Deterministic airport station ranking and daily/hourly WeatherSeries alignment."""
+"""Deterministic station ranking, gap filling, and daily/hourly WeatherSeries alignment."""
 
 from __future__ import annotations
 
@@ -6,19 +6,140 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Final, Literal
 
-from contracts import Granularity, WeatherPoint, WeatherSeries, WeatherStationMetadata
+from contracts import (
+    Granularity,
+    ProgramProfileId,
+    WeatherPoint,
+    WeatherSeries,
+    WeatherSourceTier,
+    WeatherStationMetadata,
+)
 from modules.weather.nasa_power import (
     expected_daily_dates,
     expected_hourly_timestamps,
     expected_month_starts,
     haversine_km,
     scrub_temperature,
+    validate_timezone,
 )
 
-StationProvider = Literal["noaa_ncei", "eccc_geomet"]
+StationProvider = Literal["noaa_ncei", "noaa_ghcnh", "eccc_geomet"]
 _KM_PER_DEG_LAT = 111.32
+
+MIN_REQUIRED_COVERAGE_PCT: Final[float] = 90.0
+
+# Utility M&V program profiles that mandate official ground/airport weather station data
+# (per Gate 2.8 spec §2): satellite reanalysis (NASA POWER) must emit a compliance_warning.
+# `ashrae_14_2023` does not restrict weather to a specific utility airport network.
+GROUND_STATION_MANDATED_PROFILES: Final[frozenset[ProgramProfileId]] = frozenset(
+    {
+        "ieso_epp_v1_2_2",
+        "ieso_xlerate_v3_2",
+        "cpuc_nmec_v2_1",
+        "hq_sge_sem",
+        "ens_p4p",
+    }
+)
+
+
+def compute_coverage_pct(missing_temperature_pct: float) -> float:
+    """Compute bounded coverage percentage consistent with WeatherSeries validator."""
+    return max(0.0, min(100.0, round(100.0 - missing_temperature_pct, 4)))
+
+
+def append_compliance_warning(existing: str | None, addition: str | None) -> str | None:
+    """Merge non-empty compliance warnings deterministically without duplication."""
+    parts: list[str] = []
+    for candidate in (existing, addition):
+        if candidate is None:
+            continue
+        cleaned = candidate.strip()
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+    return "; ".join(parts) if parts else None
+
+
+def coverage_compliance_warning(
+    coverage_pct: float,
+    *,
+    min_coverage_pct: float = MIN_REQUIRED_COVERAGE_PCT,
+) -> str | None:
+    """Return a deterministic compliance warning when coverage is below min_coverage_pct."""
+    if coverage_pct + 1e-6 < min_coverage_pct:
+        return (
+            f"Weather coverage {coverage_pct:.2f}% is below the "
+            f"{min_coverage_pct:.2f}% minimum threshold."
+        )
+    return None
+
+
+def satellite_fallback_warning(program_profile: ProgramProfileId | None) -> str | None:
+    """Return a compliance warning when NASA POWER fallback runs under a ground-mandated profile."""
+    if program_profile is not None and program_profile in GROUND_STATION_MANDATED_PROFILES:
+        return (
+            "NASA POWER satellite reanalysis fallback used instead of an official "
+            f"ground/airport station; program profile '{program_profile}' mandates "
+            "ground/airport weather station data."
+        )
+    return None
+
+
+def apply_series_provenance(
+    series: WeatherSeries,
+    *,
+    source_tier: WeatherSourceTier | None = None,
+    backup_station_ids: tuple[str, ...] | None = None,
+    compliance_warning: str | None = None,
+    fallback_reason: str | None = None,
+    min_coverage_pct: float = MIN_REQUIRED_COVERAGE_PCT,
+) -> WeatherSeries:
+    """Mirror all provenance fields consistently onto WeatherSeries and WeatherSeries.station."""
+    eff_tier = source_tier if source_tier is not None else (
+        series.source_tier if series.source_tier is not None else series.station.source_tier
+    )
+    eff_backups = (
+        tuple(backup_station_ids)
+        if backup_station_ids is not None
+        else (series.backup_station_ids or series.station.backup_station_ids)
+    )
+    eff_coverage = compute_coverage_pct(series.missing_temperature_pct)
+    eff_warning = append_compliance_warning(
+        series.compliance_warning or series.station.compliance_warning,
+        compliance_warning,
+    )
+    eff_warning = append_compliance_warning(
+        eff_warning,
+        coverage_compliance_warning(eff_coverage, min_coverage_pct=min_coverage_pct),
+    )
+    eff_fallback = (
+        fallback_reason.strip()
+        if fallback_reason is not None and fallback_reason.strip()
+        else series.station.fallback_reason
+    )
+    updated_station = series.station.model_copy(
+        update={
+            "source_tier": eff_tier,
+            "backup_station_ids": eff_backups,
+            "compliance_warning": eff_warning,
+            "fallback_reason": eff_fallback,
+        }
+    )
+    return series.model_copy(
+        update={
+            "station": updated_station,
+            "station_id": updated_station.station_id,
+            "station_name": updated_station.station_name,
+            "latitude": updated_station.latitude,
+            "longitude": updated_station.longitude,
+            "distance_km": updated_station.distance_km,
+            "coverage_pct": eff_coverage,
+            "source_tier": eff_tier,
+            "backup_station_ids": eff_backups,
+            "compliance_warning": eff_warning,
+        }
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,9 +317,12 @@ def build_weather_series_from_hourly(
     attribution: str,
     timezone: str = "UTC",
     fallback_reason: str | None = None,
+    source_tier: WeatherSourceTier = "ground_station",
+    backup_station_ids: tuple[str, ...] = (),
+    compliance_warning: str | None = None,
 ) -> WeatherSeries:
     """Align scrubbed hourly temperatures (°C) to a DST-safe hourly WeatherSeries."""
-    tz_name = timezone.strip()
+    tz_name = timezone.strip() or "UTC"
     expected_hours = expected_hourly_timestamps(start_date, end_date, timezone=tz_name)
 
     normalized: dict[datetime, float | None] = {}
@@ -215,6 +339,11 @@ def build_weather_series_from_hourly(
         points.append(WeatherPoint(timestamp=hour_utc, temperature_c=temp_c))
 
     missing_pct = round((missing_count / len(points)) * 100.0, 4)
+    coverage_pct = compute_coverage_pct(missing_pct)
+    eff_warning = append_compliance_warning(
+        compliance_warning,
+        coverage_compliance_warning(coverage_pct),
+    )
     distance_km = round(
         haversine_km(target_latitude, target_longitude, station.latitude, station.longitude),
         3,
@@ -223,21 +352,26 @@ def build_weather_series_from_hourly(
         f"weather-{station.provider}-hourly-"
         f"{station.station_id}-{start_date.isoformat()}_{end_date.isoformat()}"
     )
+    station_meta = WeatherStationMetadata(
+        provider=station.provider,
+        station_id=station.station_id,
+        station_name=station.name,
+        latitude=station.latitude,
+        longitude=station.longitude,
+        elevation_m=station.elevation_m,
+        distance_km=distance_km,
+        source_tier=source_tier,
+        backup_station_ids=backup_station_ids,
+        compliance_warning=eff_warning,
+        attribution=attribution,
+        fallback_reason=fallback_reason,
+    )
 
     return WeatherSeries(
         weather_series_id=series_id,
         granularity=Granularity.HOURLY,
         unit="degC",
-        station=WeatherStationMetadata(
-            provider=station.provider,
-            station_id=station.station_id,
-            latitude=station.latitude,
-            longitude=station.longitude,
-            elevation_m=station.elevation_m,
-            distance_km=distance_km,
-            attribution=attribution,
-            fallback_reason=fallback_reason,
-        ),
+        station=station_meta,
         start_date=start_date,
         end_date=end_date,
         timezone=tz_name,
@@ -246,6 +380,15 @@ def build_weather_series_from_hourly(
         missing_temperature_count=missing_count,
         missing_temperature_pct=missing_pct,
         is_tmy=False,
+        station_id=station_meta.station_id,
+        station_name=station_meta.station_name,
+        latitude=station_meta.latitude,
+        longitude=station_meta.longitude,
+        distance_km=station_meta.distance_km,
+        coverage_pct=coverage_pct,
+        source_tier=source_tier,
+        backup_station_ids=backup_station_ids,
+        compliance_warning=eff_warning,
     )
 
 
@@ -261,8 +404,18 @@ def build_weather_series_from_daily(
     attribution: str,
     timezone: str = "UTC",
     fallback_reason: str | None = None,
+    source_tier: WeatherSourceTier = "ground_station",
+    backup_station_ids: tuple[str, ...] = (),
+    compliance_warning: str | None = None,
 ) -> WeatherSeries:
-    """Align scrubbed daily temperatures (°C) to a daily or monthly WeatherSeries."""
+    """Align scrubbed daily temperatures (°C) to a daily or monthly WeatherSeries.
+
+    Daily timestamps are anchored to local midnight in ``timezone`` converted to UTC
+    (preserving strictly increasing UTC instants across DST transitions). Monthly timestamps
+    remain anchored to YYYY-MM-01T00:00:00Z for unambiguous calendar-month grouping.
+    """
+    tz_name = timezone.strip() or "UTC"
+    tz = validate_timezone(tz_name)
     points: list[WeatherPoint] = []
     missing_count = 0
 
@@ -271,9 +424,10 @@ def build_weather_series_from_daily(
             temp_c = daily_temps_c.get(dt)
             if temp_c is None:
                 missing_count += 1
+            local_midnight = datetime(dt.year, dt.month, dt.day, 0, 0, tzinfo=tz)
             points.append(
                 WeatherPoint(
-                    timestamp=datetime(dt.year, dt.month, dt.day, tzinfo=UTC),
+                    timestamp=local_midnight.astimezone(UTC),
                     temperature_c=temp_c,
                 )
             )
@@ -302,6 +456,11 @@ def build_weather_series_from_daily(
             )
 
     missing_pct = round((missing_count / len(points)) * 100.0, 4)
+    coverage_pct = compute_coverage_pct(missing_pct)
+    eff_warning = append_compliance_warning(
+        compliance_warning,
+        coverage_compliance_warning(coverage_pct),
+    )
     distance_km = round(
         haversine_km(target_latitude, target_longitude, station.latitude, station.longitude),
         3,
@@ -310,38 +469,143 @@ def build_weather_series_from_daily(
         f"weather-{station.provider}-{granularity.value}-"
         f"{station.station_id}-{start_date.isoformat()}_{end_date.isoformat()}"
     )
+    station_meta = WeatherStationMetadata(
+        provider=station.provider,
+        station_id=station.station_id,
+        station_name=station.name,
+        latitude=station.latitude,
+        longitude=station.longitude,
+        elevation_m=station.elevation_m,
+        distance_km=distance_km,
+        source_tier=source_tier,
+        backup_station_ids=backup_station_ids,
+        compliance_warning=eff_warning,
+        attribution=attribution,
+        fallback_reason=fallback_reason,
+    )
 
     return WeatherSeries(
         weather_series_id=series_id,
         granularity=granularity,
         unit="degC",
-        station=WeatherStationMetadata(
-            provider=station.provider,
-            station_id=station.station_id,
-            latitude=station.latitude,
-            longitude=station.longitude,
-            elevation_m=station.elevation_m,
-            distance_km=distance_km,
-            attribution=attribution,
-            fallback_reason=fallback_reason,
-        ),
+        station=station_meta,
         start_date=start_date,
         end_date=end_date,
-        timezone=timezone.strip() or "UTC",
+        timezone=tz_name,
         expected_interval_count=len(points),
         points=tuple(points),
         missing_temperature_count=missing_count,
         missing_temperature_pct=missing_pct,
         is_tmy=False,
+        station_id=station_meta.station_id,
+        station_name=station_meta.station_name,
+        latitude=station_meta.latitude,
+        longitude=station_meta.longitude,
+        distance_km=station_meta.distance_km,
+        coverage_pct=coverage_pct,
+        source_tier=source_tier,
+        backup_station_ids=backup_station_ids,
+        compliance_warning=eff_warning,
     )
+
+
+def merge_station_series_gap_fill(
+    primary: WeatherSeries,
+    backups: Sequence[WeatherSeries],
+) -> tuple[WeatherSeries, tuple[str, ...], list[str]]:
+    """Deterministically fill ONLY None slots in primary from backup stations in rank order.
+
+    Never overwrites valid primary observations. Records contributing backup station IDs in
+    ``backup_station_ids`` and sets ``source_tier="ground_station_gap_filled"`` iff at least
+    one missing slot was filled.
+    """
+    current_points = list(primary.points)
+    missing_indices = [idx for idx, pt in enumerate(current_points) if pt.temperature_c is None]
+    if not missing_indices or not backups:
+        final = apply_series_provenance(
+            primary,
+            source_tier="ground_station",
+            backup_station_ids=(),
+        )
+        return final, (), []
+
+    backup_ids: list[str] = []
+    fill_notes: list[str] = []
+
+    for backup in backups:
+        if not missing_indices:
+            break
+        backup_id = backup.station.station_id
+        if backup_id == primary.station.station_id or backup_id in backup_ids:
+            continue
+
+        backup_map = {
+            pt.timestamp.astimezone(UTC): pt.temperature_c
+            for pt in backup.points
+            if pt.temperature_c is not None
+        }
+        filled_count = 0
+        remaining_missing: list[int] = []
+        for idx in missing_indices:
+            pt = current_points[idx]
+            replacement = backup_map.get(pt.timestamp.astimezone(UTC))
+            if replacement is not None:
+                current_points[idx] = WeatherPoint(
+                    timestamp=pt.timestamp,
+                    temperature_c=replacement,
+                )
+                filled_count += 1
+            else:
+                remaining_missing.append(idx)
+
+        if filled_count > 0:
+            backup_ids.append(backup_id)
+            fill_notes.append(
+                f"filled {filled_count} missing interval(s) in "
+                f"{primary.station.provider} station {primary.station.station_id} "
+                f"from backup station {backup_id}"
+            )
+        missing_indices = remaining_missing
+
+    new_missing_count = len(missing_indices)
+    new_missing_pct = round((new_missing_count / len(current_points)) * 100.0, 4)
+    new_coverage_pct = compute_coverage_pct(new_missing_pct)
+    source_tier: WeatherSourceTier = (
+        "ground_station_gap_filled" if backup_ids else "ground_station"
+    )
+    eff_backups = tuple(backup_ids)
+    # Recompute compliance warning freshly from post-fill coverage (do not keep stale <90% warning).
+    eff_warning = coverage_compliance_warning(new_coverage_pct)
+
+    updated_station = primary.station.model_copy(
+        update={
+            "source_tier": source_tier,
+            "backup_station_ids": eff_backups,
+            "compliance_warning": eff_warning,
+        }
+    )
+    merged = primary.model_copy(
+        update={
+            "station": updated_station,
+            "points": tuple(current_points),
+            "missing_temperature_count": new_missing_count,
+            "missing_temperature_pct": new_missing_pct,
+            "station_id": updated_station.station_id,
+            "station_name": updated_station.station_name,
+            "latitude": updated_station.latitude,
+            "longitude": updated_station.longitude,
+            "distance_km": updated_station.distance_km,
+            "coverage_pct": new_coverage_pct,
+            "source_tier": source_tier,
+            "backup_station_ids": eff_backups,
+            "compliance_warning": eff_warning,
+        }
+    )
+    return merged, eff_backups, fill_notes
 
 
 def with_fallback_reason(series: WeatherSeries, reason: str | None) -> WeatherSeries:
-    """Return a copy of a WeatherSeries with updated station fallback_reason."""
+    """Return a copy of a WeatherSeries with updated station fallback_reason & provenance."""
     if reason is None or not reason.strip():
-        return series
-    return series.model_copy(
-        update={
-            "station": series.station.model_copy(update={"fallback_reason": reason.strip()})
-        }
-    )
+        return apply_series_provenance(series)
+    return apply_series_provenance(series, fallback_reason=reason.strip())

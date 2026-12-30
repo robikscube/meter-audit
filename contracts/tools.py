@@ -33,6 +33,7 @@ from contracts.jurisdiction import JurisdictionProfileHint
 from contracts.mcp_app import (
     BillTableRow,
     BillTableRowStatus,
+    ExportArtifactFormat,
     PreAuditFlag,
 )
 from contracts.meter import MeterProfile, MeterSeries
@@ -131,6 +132,7 @@ class FetchWeatherInput(ContractModel):
     start_date: StrictDate
     end_date: StrictDate
     granularity: Granularity
+    program_profile: ProgramProfileId | None = None
 
     @model_validator(mode="after")
     def _validate_dates(self) -> FetchWeatherInput:
@@ -869,4 +871,45 @@ class RecordStaticFactorChecklistOutput(ContractModel):
             raise ValueError(
                 "flags_json_path and checklist_md_path are required when status is 'ok'."
             )
+        return self
+
+
+class ExportReviewArtifactInput(ContractModel):
+    """Input contract for V2.8 app-only MCP tool `export_review_artifact`."""
+
+    artifact_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    artifact_format: ExportArtifactFormat
+    report_payload: ExecutiveReportPayload | None = None
+    audit_comparison: AuditComparisonPayload | None = None
+    baseline_model: BaselineModelArtifact | None = None
+    goodness_of_fit: GoodnessOfFitResult | None = None
+    savings: SavingsResult | None = None
+    meter_profile: MeterProfile | None = None
+    post_meter_profile: MeterProfile | None = None
+    raw_input_paths: tuple[StrictNonEmptyStr, ...] = ()
+    weather_series: WeatherSeries | None = None
+    post_weather_series: WeatherSeries | None = None
+    locale: LocaleCode = "en"
+
+
+class ExportReviewArtifactOutput(ContractModel):
+    """Output contract for V2.8 app-only MCP tool `export_review_artifact`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    output_path: StrictNonEmptyStr | None = None
+    artifact_format: ExportArtifactFormat | None = None
+    sha256: Sha256Hex | None = None
+    size_bytes: NonNegativeInt | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> ExportReviewArtifactOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.output_path is not None,
+            error_message=self.error_message,
+            payload_field="output_path",
+        )
         return self

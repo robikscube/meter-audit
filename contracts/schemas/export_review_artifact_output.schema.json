@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "ToolStatus": {
+      "description": "Standard status envelope returned by all V1 MCP tools.",
+      "enum": [
+        "ok",
+        "insufficient_data",
+        "validation_error",
+        "error"
+      ],
+      "title": "ToolStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Output contract for V2.8 app-only MCP tool `export_review_artifact`.",
+  "properties": {
+    "artifact_format": {
+      "anyOf": [
+        {
+          "enum": [
+            "PDF",
+            "XLSX",
+            "CSV",
+            "ZIP"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Artifact Format"
+    },
+    "error_message": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Message"
+    },
+    "output_path": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Path"
+    },
+    "schema_version": {
+      "default": "2.8.0",
+      "enum": [
+        "1.0.0",
+        "2.0.0",
+        "2.1.0",
+        "2.2.0",
+        "2.5.0",
+        "2.6.0",
+        "2.7.0",
+        "2.8.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sha256": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sha256"
+    },
+    "size_bytes": {
+      "anyOf": [
+        {
+          "ge": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Size Bytes"
+    },
+    "status": {
+      "$ref": "#/$defs/ToolStatus"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "ExportReviewArtifactOutput",
+  "type": "object"
+}

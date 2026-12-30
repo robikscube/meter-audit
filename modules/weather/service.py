@@ -13,6 +13,7 @@ from contracts import (
     FetchWeatherOutput,
     Granularity,
     LocationQuery,
+    ProgramProfileId,
     ToolStatus,
     WeatherSeries,
 )
@@ -21,8 +22,12 @@ from modules.weather.eccc_geomet import EcccGeometClient
 from modules.weather.errors import LocationResolutionError, WeatherProviderError
 from modules.weather.geocoding import DEFAULT_USER_AGENT, resolve_location
 from modules.weather.nasa_power import NasaPowerClient, validate_timezone
-from modules.weather.noaa_ncei import NoaaNceiClient
-from modules.weather.station_matching import StationMatchConfig, with_fallback_reason
+from modules.weather.noaa_ghcnh import NoaaGhcnhClient
+from modules.weather.station_matching import (
+    StationMatchConfig,
+    apply_series_provenance,
+    satellite_fallback_warning,
+)
 from modules.weather.tmy import (
     DEFAULT_TMY_REFERENCE_YEAR,
     PvgisTmyClient,
@@ -41,7 +46,7 @@ class WeatherClientConfig:
     max_retries: int = 3
     backoff_base_seconds: float = 0.5
     user_agent: str = DEFAULT_USER_AGENT
-    enable_station_matching: bool = False
+    enable_station_matching: bool = True
     max_station_radius_km: float = 80.0
     top_k_stations: int = 3
     max_missing_pct: float = 10.0
@@ -80,6 +85,7 @@ def _fetch_with_cascade(
     *,
     config: WeatherClientConfig,
     client: httpx.Client,
+    effective_profile: ProgramProfileId | None = None,
 ) -> WeatherSeries:
     tz_name = config.timezone.strip()
     validate_timezone(tz_name)
@@ -113,16 +119,20 @@ def _fetch_with_cascade(
         if eccc_series is not None:
             best_series = eccc_series
             if eccc_series.missing_temperature_pct <= match_config.max_missing_pct:
-                return with_fallback_reason(eccc_series, _join_reasons(fallback_reasons))
+                return apply_series_provenance(
+                    eccc_series,
+                    fallback_reason=_join_reasons(fallback_reasons),
+                    min_coverage_pct=100.0 - match_config.max_missing_pct,
+                )
 
     if resolved.country_code in {"CA", "US"}:
-        noaa = NoaaNceiClient(
+        ghcnh = NoaaGhcnhClient(
             client=client,
             cache=cache,
             max_retries=config.max_retries,
             backoff_base_seconds=config.backoff_base_seconds,
         )
-        noaa_series, noaa_reasons = noaa.fetch_ranked_with_fallback(
+        noaa_series, noaa_reasons = ghcnh.fetch_ranked_with_fallback(
             resolved,
             validated.start_date,
             validated.end_date,
@@ -130,6 +140,11 @@ def _fetch_with_cascade(
             timezone=tz_name,
             match_config=match_config,
         )
+        if resolved.country_code == "CA" and noaa_series is not None:
+            fallback_reasons.append(
+                "cross-border fallback to US NOAA GHCNh after ECCC GeoMet "
+                "was unavailable or incomplete"
+            )
         fallback_reasons.extend(noaa_reasons)
         if noaa_series is not None:
             if (
@@ -138,7 +153,11 @@ def _fetch_with_cascade(
             ):
                 best_series = noaa_series
             if noaa_series.missing_temperature_pct <= match_config.max_missing_pct:
-                return with_fallback_reason(noaa_series, _join_reasons(fallback_reasons))
+                return apply_series_provenance(
+                    noaa_series,
+                    fallback_reason=_join_reasons(fallback_reasons),
+                    min_coverage_pct=100.0 - match_config.max_missing_pct,
+                )
 
     nasa = NasaPowerClient(
         client=client,
@@ -153,11 +172,16 @@ def _fetch_with_cascade(
             validated.end_date,
             validated.granularity,
             timezone=tz_name,
+            program_profile=effective_profile,
         )
     except WeatherProviderError as exc:
         if best_series is not None:
             fallback_reasons.append(f"nasa_power fallback failed: {exc}")
-            return with_fallback_reason(best_series, _join_reasons(fallback_reasons))
+            return apply_series_provenance(
+                best_series,
+                fallback_reason=_join_reasons(fallback_reasons),
+                min_coverage_pct=100.0 - match_config.max_missing_pct,
+            )
         raise
 
     if (
@@ -169,9 +193,19 @@ def _fetch_with_cascade(
             f"(worse than {best_series.station.provider} station "
             f"{best_series.station.station_id} at {best_series.missing_temperature_pct:.2f}%)"
         )
-        return with_fallback_reason(best_series, _join_reasons(fallback_reasons))
+        return apply_series_provenance(
+            best_series,
+            fallback_reason=_join_reasons(fallback_reasons),
+            min_coverage_pct=100.0 - match_config.max_missing_pct,
+        )
 
-    return with_fallback_reason(nasa_series, _join_reasons(fallback_reasons))
+    return apply_series_provenance(
+        nasa_series,
+        source_tier="satellite_fallback",
+        compliance_warning=satellite_fallback_warning(effective_profile),
+        fallback_reason=_join_reasons(fallback_reasons),
+        min_coverage_pct=100.0 - match_config.max_missing_pct,
+    )
 
 
 def _fetch_with_client(
@@ -179,11 +213,17 @@ def _fetch_with_client(
     *,
     config: WeatherClientConfig,
     client: httpx.Client,
+    effective_profile: ProgramProfileId | None = None,
 ) -> WeatherSeries:
     tz_name = config.timezone.strip()
     validate_timezone(tz_name)
     if config.enable_station_matching:
-        return _fetch_with_cascade(validated, config=config, client=client)
+        return _fetch_with_cascade(
+            validated,
+            config=config,
+            client=client,
+            effective_profile=effective_profile,
+        )
 
     cache = _build_cache(config)
     resolved = resolve_location(
@@ -198,12 +238,19 @@ def _fetch_with_client(
         max_retries=config.max_retries,
         backoff_base_seconds=config.backoff_base_seconds,
     )
-    return provider.fetch_series(
+    nasa_series = provider.fetch_series(
         resolved,
         validated.start_date,
         validated.end_date,
         validated.granularity,
         timezone=tz_name,
+        program_profile=effective_profile,
+    )
+    return apply_series_provenance(
+        nasa_series,
+        source_tier="satellite_fallback",
+        compliance_warning=satellite_fallback_warning(effective_profile),
+        min_coverage_pct=100.0 - config.max_missing_pct,
     )
 
 
@@ -215,6 +262,8 @@ def fetch_weather_series(
     *,
     config: WeatherClientConfig | None = None,
     http_client: httpx.Client | None = None,
+    program_profile: ProgramProfileId | None = None,
+    enable_station_matching: bool = True,
 ) -> WeatherSeries:
     """Fetch an aligned historical WeatherSeries for a US or Canadian location."""
     validated = FetchWeatherInput(
@@ -222,12 +271,25 @@ def fetch_weather_series(
         start_date=start_date,
         end_date=end_date,
         granularity=granularity,
+        program_profile=program_profile,
     )
     cfg = config if config is not None else WeatherClientConfig()
+    if not enable_station_matching and cfg.enable_station_matching:
+        cfg = replace(cfg, enable_station_matching=False)
     if http_client is not None:
-        return _fetch_with_client(validated, config=cfg, client=http_client)
+        return _fetch_with_client(
+            validated,
+            config=cfg,
+            client=http_client,
+            effective_profile=validated.program_profile,
+        )
     with httpx.Client(timeout=cfg.timeout_seconds) as client:
-        return _fetch_with_client(validated, config=cfg, client=client)
+        return _fetch_with_client(
+            validated,
+            config=cfg,
+            client=client,
+            effective_profile=validated.program_profile,
+        )
 
 
 def fetch_weather(
@@ -235,9 +297,13 @@ def fetch_weather(
     *,
     config: WeatherClientConfig | None = None,
     http_client: httpx.Client | None = None,
+    program_profile: ProgramProfileId | None = None,
+    enable_station_matching: bool = True,
 ) -> FetchWeatherOutput:
-    """Execute the `fetch_weather` contract and return a FetchWeatherOutput envelope."""
+    """Execute the `fetch_weather` contract (ground-station-first by default)."""
     cfg = config if config is not None else WeatherClientConfig()
+    effective_profile = program_profile if program_profile is not None else request.program_profile
+    effective_station_matching = cfg.enable_station_matching if enable_station_matching else False
     try:
         series = fetch_weather_series(
             request.location,
@@ -246,6 +312,8 @@ def fetch_weather(
             request.granularity,
             config=cfg,
             http_client=http_client,
+            program_profile=effective_profile,
+            enable_station_matching=effective_station_matching,
         )
     except LocationResolutionError as exc:
         return FetchWeatherOutput(
@@ -281,11 +349,18 @@ def fetch_weather_with_cascade(
     *,
     config: WeatherClientConfig | None = None,
     http_client: httpx.Client | None = None,
+    program_profile: ProgramProfileId | None = None,
 ) -> FetchWeatherOutput:
-    """Execute `fetch_weather` using the V2 country-aware station-matching cascade."""
+    """Execute `fetch_weather` using the ground-station-first station-matching cascade."""
     base_cfg = config if config is not None else WeatherClientConfig()
     cascade_cfg = replace(base_cfg, enable_station_matching=True)
-    return fetch_weather(request, config=cascade_cfg, http_client=http_client)
+    return fetch_weather(
+        request,
+        config=cascade_cfg,
+        http_client=http_client,
+        program_profile=program_profile,
+        enable_station_matching=True,
+    )
 
 
 def fetch_tmy_weather(

@@ -19,6 +19,7 @@ import pandas as pd  # type: ignore[import-untyped]
 from contracts import EnergyUnit, FuelType
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import UnsupportedUnitError
+from modules.ingestion.pii_scrubber import PiiTokenizer
 
 # Exact IT calorie / Btu conversion per NIST SP 811 & US EIA.
 _MJ_PER_BTU_IT: Final[float] = 1.05505585262e-3
@@ -229,13 +230,14 @@ def get_regional_hhv_kwh_per_m3(
     )
 
 
-def normalize_unit_token(raw_unit: str) -> str:
+def normalize_unit_token(raw_unit: str, *, pii_tokenizer: PiiTokenizer | None = None) -> str:
     """Normalize a raw unit label to a canonical internal token or raise UnsupportedUnitError."""
+    safe_raw = pii_tokenizer.scrub_text(raw_unit) if pii_tokenizer is not None else raw_unit
     cleaned = raw_unit.strip().lower().replace("_", " ").replace("-", " ")
     cleaned = re.sub(r"\s+", " ", cleaned)
     if cleaned in _NON_ENERGY_UNITS:
         raise UnsupportedUnitError(
-            f"Unit '{raw_unit}' is a power/electrical demand unit, not an energy consumption unit."
+            f"Unit '{safe_raw}' is a power/electrical demand unit, not an energy consumption unit."
         )
     canonical = _UNIT_ALIASES.get(cleaned)
     if canonical is None:
@@ -243,13 +245,13 @@ def normalize_unit_token(raw_unit: str) -> str:
         compact = cleaned.replace(" ", "")
         if compact in _NON_ENERGY_UNITS:
             raise UnsupportedUnitError(
-                f"Unit '{raw_unit}' is a power/electrical demand unit, "
+                f"Unit '{safe_raw}' is a power/electrical demand unit, "
                 "not an energy consumption unit."
             )
         canonical = _UNIT_ALIASES.get(compact)
     if canonical is None:
         raise UnsupportedUnitError(
-            f"Unsupported energy unit '{raw_unit}'. "
+            f"Unsupported energy unit '{safe_raw}'. "
             f"Supported units: {sorted(set(_UNIT_ALIASES.values()))}"
         )
     return canonical
@@ -452,8 +454,9 @@ def parse_and_normalize_values(
     audit: AuditTrailBuilder | None = None,
 ) -> NormalizedValuesResult:
     """Sanitize numeric values and convert row-by-row (supporting mixed units) to `target_unit`."""
+    tokenizer = audit.pii_tokenizer if audit is not None else None
     resolved_target = target_unit if target_unit is not None else EnergyUnit.KWH
-    dst_canonical = normalize_unit_token(resolved_target.value)
+    dst_canonical = normalize_unit_token(resolved_target.value, pii_tokenizer=tokenizer)
     dst_to_kwh, dst_cite, dst_default_hhv, _ = _kwh_factor(
         dst_canonical,
         hhv_kwh_per_m3=hhv_kwh_per_m3,
@@ -491,12 +494,20 @@ def parse_and_normalize_values(
         if status == "missing":
             missing_sentinels += 1
             normalized.append(None)
-            source_units.append(normalize_unit_token(row_unit_raw) if row_unit_raw else None)
+            source_units.append(
+                normalize_unit_token(row_unit_raw, pii_tokenizer=tokenizer)
+                if row_unit_raw
+                else None
+            )
             continue
         if status == "unparseable":
             unparseable += 1
             normalized.append(None)
-            source_units.append(normalize_unit_token(row_unit_raw) if row_unit_raw else None)
+            source_units.append(
+                normalize_unit_token(row_unit_raw, pii_tokenizer=tokenizer)
+                if row_unit_raw
+                else None
+            )
             continue
 
         assert num is not None
@@ -506,7 +517,7 @@ def parse_and_normalize_values(
                 "Provide column_hints={'unit': '<unit>'} (e.g. 'kWh', 'Wh', 'therms', 'm3')."
             )
 
-        src_canonical = normalize_unit_token(row_unit_raw)
+        src_canonical = normalize_unit_token(row_unit_raw, pii_tokenizer=tokenizer)
         src_to_kwh, src_cite, src_default_hhv, src_region = _kwh_factor(
             src_canonical,
             hhv_kwh_per_m3=hhv_kwh_per_m3,
