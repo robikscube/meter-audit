@@ -19,8 +19,10 @@ from contracts.base import (
     MeterScope,
     NonNegativeFloat,
     NonNegativeInt,
+    PercentageFloat,
     PositiveFloat,
     PositiveInt,
+    ProgramProfileId,
     SchemaVersion,
     Sha256Hex,
     StrictDate,
@@ -51,6 +53,7 @@ from contracts.reporting import (
     AuditEvidenceManifest,
     ExecutiveReportPayload,
     ExploratoryTrendPayload,
+    StaticFactorChecklist,
 )
 from contracts.tariffs import TariffSchedule
 from contracts.weather import LocationQuery, WeatherSeries
@@ -205,6 +208,13 @@ class EvaluateFitInput(ContractModel):
     baseline_model_id: StrictNonEmptyStr
     baseline_model: BaselineModelArtifact | None = None
     baseline_model_path: StrictNonEmptyStr | None = None
+    program_profile: ProgramProfileId = "ashrae_14_2023"
+    target_savings_pct: NonNegativeFloat | None = None
+    annual_baseline_mwh: NonNegativeFloat | None = None
+    nre_excluded_pct: PercentageFloat | None = None
+    iv_coverage_pct: NonNegativeFloat | None = None
+    excluded_data_pct: PercentageFloat | None = None
+    has_net_export_solar: StrictBool = False
 
     @model_validator(mode="after")
     def _validate_model_id(self) -> EvaluateFitInput:
@@ -307,6 +317,10 @@ class DetectNreInput(ContractModel):
     method: NreMethod = "pelt_l2"
     penalty_multiplier: PositiveFloat = 3.0
     min_segment_size: PositiveInt | None = None
+    apply_lbnl_rule_1: StrictBool = True
+    rule1_slope_threshold: PositiveFloat = 0.75
+    rule1_min_segment_days: PositiveInt = 14
+    rule1_proximity_k: PositiveFloat = 2.5
 
     @model_validator(mode="after")
     def _validate_inputs(self) -> DetectNreInput:
@@ -482,6 +496,9 @@ class CompareRetrofitPeriodsInput(ContractModel):
     run_nre_detection: StrictBool = False
     nre_method: NreMethod = "pelt_l2"
     nre_penalty_multiplier: PositiveFloat = 3.0
+    program_profile: ProgramProfileId = "ashrae_14_2023"
+    target_savings_pct: NonNegativeFloat | None = None
+    apply_lbnl_rule_1: StrictBool = True
 
     @model_validator(mode="after")
     def _validate_inputs(self) -> CompareRetrofitPeriodsInput:
@@ -776,4 +793,37 @@ class ListPreAuditFlagsOutput(ContractModel):
                 raise ValueError(f"error_message is required when status is '{self.status}'.")
             if self.flags:
                 raise ValueError(f"flags must be empty when status is '{self.status}'.")
+        return self
+
+
+class RecordStaticFactorChecklistInput(ContractModel):
+    """Input contract for V2.7 MCP tool `record_static_factor_checklist`."""
+
+    checklist: StaticFactorChecklist
+
+
+class RecordStaticFactorChecklistOutput(ContractModel):
+    """Output contract for V2.7 MCP tool `record_static_factor_checklist`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    checklist: StaticFactorChecklist | None = None
+    flags_json_path: StrictNonEmptyStr | None = None
+    checklist_md_path: StrictNonEmptyStr | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> RecordStaticFactorChecklistOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.checklist is not None,
+            error_message=self.error_message,
+            payload_field="checklist",
+        )
+        if self.status == ToolStatus.OK and (
+            self.flags_json_path is None or self.checklist_md_path is None
+        ):
+            raise ValueError(
+                "flags_json_path and checklist_md_path are required when status is 'ok'."
+            )
         return self

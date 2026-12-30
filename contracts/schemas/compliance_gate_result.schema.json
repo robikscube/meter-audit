@@ -1,0 +1,81 @@
+{
+  "additionalProperties": false,
+  "description": "Single deterministic pass/fail/informational gate under a North American ProgramProfile.",
+  "properties": {
+    "binding": {
+      "title": "Binding",
+      "type": "boolean"
+    },
+    "detail": {
+      "minLength": 1,
+      "title": "Detail",
+      "type": "string"
+    },
+    "gate_id": {
+      "minLength": 1,
+      "title": "Gate Id",
+      "type": "string"
+    },
+    "label": {
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "observed_value": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Observed Value"
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail",
+        "informational",
+        "not_applicable"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "threshold_value": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Threshold Value"
+    },
+    "unit": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Unit"
+    }
+  },
+  "required": [
+    "gate_id",
+    "label",
+    "binding",
+    "status",
+    "detail"
+  ],
+  "title": "ComplianceGateResult",
+  "type": "object"
+}

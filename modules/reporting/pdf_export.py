@@ -41,6 +41,7 @@ from contracts import (
     NreDetectionResult,
     ReportBrandingConfig,
     SlopeBreakDiagnostic,
+    StaticFactorChecklist,
 )
 from modules.reporting.charts import (
     generate_actual_vs_counterfactual_chart,
@@ -54,9 +55,13 @@ from modules.reporting.i18n import (
 )
 from modules.reporting.templates import (
     _executive_bullets,
+    _failure_diagnosis_label,
     _format_confidence_pct,
+    _format_gate_value,
     _format_pct,
     _format_rate,
+    _static_factor_rows,
+    _static_factor_status_label,
     _status_label,
     format_currency,
     format_metric_number,
@@ -187,6 +192,7 @@ def export_executive_pdf(
     dual_fuel_summary: DualFuelAccountResult | None = None,
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
+    static_factor_checklist: StaticFactorChecklist | None = None,
 ) -> Path:
     """Render a deterministic, number-grounded EN/FR executive M&V 2.0 PDF report.
 
@@ -222,6 +228,11 @@ def export_executive_pdf(
         slope_break_diagnostic
         if slope_break_diagnostic is not None
         else (payload.slope_break_diagnostic or payload.savings.slope_break_diagnostic)
+    )
+    effective_sfc = (
+        static_factor_checklist
+        if static_factor_checklist is not None
+        else payload.static_factor_checklist
     )
     accent_hex = validate_accent_color(
         effective_branding.accent_color_hex if effective_branding is not None else None
@@ -773,6 +784,244 @@ def export_executive_pdf(
         )
         story.append(two_col)
 
+        # Optional v2.7.0 Program Compliance Profile Verdict
+        if fit.program_verdict is not None:
+            verdict = fit.program_verdict
+            v_badge = t(effective_locale, "pass") if verdict.passed else t(effective_locale, "fail")
+            story.append(
+                Paragraph(
+                    _esc(
+                        f"{t(effective_locale, 'program_compliance_heading')} "
+                        f"({verdict.profile_name} - {v_badge})"
+                    ).upper(),
+                    section_style,
+                )
+            )
+            story.append(
+                Paragraph(
+                    f"<b>{_esc(t(effective_locale, 'program_profile'))}:</b> "
+                    f"{_esc(verdict.profile_name)} ({_esc(verdict.profile_id)})  |  "
+                    f"<b>{_esc(t(effective_locale, 'vintage'))}:</b> {_esc(verdict.vintage)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'overall_verdict'))}:</b> {_esc(v_badge)}",
+                    meta_style,
+                )
+            )
+            story.append(Spacer(1, 3))
+            gate_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "gate")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "gate_type")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "observed")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "threshold")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "status")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "detail")), cell_bold_style),
+                ]
+            ]
+            for gate in verdict.gates:
+                g_type = (
+                    t(effective_locale, "binding")
+                    if gate.binding
+                    else t(effective_locale, "informational")
+                )
+                gate_data.append(
+                    [
+                        Paragraph(_esc(gate.label), cell_style),
+                        g_type,
+                        _format_gate_value(gate.observed_value, gate.unit, effective_locale),
+                        _format_gate_value(gate.threshold_value, gate.unit, effective_locale),
+                        _status_label(gate.status, effective_locale),
+                        Paragraph(_esc(gate.detail), cell_style),
+                    ]
+                )
+            gate_tbl = Table(
+                gate_data,
+                colWidths=[
+                    1.4 * inch,
+                    0.85 * inch,
+                    0.85 * inch,
+                    0.9 * inch,
+                    0.8 * inch,
+                    2.7 * inch,
+                ],
+                repeatRows=1,
+            )
+            gate_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
+                        ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
+                        ("FONTSIZE", (0, 1), (-1, -1), 7.0),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(gate_tbl)
+            if (
+                not verdict.passed
+                or verdict.failure_diagnosis != "none"
+                or verdict.routing_guidance
+            ):
+                story.append(Spacer(1, 4))
+                diag_lines = [
+                    f"<b>{_esc(t(effective_locale, 'failure_diagnosis'))}:</b> "
+                    f"{_esc(_failure_diagnosis_label(verdict.failure_diagnosis, effective_locale))}"
+                ]
+                if verdict.routing_guidance:
+                    diag_lines.append(
+                        f"<b>{_esc(t(effective_locale, 'routing_guidance'))}:</b> "
+                        + "; ".join(_esc(g) for g in verdict.routing_guidance)
+                    )
+                diag_tbl = Table(
+                    [[Paragraph("<br/>".join(diag_lines), cell_style)]],
+                    colWidths=[content_width],
+                )
+                diag_tbl.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, -1), _WARN_BG),
+                            ("LINEBEFORE", (0, 0), (0, -1), 2.5, _WARN_FG),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ]
+                    )
+                )
+                story.append(diag_tbl)
+
+        # Optional v2.7.0 MDS & Granularity Triage
+        if fit.mds_triage is not None:
+            mds = fit.mds_triage
+            mds_conf_str = _format_confidence_pct(mds.confidence_level, effective_locale)
+            story.append(
+                Paragraph(_esc(t(effective_locale, "mds_triage_heading").upper()), section_style)
+            )
+            mds_data: list[list[Any]] = [
+                [
+                    Paragraph(_esc(t(effective_locale, "metric")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "value")), cell_bold_style),
+                ],
+                [
+                    t(effective_locale, "mds_floor_pct"),
+                    _format_pct(mds.mds_pct, effective_locale),
+                ],
+            ]
+            if mds.mds_mwh_per_year is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "mds_floor_mwh"),
+                        f"{format_metric_number(mds.mds_mwh_per_year, effective_locale)} "
+                        f"{t(effective_locale, 'mwh_per_year')}",
+                    ]
+                )
+            mds_data.append(
+                [
+                    t(effective_locale, "fsu_ceiling"),
+                    f"{_format_pct(mds.fsu_ceiling_pct, effective_locale)} "
+                    f"({mds_conf_str} {t(effective_locale, 'confidence')})",
+                ]
+            )
+            if mds.cv_rmse_autocorr_pct is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "cv_rmse_autocorr"),
+                        _format_pct(mds.cv_rmse_autocorr_pct, effective_locale),
+                    ]
+                )
+            mds_data.append(
+                [
+                    t(effective_locale, "n_prime_effective"),
+                    f"{format_metric_number(mds.n_prime_effective, effective_locale)} / "
+                    f"{format_metric_number(mds.n_baseline, effective_locale)}",
+                ]
+            )
+            if mds.target_savings_pct is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "target_savings"),
+                        _format_pct(mds.target_savings_pct, effective_locale),
+                    ]
+                )
+            if mds.clears_mds is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "clears_mds"),
+                        t(effective_locale, "pass")
+                        if mds.clears_mds
+                        else t(effective_locale, "fail"),
+                    ]
+                )
+            if mds.program_cliff_pct is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "program_cliff"),
+                        _format_pct(mds.program_cliff_pct, effective_locale),
+                    ]
+                )
+            if mds.clears_program_cliff is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "clears_program_cliff"),
+                        t(effective_locale, "pass")
+                        if mds.clears_program_cliff
+                        else t(effective_locale, "fail"),
+                    ]
+                )
+            if mds.upgrade_to_daily_mds_pct is not None:
+                upg_txt = _format_pct(mds.upgrade_to_daily_mds_pct, effective_locale)
+                if mds.upgrade_assumed_rho is not None:
+                    upg_txt += (
+                        f" ({t(effective_locale, 'assumed_rho')} = "
+                        f"{format_metric_number(mds.upgrade_assumed_rho, effective_locale)})"
+                    )
+                mds_data.append([t(effective_locale, "granularity_upgrade"), upg_txt])
+            if mds.daily_aggregated_cv_rmse_pct is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "daily_aggregated_cv_rmse"),
+                        _format_pct(mds.daily_aggregated_cv_rmse_pct, effective_locale),
+                    ]
+                )
+            if mds.daily_aggregated_mds_pct is not None:
+                mds_data.append(
+                    [
+                        t(effective_locale, "daily_aggregated_mds"),
+                        _format_pct(mds.daily_aggregated_mds_pct, effective_locale),
+                    ]
+                )
+            mds_tbl = Table(mds_data, colWidths=[3.8 * inch, content_width - 3.8 * inch])
+            mds_tbl.setStyle(sub_tbl_style)
+            story.append(mds_tbl)
+            if mds.hourly_autocorr_caveat is not None:
+                story.append(Spacer(1, 4))
+                cav_tbl = Table(
+                    [
+                        [
+                            Paragraph(
+                                f"<b>{_esc(t(effective_locale, 'hourly_autocorr_caveat_label'))}:"
+                                f"</b> {_esc(mds.hourly_autocorr_caveat)}",
+                                cell_style,
+                            )
+                        ]
+                    ],
+                    colWidths=[content_width],
+                )
+                cav_tbl.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, -1), _WARN_BG),
+                            ("LINEBEFORE", (0, 0), (0, -1), 2.5, _WARN_FG),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ]
+                    )
+                )
+                story.append(cav_tbl)
+
         # Optional Dual-Fuel Net Site Summary Table
         if effective_dual_fuel is not None:
             df = effective_dual_fuel
@@ -1172,6 +1421,29 @@ def export_executive_pdf(
                     body_style,
                 )
             )
+            if nre_result.filtered_nre_summary is not None:
+                fnre = nre_result.filtered_nre_summary
+                story.append(
+                    Paragraph(
+                        f"<b>{_esc(t(effective_locale, 'nre_filter_method'))}:</b> "
+                        f"{_esc(fnre.filter_method)}  |  "
+                        f"{_esc(t(effective_locale, 'nre_raw_pelt_breaks'))}: "
+                        f"{format_metric_number(fnre.raw_pelt_break_count, effective_locale)}  |  "
+                        f"{_esc(t(effective_locale, 'nre_filtered_breaks'))}: "
+                        f"{format_metric_number(fnre.filtered_break_count, effective_locale)}  |  "
+                        f"{_esc(t(effective_locale, 'nre_suppressed_breaks'))}: "
+                        f"{format_metric_number(fnre.suppressed_break_count, effective_locale)}"
+                        "  |  "
+                        f"{_esc(t(effective_locale, 'nre_rule1_params'))}: "
+                        f"{_esc(t(effective_locale, 'nre_slope_threshold'))} &gt;= "
+                        f"{format_metric_number(fnre.slope_threshold, effective_locale)}, "
+                        f"{_esc(t(effective_locale, 'nre_min_segment_days'))} &gt;= "
+                        f"{format_metric_number(fnre.min_segment_days, effective_locale)}, "
+                        f"{_esc(t(effective_locale, 'nre_proximity_k'))} = "
+                        f"{format_metric_number(fnre.proximity_k, effective_locale)}",
+                        meta_style,
+                    )
+                )
             story.append(Spacer(1, 4))
 
             if not has_nre_chart:
@@ -1304,6 +1576,79 @@ def export_executive_pdf(
                 )
             )
             story.append(nra_tbl)
+
+        # 8c. Optional v2.7.0 Pre-Retrofit Static Factor & Disqualifier Checklist
+        if effective_sfc is not None:
+            sfc = effective_sfc
+            sfc_badge = (
+                t(effective_locale, "static_factor_risk_detected")
+                if sfc.disqualifier_risk_detected
+                else t(effective_locale, "static_factor_no_risk")
+            )
+            story.append(
+                Paragraph(
+                    _esc(f"{t(effective_locale, 'static_factor_heading')} ({sfc_badge})").upper(),
+                    section_style,
+                )
+            )
+            story.append(
+                Paragraph(
+                    f"<b>{_esc(t(effective_locale, 'static_factor_checklist_id'))}:</b> "
+                    f"{_esc(sfc.checklist_id)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'program_profile'))}:</b> "
+                    f"{_esc(sfc.program_profile)}  |  "
+                    f"<b>{_esc(t(effective_locale, 'static_factor_recorded_at'))}:</b> "
+                    f"{_esc(sfc.recorded_at.isoformat())}",
+                    meta_style,
+                )
+            )
+            story.append(Spacer(1, 3))
+            sfc_data: list[list[Any]] = [
+                [
+                    Paragraph(
+                        _esc(t(effective_locale, "static_factor_dimension")), cell_bold_style
+                    ),
+                    Paragraph(_esc(t(effective_locale, "status")), cell_bold_style),
+                    Paragraph(_esc(t(effective_locale, "static_factor_notes")), cell_bold_style),
+                ]
+            ]
+            for dim_label, raw_status, notes_str in _static_factor_rows(sfc, effective_locale):
+                sfc_data.append(
+                    [
+                        Paragraph(_esc(dim_label), cell_style),
+                        _static_factor_status_label(raw_status, effective_locale),
+                        Paragraph(_esc(notes_str), cell_style),
+                    ]
+                )
+            sfc_tbl = Table(
+                sfc_data,
+                colWidths=[2.55 * inch, 0.95 * inch, content_width - 3.5 * inch],
+                repeatRows=1,
+            )
+            sfc_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, 0), _HEADER_BG),
+                        ("GRID", (0, 0), (-1, -1), 0.4, _BORDER),
+                        ("FONTSIZE", (0, 1), (-1, -1), 7.0),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(sfc_tbl)
+            if sfc.summary_note is not None:
+                story.append(Spacer(1, 3))
+                story.append(
+                    Paragraph(
+                        f"<b>{_esc(t(effective_locale, 'static_factor_summary'))}:</b> "
+                        f"{_esc(sfc.summary_note)}",
+                        meta_style,
+                    )
+                )
 
         # 9. Data Quality & Audit Trail
         suff = profile.sufficiency

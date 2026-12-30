@@ -39,7 +39,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_5_and_backward_compatibility() -> None:
-    assert SCHEMA_VERSION == "2.6.0"
+    assert SCHEMA_VERSION == "2.7.0"
     fmt_zip: AuditBundleFormat = "zip"
     fmt_dir: AuditBundleFormat = "directory"
     assert (fmt_zip, fmt_dir) == ("zip", "directory")

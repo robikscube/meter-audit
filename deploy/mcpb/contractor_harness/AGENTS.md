@@ -13,7 +13,7 @@ All file reads and writes are strictly confined to this workspace directory:
 | :--- | :--- | :--- |
 | **`/raw/`** | **Immutable — Never Modify or Delete** | Original client utility bills (PDF, CSV, XLSX, Green Button ESPI XML) and source weather files. Keep filenames traceable to what the client delivered. |
 | **`/cleaned/`** | **Versioned Prep Only** | Normalized, chat-agent-prepared CSV/XLSX tables (e.g. `site_a_electric_daily_v1.csv`). Never overwrite `/raw/`; write a new versioned file and document every cleanup step. |
-| **`/logs/`** | **Eager Non-Destructive Audit Trail** | `pre_audit_flags.json` and `pre_audit_checklist.md` (persisted automatically from the review board), plus deterministic baseline model JSON artifacts under `logs/baseline_models/`. |
+| **`/logs/`** | **Eager Non-Destructive Audit Trail** | `pre_audit_flags.json` and `pre_audit_checklist.md` (persisted automatically from the review board and `record_static_factor_checklist`), plus deterministic baseline model JSON artifacts under `logs/baseline_models/`. |
 | **`/exports/`** | **Final Deliverables & Evidence Bundles** | ReportLab executive PDFs, RETScreen CSV/XLSX handoffs, and SHA-256 Audit Evidence Bundles (`.zip` + `manifest.json`). |
 
 ---
@@ -36,7 +36,16 @@ All file reads and writes are strictly confined to this workspace directory:
 
 ---
 
-## 4. Cloud-Synced Folders (OneDrive / Google Drive / Dropbox)
+## 4. Program Compliance Triage, MDS & Static Factor Checklist (`v2.7.0`)
+
+- **Versioned Program Compliance Profiles (`program_profile`):** Pass an explicit `program_profile` preset on `evaluate_fit` and `compare_retrofit_periods` (`ashrae_14_2023` default, `ieso_epp_v1_2_2`, `ieso_xlerate_v3_2`, `ens_p4p`, `hq_sge_sem`, or `cpuc_nmec_v2_1`) to screen fit, data coverage, uncertainty, and payout-cliff gates fail-closed.
+- **Annex B MDS Triage:** Report only deterministic Minimum Detectable Savings (`F_min` % and `MWh/yr`), payout-cliff verdicts, monthly-to-daily granularity-upgrade projections, and—for hourly AMI models—the mandatory `HOURLY_AUTOCORR_CAVEAT` alongside companion daily-aggregated CV(RMSE)/MDS emitted by `evaluate_fit`.
+- **LBNL Rule 1 NRE Post-Filtering:** On `detect_nre` and `compare_retrofit_periods`, Rule 1 filters noisy `ruptures` PELT breaks (`slope >= 0.75`, `minimum_segment_length >= 14` days) while preserving raw PELT counts as metadata—report filtered high-confidence breaks as primary flags without altering verified `opendsm` savings.
+- **Pre-Retrofit Static Factor Checklist (`record_static_factor_checklist`):** Before locking a baseline, prompt the user in chat across all **5 utility disqualifier dimensions** (`upcoming_24mo_renovations`, `occupancy_or_shift_changes`, `planned_solar_pv_or_ev`, `fuel_switching_boundaries`, and `pos_rebate_clawback_conflicts`) and call `record_static_factor_checklist` to persist responses non-destructively to `/logs/pre_audit_flags.json` and `/logs/pre_audit_checklist.md` (never mutating `/raw/`).
+
+---
+
+## 5. Cloud-Synced Folders (OneDrive / Google Drive / Dropbox)
 
 - If this project folder lives inside OneDrive, Google Drive, or Dropbox, enable **"Always keep on this device"** / offline availability so online-only placeholder stubs are readable locally and inside Docker.
 - Leave cloud-sync metadata files (e.g., `desktop.ini`, `.dropbox`, `.tmp.driveupload`, `.DS_Store`) untouched.

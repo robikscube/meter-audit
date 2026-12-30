@@ -37,7 +37,9 @@ from contracts import (
     PaginateMeterRowsOutput,
     PreAuditFlag,
     PreAuditFlagsLog,
+    RecordStaticFactorChecklistOutput,
     SavePreAuditFlagOutput,
+    StaticFactorChecklist,
     ToolStatus,
 )
 from modules.mcp_server.security import SecurityValidationError, resolve_workspace_path
@@ -696,7 +698,11 @@ def _escape_md_inline(value: str) -> str:
     return " ".join(value.replace("|", "\\|").splitlines()).strip()
 
 
-def render_pre_audit_checklist_markdown(log: PreAuditFlagsLog) -> str:
+def render_pre_audit_checklist_markdown(
+    log: PreAuditFlagsLog,
+    *,
+    static_factor_checklist: StaticFactorChecklist | None = None,
+) -> str:
     """Deterministically render ``logs/pre_audit_checklist.md`` from a ``PreAuditFlagsLog``."""
     lines: list[str] = [
         "# Pre-Audit Review Checklist",
@@ -734,6 +740,46 @@ def render_pre_audit_checklist_markdown(log: PreAuditFlagsLog) -> str:
                 f"(`{flag.target_type}: {safe_target_id}`, `{date_span}`) — "
                 f"{safe_note} *({flag.created_at.isoformat()})*"
             )
+
+    if static_factor_checklist is not None:
+        risk_label = "YES" if static_factor_checklist.disqualifier_risk_detected else "NO"
+        lines.extend(
+            [
+                "",
+                "## Pre-Retrofit Static Factor & Disqualifier Checklist",
+                "",
+                f"- **Checklist ID:** `{_escape_md_inline(static_factor_checklist.checklist_id)}`",
+                f"- **Site ID:** `{_escape_md_inline(static_factor_checklist.site_id)}`",
+                f"- **Program Profile:** `{static_factor_checklist.program_profile}`",
+                f"- **Recorded At:** `{static_factor_checklist.recorded_at.isoformat()}`",
+                f"- **Disqualifier Risk Detected:** `{risk_label}`",
+            ]
+        )
+        if static_factor_checklist.summary_note is not None:
+            lines.append(
+                f"- **Summary Note:** {_escape_md_inline(static_factor_checklist.summary_note)}"
+            )
+        dimensions = (
+            ("Upcoming 24-Month Renovations", static_factor_checklist.upcoming_24mo_renovations),
+            ("Occupancy or Shift Changes", static_factor_checklist.occupancy_or_shift_changes),
+            ("Planned Solar PV or EV Chargers", static_factor_checklist.planned_solar_pv_or_ev),
+            ("Fuel-Switching Boundaries", static_factor_checklist.fuel_switching_boundaries),
+            (
+                "Point-of-Sale Rebate / Clawback Conflicts",
+                static_factor_checklist.pos_rebate_clawback_conflicts,
+            ),
+        )
+        lines.extend(
+            [
+                "",
+                "| Disqualifier Dimension | Status | Notes |",
+                "| :--- | :---: | :--- |",
+            ]
+        )
+        for label, resp in dimensions:
+            note_cell = _escape_md_inline(resp.notes) or "—"
+            lines.append(f"| {label} | `{resp.status}` | {note_cell} |")
+
     lines.append("")
     return "\n".join(lines)
 
@@ -760,11 +806,37 @@ def _resolve_logs_paths(workspace_dir: Path) -> tuple[Path, Path, Path]:
     return logs_dir, flags_path, checklist_path
 
 
-def _load_existing_flags_log(flags_path: Path) -> PreAuditFlagsLog | None:
+def _load_existing_flags_state(
+    flags_path: Path,
+) -> tuple[PreAuditFlagsLog | None, StaticFactorChecklist | None]:
+    """Load ``logs/pre_audit_flags.json`` preserving optional ``static_factor_checklist``."""
     if not flags_path.exists():
-        return None
+        return None, None
     raw_text = flags_path.read_text(encoding="utf-8")
-    return PreAuditFlagsLog.model_validate_json(raw_text)
+    parsed = json.loads(raw_text)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"'{FLAGS_JSON_REL}' root must be a JSON object.")
+    raw_checklist = parsed.pop("static_factor_checklist", None)
+    checklist = (
+        StaticFactorChecklist.model_validate(raw_checklist)
+        if raw_checklist is not None
+        else None
+    )
+    flags_log = PreAuditFlagsLog.model_validate(parsed)
+    return flags_log, checklist
+
+
+def _serialize_flags_state(
+    log: PreAuditFlagsLog,
+    *,
+    static_factor_checklist: StaticFactorChecklist | None = None,
+) -> str:
+    """Serialize ``PreAuditFlagsLog`` plus optional ``static_factor_checklist`` to JSON."""
+    if static_factor_checklist is None:
+        return log.model_dump_json(indent=2) + "\n"
+    payload = log.model_dump(mode="json")
+    payload["static_factor_checklist"] = static_factor_checklist.model_dump(mode="json")
+    return json.dumps(payload, indent=2) + "\n"
 
 
 def save_pre_audit_flag_impl(
@@ -795,7 +867,7 @@ def save_pre_audit_flag_impl(
         )
 
     try:
-        existing_log = _load_existing_flags_log(flags_path)
+        existing_log, existing_checklist = _load_existing_flags_state(flags_path)
     except (OSError, ValidationError, ValueError, json.JSONDecodeError) as exc:
         return SavePreAuditFlagOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -835,8 +907,14 @@ def save_pre_audit_flag_impl(
 
     try:
         logs_dir.mkdir(parents=True, exist_ok=True)
-        _atomic_write_text(flags_path, new_log.model_dump_json(indent=2) + "\n")
-        checklist_md = render_pre_audit_checklist_markdown(new_log)
+        _atomic_write_text(
+            flags_path,
+            _serialize_flags_state(new_log, static_factor_checklist=existing_checklist),
+        )
+        checklist_md = render_pre_audit_checklist_markdown(
+            new_log,
+            static_factor_checklist=existing_checklist,
+        )
         _atomic_write_text(checklist_path, checklist_md)
     except OSError as exc:
         return SavePreAuditFlagOutput(
@@ -850,6 +928,84 @@ def save_pre_audit_flag_impl(
         status=ToolStatus.OK,
         flag=persisted_flag,
         total_flags=len(ordered_flags),
+        flags_json_path=str(flags_path),
+        checklist_md_path=str(checklist_path),
+    )
+
+
+def record_static_factor_checklist_impl(
+    checklist: StaticFactorChecklist,
+    *,
+    workspace_dir: Path | None,
+) -> RecordStaticFactorChecklistOutput:
+    """Atomically persist a ``StaticFactorChecklist`` alongside existing flags in ``logs/``."""
+    if workspace_dir is None:
+        return RecordStaticFactorChecklistOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            checklist=None,
+            error_message=(
+                "workspace_dir must be configured for tool 'record_static_factor_checklist'."
+            ),
+        )
+
+    try:
+        logs_dir, flags_path, checklist_path = _resolve_logs_paths(workspace_dir)
+    except SecurityValidationError as exc:
+        return RecordStaticFactorChecklistOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            checklist=None,
+            error_message=str(exc),
+        )
+
+    try:
+        existing_log, _existing_checklist = _load_existing_flags_state(flags_path)
+    except (OSError, ValidationError, ValueError, json.JSONDecodeError) as exc:
+        return RecordStaticFactorChecklistOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            checklist=None,
+            error_message=f"Existing '{FLAGS_JSON_REL}' is invalid or unreadable: {exc}",
+        )
+
+    existing_flags = existing_log.flags if existing_log is not None else ()
+    resolved_site_id = (
+        existing_log.site_id
+        if (existing_log is not None and existing_log.site_id is not None)
+        else checklist.site_id
+    )
+    now_utc = datetime.now(UTC)
+    recorded_utc = checklist.recorded_at.astimezone(UTC)
+    candidates = [now_utc, recorded_utc]
+    if existing_log is not None:
+        candidates.append(existing_log.updated_at.astimezone(UTC))
+    updated_at = max(candidates)
+
+    new_log = PreAuditFlagsLog(
+        site_id=resolved_site_id,
+        updated_at=updated_at,
+        flags=existing_flags,
+    )
+
+    try:
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(
+            flags_path,
+            _serialize_flags_state(new_log, static_factor_checklist=checklist),
+        )
+        checklist_md = render_pre_audit_checklist_markdown(
+            new_log,
+            static_factor_checklist=checklist,
+        )
+        _atomic_write_text(checklist_path, checklist_md)
+    except OSError as exc:
+        return RecordStaticFactorChecklistOutput(
+            status=ToolStatus.ERROR,
+            checklist=None,
+            error_message=f"Failed to persist static factor checklist: {exc}",
+        )
+
+    return RecordStaticFactorChecklistOutput(
+        status=ToolStatus.OK,
+        checklist=checklist,
         flags_json_path=str(flags_path),
         checklist_md_path=str(checklist_path),
     )
@@ -888,7 +1044,7 @@ def list_pre_audit_flags_impl(
         )
 
     try:
-        existing_log = _load_existing_flags_log(flags_path)
+        existing_log, _existing_checklist = _load_existing_flags_state(flags_path)
     except (OSError, ValidationError, ValueError, json.JSONDecodeError) as exc:
         return ListPreAuditFlagsOutput(
             status=ToolStatus.VALIDATION_ERROR,

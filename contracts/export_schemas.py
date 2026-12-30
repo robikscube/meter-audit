@@ -20,10 +20,14 @@ from contracts.mcp_app import (
 from contracts.meter import MeterProfile, MeterSeries
 from contracts.mv import (
     BaselineModelArtifact,
+    ComplianceGateResult,
     DualFuelAccountResult,
+    FilteredNreSummary,
     GoodnessOfFitResult,
     ManualNraEntry,
+    MdsTriageResult,
     NreDetectionResult,
+    ProgramComplianceVerdict,
     SavingsResult,
     SlopeBreakDiagnostic,
 )
@@ -36,6 +40,7 @@ from contracts.reporting import (
     ExecutiveReportPayload,
     ExploratoryTrendPayload,
     ReportBrandingConfig,
+    StaticFactorChecklist,
 )
 from contracts.tariffs import GridEmissionFactor, TariffSchedule
 from contracts.tools import (
@@ -66,6 +71,8 @@ from contracts.tools import (
     PaginateMeterRowsOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    RecordStaticFactorChecklistInput,
+    RecordStaticFactorChecklistOutput,
     SavePreAuditFlagInput,
     SavePreAuditFlagOutput,
     VerifyAuditBundleInput,
@@ -136,6 +143,13 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "save_pre_audit_flag_output": SavePreAuditFlagOutput,
     "list_pre_audit_flags_input": ListPreAuditFlagsInput,
     "list_pre_audit_flags_output": ListPreAuditFlagsOutput,
+    "compliance_gate_result": ComplianceGateResult,
+    "program_compliance_verdict": ProgramComplianceVerdict,
+    "mds_triage_result": MdsTriageResult,
+    "filtered_nre_summary": FilteredNreSummary,
+    "static_factor_checklist": StaticFactorChecklist,
+    "record_static_factor_checklist_input": RecordStaticFactorChecklistInput,
+    "record_static_factor_checklist_output": RecordStaticFactorChecklistOutput,
 }
 
 

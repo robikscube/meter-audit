@@ -21,16 +21,28 @@ from contracts.base import (
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
+    ProgramProfileId,
     RSquaredFloat,
     SchemaVersion,
     StrictDate,
     StrictNonEmptyStr,
+    UnitIntervalFloat,
 )
 from contracts.meter import DataSufficiencyReport
 from contracts.tariffs import GridEmissionFactor
 
 NreMethod = Literal["pelt_l2", "pelt_l1", "pelt_rbf"]
 NreSeverity = Literal["low", "moderate", "high"]
+ComplianceGateStatus = Literal["pass", "fail", "informational", "not_applicable"]
+ComplianceFailureDiagnosis = Literal[
+    "none",
+    "insufficient_granularity",
+    "non_weather_load",
+    "net_export_solar",
+    "data_coverage",
+    "scale_or_cliff",
+    "multiple",
+]
 ManualNraCategory = Literal[
     "occupancy_change",
     "schedule_change",
@@ -139,6 +151,123 @@ class BaselineModelArtifact(ContractModel):
         return self
 
 
+class ComplianceGateResult(ContractModel):
+    """Single deterministic pass/fail/informational gate under a North American ProgramProfile."""
+
+    gate_id: StrictNonEmptyStr
+    label: StrictNonEmptyStr
+    binding: StrictBool
+    status: ComplianceGateStatus
+    observed_value: FiniteFloat | None = None
+    threshold_value: FiniteFloat | None = None
+    unit: StrictNonEmptyStr | None = None
+    detail: StrictNonEmptyStr
+
+
+class ProgramComplianceVerdict(ContractModel):
+    """Versioned North American utility program compliance verdict returned by `evaluate_fit`."""
+
+    profile_id: ProgramProfileId
+    profile_name: StrictNonEmptyStr
+    vintage: StrictNonEmptyStr
+    passed: StrictBool
+    gates: tuple[ComplianceGateResult, ...] = Field(min_length=1)
+    failure_diagnosis: ComplianceFailureDiagnosis = "none"
+    routing_guidance: tuple[StrictNonEmptyStr, ...] = ()
+
+    @model_validator(mode="after")
+    def _validate_verdict(self) -> ProgramComplianceVerdict:
+        expected_passed = all(g.status == "pass" for g in self.gates if g.binding)
+        if self.passed != expected_passed:
+            raise ValueError(
+                f"passed ({self.passed}) must equal whether all binding gates passed "
+                f"({expected_passed})."
+            )
+        return self
+
+
+class MdsTriageResult(ContractModel):
+    """Deterministic ASHRAE Guideline 14 Annex B MDS & granularity-upgrade triage output."""
+
+    profile_id: ProgramProfileId
+    granularity: Granularity
+    confidence_level: ConfidenceLevelFloat
+    fsu_ceiling_pct: PositiveFloat
+    t_statistic: PositiveFloat
+    n_baseline: PositiveInt
+    n_prime_raw: PositiveFloat
+    n_prime_effective: PositiveFloat
+    m_reporting: PositiveInt
+    num_model_params: PositiveInt
+    lag1_autocorr: FiniteFloat | None = None
+    cv_rmse_pct: NonNegativeFloat
+    cv_rmse_autocorr_pct: NonNegativeFloat | None = None
+    mds_pct: NonNegativeFloat
+    mds_mwh_per_year: NonNegativeFloat | None = None
+    target_savings_pct: NonNegativeFloat | None = None
+    program_cliff_pct: NonNegativeFloat | None = None
+    clears_mds: StrictBool | None = None
+    clears_program_cliff: StrictBool | None = None
+    upgrade_to_daily_mds_pct: NonNegativeFloat | None = None
+    upgrade_assumed_rho: UnitIntervalFloat | None = None
+    hourly_autocorr_caveat: StrictNonEmptyStr | None = None
+    daily_aggregated_cv_rmse_pct: NonNegativeFloat | None = None
+    daily_aggregated_mds_pct: NonNegativeFloat | None = None
+
+    @model_validator(mode="after")
+    def _validate_mds_triage(self) -> MdsTriageResult:
+        if self.granularity == Granularity.HOURLY and self.hourly_autocorr_caveat is None:
+            raise ValueError("hourly_autocorr_caveat is required when granularity is 'hourly'.")
+        if self.n_prime_effective > self.n_baseline + 1e-9:
+            raise ValueError(
+                f"n_prime_effective ({self.n_prime_effective}) cannot exceed "
+                f"n_baseline ({self.n_baseline})."
+            )
+        if self.target_savings_pct is not None and self.clears_mds is not None:
+            expected_clears_mds = self.target_savings_pct >= self.mds_pct
+            if self.clears_mds != expected_clears_mds:
+                raise ValueError(
+                    f"clears_mds ({self.clears_mds}) is inconsistent with "
+                    f"target_savings_pct ({self.target_savings_pct}) vs. mds_pct ({self.mds_pct})."
+                )
+        if (
+            self.target_savings_pct is not None
+            and self.program_cliff_pct is not None
+            and self.clears_program_cliff is not None
+        ):
+            expected_clears_cliff = self.target_savings_pct >= self.program_cliff_pct
+            if self.clears_program_cliff != expected_clears_cliff:
+                raise ValueError(
+                    f"clears_program_cliff ({self.clears_program_cliff}) is inconsistent with "
+                    f"target_savings_pct ({self.target_savings_pct}) vs. "
+                    f"program_cliff_pct ({self.program_cliff_pct})."
+                )
+        return self
+
+
+class FilteredNreSummary(ContractModel):
+    """LBNL Rule 1 post-filtering metadata layered over raw `ruptures` PELT breaks."""
+
+    filter_applied: StrictBool = True
+    filter_method: Literal["lbnl_rule_1", "none"] = "lbnl_rule_1"
+    raw_pelt_break_count: NonNegativeInt
+    filtered_break_count: NonNegativeInt
+    suppressed_break_count: NonNegativeInt
+    slope_threshold: PositiveFloat = 0.75
+    min_segment_days: PositiveInt = 14
+    proximity_k: PositiveFloat = 2.5
+
+    @model_validator(mode="after")
+    def _validate_counts(self) -> FilteredNreSummary:
+        if self.filtered_break_count + self.suppressed_break_count != self.raw_pelt_break_count:
+            raise ValueError(
+                f"filtered_break_count ({self.filtered_break_count}) + "
+                f"suppressed_break_count ({self.suppressed_break_count}) must equal "
+                f"raw_pelt_break_count ({self.raw_pelt_break_count})."
+            )
+        return self
+
+
 class GoodnessOfFitResult(ContractModel):
     """Deterministic ASHRAE Guideline 14 evaluation returned by `evaluate_fit`."""
 
@@ -152,6 +281,10 @@ class GoodnessOfFitResult(ContractModel):
     thresholds: AshraeG14Thresholds
     passes_ashrae_g14: StrictBool
     diagnostic_flags: tuple[StrictNonEmptyStr, ...] = ()
+    cv_rmse_autocorr: NonNegativeFloat | None = None
+    n_prime: PositiveFloat | None = None
+    program_verdict: ProgramComplianceVerdict | None = None
+    mds_triage: MdsTriageResult | None = None
 
     @model_validator(mode="after")
     def _validate_fit(self) -> GoodnessOfFitResult:
@@ -396,6 +529,7 @@ class NreDetectionResult(ContractModel):
     change_points: tuple[NreChangePoint, ...] = ()
     nre_detected: StrictBool
     diagnostic_summary: StrictNonEmptyStr
+    filtered_nre_summary: FilteredNreSummary | None = None
 
     @model_validator(mode="after")
     def _validate_detection(self) -> NreDetectionResult:
@@ -404,6 +538,15 @@ class NreDetectionResult(ContractModel):
             raise ValueError(
                 f"nre_detected ({self.nre_detected}) must match whether "
                 f"change_points is non-empty ({expected_detected})."
+            )
+        if (
+            self.filtered_nre_summary is not None
+            and self.filtered_nre_summary.filtered_break_count != len(self.change_points)
+        ):
+            raise ValueError(
+                f"filtered_nre_summary.filtered_break_count "
+                f"({self.filtered_nre_summary.filtered_break_count}) must match "
+                f"len(change_points) ({len(self.change_points)})."
             )
         for idx in range(1, len(self.change_points)):
             prev_cp = self.change_points[idx - 1]

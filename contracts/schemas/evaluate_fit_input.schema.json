@@ -59,14 +59,15 @@
           "type": "object"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -401,6 +402,19 @@
   "additionalProperties": false,
   "description": "Input contract for MCP tool `evaluate_fit`.",
   "properties": {
+    "annual_baseline_mwh": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Annual Baseline Mwh"
+    },
     "baseline_model": {
       "anyOf": [
         {
@@ -429,6 +443,78 @@
       ],
       "default": null,
       "title": "Baseline Model Path"
+    },
+    "excluded_data_pct": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "le": 100.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Excluded Data Pct"
+    },
+    "has_net_export_solar": {
+      "default": false,
+      "title": "Has Net Export Solar",
+      "type": "boolean"
+    },
+    "iv_coverage_pct": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Iv Coverage Pct"
+    },
+    "nre_excluded_pct": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "le": 100.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Nre Excluded Pct"
+    },
+    "program_profile": {
+      "default": "ashrae_14_2023",
+      "enum": [
+        "ashrae_14_2023",
+        "ieso_epp_v1_2_2",
+        "ieso_xlerate_v3_2",
+        "ens_p4p",
+        "hq_sge_sem",
+        "cpuc_nmec_v2_1"
+      ],
+      "title": "Program Profile",
+      "type": "string"
+    },
+    "target_savings_pct": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Savings Pct"
     }
   },
   "required": [

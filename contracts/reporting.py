@@ -18,6 +18,7 @@ from contracts.base import (
     NonNegativeFloat,
     NonNegativeInt,
     PositiveInt,
+    ProgramProfileId,
     SchemaVersion,
     Sha256Hex,
     StrictNonEmptyStr,
@@ -59,6 +60,50 @@ class ComplianceChecklistItem(ContractModel):
     requirement_label: StrictNonEmptyStr
     status: Literal["pass", "fail", "warning", "not_applicable"]
     evidence: StrictNonEmptyStr
+
+
+StaticFactorStatus = Literal["no", "yes", "unknown"]
+
+
+class StaticFactorResponse(ContractModel):
+    """Single engineering response for one pre-retrofit utility disqualifier dimension."""
+
+    status: StaticFactorStatus
+    notes: str = ""
+
+
+class StaticFactorChecklist(ContractModel):
+    """Pre-retrofit static factor & utility disqualifier checklist persisted to `/logs/`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    checklist_id: StrictNonEmptyStr
+    site_id: StrictNonEmptyStr
+    program_profile: ProgramProfileId = "ashrae_14_2023"
+    recorded_at: AwareDatetime
+    upcoming_24mo_renovations: StaticFactorResponse
+    occupancy_or_shift_changes: StaticFactorResponse
+    planned_solar_pv_or_ev: StaticFactorResponse
+    fuel_switching_boundaries: StaticFactorResponse
+    pos_rebate_clawback_conflicts: StaticFactorResponse
+    disqualifier_risk_detected: StrictBool
+    summary_note: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_disqualifier_flag(self) -> StaticFactorChecklist:
+        responses = (
+            self.upcoming_24mo_renovations,
+            self.occupancy_or_shift_changes,
+            self.planned_solar_pv_or_ev,
+            self.fuel_switching_boundaries,
+            self.pos_rebate_clawback_conflicts,
+        )
+        expected_risk = any(resp.status == "yes" for resp in responses)
+        if self.disqualifier_risk_detected != expected_risk:
+            raise ValueError(
+                f"disqualifier_risk_detected ({self.disqualifier_risk_detected}) must equal "
+                f"whether any checklist dimension has status='yes' ({expected_risk})."
+            )
+        return self
 
 
 class AuditEvidenceFileHash(ContractModel):
@@ -369,6 +414,7 @@ class ExecutiveReportPayload(ContractModel):
     manual_nra_entries: tuple[ManualNraEntry, ...] = ()
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None
     compliance_checklist: tuple[ComplianceChecklistItem, ...] = ()
+    static_factor_checklist: StaticFactorChecklist | None = None
     charts: tuple[ChartArtifact, ...] = ()
     markdown_report: StrictNonEmptyStr
     html_report: StrictNonEmptyStr

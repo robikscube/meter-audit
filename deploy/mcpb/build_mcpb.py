@@ -57,6 +57,7 @@ EXPECTED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
         "paginate_meter_rows",
         "save_pre_audit_flag",
         "list_pre_audit_flags",
+        "record_static_factor_checklist",
     }
 )
 

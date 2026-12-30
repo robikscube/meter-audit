@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 18 V2.6 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 19 V2.7 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -74,9 +74,13 @@ from contracts import (
     PreAuditFlag,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    ProgramProfileId,
+    RecordStaticFactorChecklistInput,
+    RecordStaticFactorChecklistOutput,
     SavePreAuditFlagInput,
     SavePreAuditFlagOutput,
     SavingsResult,
+    StaticFactorChecklist,
     TariffSchedule,
     ToolStatus,
     VerifyAuditBundleInput,
@@ -93,6 +97,7 @@ from modules.mcp_server.app_tools import (
     get_tool_resource_meta,
     list_pre_audit_flags_impl,
     paginate_meter_rows_impl,
+    record_static_factor_checklist_impl,
     render_review_board_html_safe,
     save_pre_audit_flag_impl,
 )
@@ -429,7 +434,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 18 V2.6 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 19 V2.7 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -634,8 +639,15 @@ def create_mcp_server(
         baseline_model_id: str,
         baseline_model: BaselineModelArtifact | None = None,
         baseline_model_path: str | None = None,
+        program_profile: ProgramProfileId = "ashrae_14_2023",
+        target_savings_pct: float | None = None,
+        annual_baseline_mwh: float | None = None,
+        nre_excluded_pct: float | None = None,
+        iv_coverage_pct: float | None = None,
+        excluded_data_pct: float | None = None,
+        has_net_export_solar: bool = False,
     ) -> EvaluateFitOutput:
-        """Evaluate whether a fitted baseline model meets ASHRAE Guideline 14 thresholds."""
+        """Evaluate baseline fit against a North American compliance profile with MDS triage."""
         try:
             resolved_path = _enforce_workspace_path(
                 baseline_model_path,
@@ -660,6 +672,13 @@ def create_mcp_server(
                 baseline_model_id=baseline_model_id,
                 baseline_model=baseline_model,
                 baseline_model_path=resolved_path,
+                program_profile=program_profile,
+                target_savings_pct=target_savings_pct,
+                annual_baseline_mwh=annual_baseline_mwh,
+                nre_excluded_pct=nre_excluded_pct,
+                iv_coverage_pct=iv_coverage_pct,
+                excluded_data_pct=excluded_data_pct,
+                has_net_export_solar=has_net_export_solar,
             )
         except ValidationError as exc:
             return EvaluateFitOutput(
@@ -745,8 +764,12 @@ def create_mcp_server(
         method: NreMethod = "pelt_l2",
         penalty_multiplier: float = 3.0,
         min_segment_size: int | None = None,
+        apply_lbnl_rule_1: bool = True,
+        rule1_slope_threshold: float = 0.75,
+        rule1_min_segment_days: int = 14,
+        rule1_proximity_k: float = 2.5,
     ) -> DetectNreOutput:
-        """Screen post-retrofit OpenDSM residuals for Non-Routine Events using PELT."""
+        """Screen post-retrofit OpenDSM residuals for NREs using PELT + LBNL Rule 1 filtering."""
         try:
             resolved_path = _enforce_workspace_path(
                 baseline_model_path,
@@ -776,6 +799,10 @@ def create_mcp_server(
                 method=method,
                 penalty_multiplier=penalty_multiplier,
                 min_segment_size=min_segment_size,
+                apply_lbnl_rule_1=apply_lbnl_rule_1,
+                rule1_slope_threshold=rule1_slope_threshold,
+                rule1_min_segment_days=rule1_min_segment_days,
+                rule1_proximity_k=rule1_proximity_k,
             )
         except ValidationError as exc:
             return DetectNreOutput(
@@ -839,6 +866,9 @@ def create_mcp_server(
         run_nre_detection: bool = False,
         nre_method: NreMethod = "pelt_l2",
         nre_penalty_multiplier: float = 3.0,
+        program_profile: ProgramProfileId = "ashrae_14_2023",
+        target_savings_pct: float | None = None,
+        apply_lbnl_rule_1: bool = True,
     ) -> CompareRetrofitPeriodsOutput:
         """Compare Pre and Post retrofit periods with strict XOR audit/exploratory output."""
         try:
@@ -880,6 +910,9 @@ def create_mcp_server(
                 run_nre_detection=run_nre_detection,
                 nre_method=nre_method,
                 nre_penalty_multiplier=nre_penalty_multiplier,
+                program_profile=program_profile,
+                target_savings_pct=target_savings_pct,
+                apply_lbnl_rule_1=apply_lbnl_rule_1,
             )
         except (SecurityValidationError, ValidationError) as exc:
             return CompareRetrofitPeriodsOutput(
@@ -1176,6 +1209,8 @@ def create_mcp_server(
             EvaluateFitInput(
                 baseline_model_id=model_artifact.baseline_model_id,
                 baseline_model=model_artifact,
+                program_profile=request.program_profile,
+                target_savings_pct=request.target_savings_pct,
             )
         )
         if eval_out.status != ToolStatus.OK or eval_out.fit_result is None:
@@ -1228,6 +1263,7 @@ def create_mcp_server(
                     post_weather_series=post_weather,
                     method=request.nre_method,
                     penalty_multiplier=request.nre_penalty_multiplier,
+                    apply_lbnl_rule_1=request.apply_lbnl_rule_1,
                 )
             )
             if nre_out.status != ToolStatus.OK or nre_out.nre_result is None:
@@ -1797,6 +1833,33 @@ def create_mcp_server(
             )
         return list_pre_audit_flags_impl(
             site_id=request.site_id,
+            workspace_dir=cfg.workspace_dir,
+        )
+
+    @server.tool()
+    def record_static_factor_checklist(
+        checklist: StaticFactorChecklist,
+    ) -> RecordStaticFactorChecklistOutput:
+        """Persist a 5-dimension pre-retrofit static factor checklist to workspace logs/."""
+        if effective_remote:
+            return RecordStaticFactorChecklistOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                checklist=None,
+                error_message=(
+                    "record_static_factor_checklist is disabled in remote mode; "
+                    "workspace persistence requires local mode."
+                ),
+            )
+        try:
+            request = RecordStaticFactorChecklistInput(checklist=checklist)
+        except ValidationError as exc:
+            return RecordStaticFactorChecklistOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                checklist=None,
+                error_message=str(exc),
+            )
+        return record_static_factor_checklist_impl(
+            request.checklist,
             workspace_dir=cfg.workspace_dir,
         )
 

@@ -26,6 +26,7 @@ from contracts import (
     ReportBrandingConfig,
     SavingsResult,
     SlopeBreakDiagnostic,
+    StaticFactorChecklist,
     WeatherComparisonSummary,
     WeatherSeries,
     ZeroDropoutClassification,
@@ -391,6 +392,7 @@ def build_executive_report(
     dual_fuel_summary: DualFuelAccountResult | None = None,
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
+    static_factor_checklist: StaticFactorChecklist | None = None,
     markdown_override: str | None = None,
     html_override: str | None = None,
     strict: bool = True,
@@ -470,6 +472,7 @@ def build_executive_report(
             manual_nra_entries=effective_nra,
             slope_break_diagnostic=effective_sb,
             compliance_checklist=compliance_checklist,
+            static_factor_checklist=static_factor_checklist,
             audit_comparison=audit_comparison,
         )
     )
@@ -492,6 +495,7 @@ def build_executive_report(
             manual_nra_entries=effective_nra,
             slope_break_diagnostic=effective_sb,
             compliance_checklist=compliance_checklist,
+            static_factor_checklist=static_factor_checklist,
             audit_comparison=audit_comparison,
         )
     )
@@ -515,6 +519,7 @@ def build_executive_report(
         manual_nra_entries=effective_nra,
         slope_break_diagnostic=effective_sb,
         compliance_checklist=compliance_checklist,
+        static_factor_checklist=static_factor_checklist,
         charts=charts,
         markdown_report=markdown_report,
         html_report=html_report,
@@ -636,6 +641,7 @@ def process_report_payload(
             manual_nra_entries=payload.manual_nra_entries,
             slope_break_diagnostic=payload.slope_break_diagnostic,
             compliance_checklist=checklist,
+            static_factor_checklist=payload.static_factor_checklist,
             audit_comparison=audit_comparison,
         )
         html_report = render_html_report(
@@ -654,6 +660,7 @@ def process_report_payload(
             manual_nra_entries=payload.manual_nra_entries,
             slope_break_diagnostic=payload.slope_break_diagnostic,
             compliance_checklist=checklist,
+            static_factor_checklist=payload.static_factor_checklist,
             audit_comparison=audit_comparison,
         )
         claims = build_grounded_claims(

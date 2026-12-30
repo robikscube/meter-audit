@@ -137,6 +137,87 @@
       "title": "ComplianceChecklistItem",
       "type": "object"
     },
+    "ComplianceGateResult": {
+      "additionalProperties": false,
+      "description": "Single deterministic pass/fail/informational gate under a North American ProgramProfile.",
+      "properties": {
+        "binding": {
+          "title": "Binding",
+          "type": "boolean"
+        },
+        "detail": {
+          "minLength": 1,
+          "title": "Detail",
+          "type": "string"
+        },
+        "gate_id": {
+          "minLength": 1,
+          "title": "Gate Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Value"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail",
+            "informational",
+            "not_applicable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "threshold_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Threshold Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "gate_id",
+        "label",
+        "binding",
+        "status",
+        "detail"
+      ],
+      "title": "ComplianceGateResult",
+      "type": "object"
+    },
     "DataSufficiencyReport": {
       "additionalProperties": false,
       "description": "Deterministic data-sufficiency verdict for a meter series.",
@@ -400,14 +481,15 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -547,14 +629,15 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -568,6 +651,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SlopeBreakDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "static_factor_checklist": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StaticFactorChecklist"
             },
             {
               "type": "null"
@@ -614,6 +708,19 @@
           "title": "Cv Rmse",
           "type": "number"
         },
+        "cv_rmse_autocorr": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cv Rmse Autocorr"
+        },
         "diagnostic_flags": {
           "default": [],
           "items": {
@@ -626,10 +733,34 @@
         "granularity": {
           "$ref": "#/$defs/Granularity"
         },
+        "mds_triage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MdsTriageResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "n_observations": {
           "gt": 0,
           "title": "N Observations",
           "type": "integer"
+        },
+        "n_prime": {
+          "anyOf": [
+            {
+              "gt": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N Prime"
         },
         "nmbe": {
           "title": "Nmbe",
@@ -639,20 +770,32 @@
           "title": "Passes Ashrae G14",
           "type": "boolean"
         },
+        "program_verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramComplianceVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "r_squared": {
           "le": 1.0,
           "title": "R Squared",
           "type": "number"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -729,14 +872,15 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -890,6 +1034,248 @@
         "description"
       ],
       "title": "ManualNraEntry",
+      "type": "object"
+    },
+    "MdsTriageResult": {
+      "additionalProperties": false,
+      "description": "Deterministic ASHRAE Guideline 14 Annex B MDS & granularity-upgrade triage output.",
+      "properties": {
+        "clears_mds": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clears Mds"
+        },
+        "clears_program_cliff": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clears Program Cliff"
+        },
+        "confidence_level": {
+          "gt": 0.0,
+          "lt": 1.0,
+          "title": "Confidence Level",
+          "type": "number"
+        },
+        "cv_rmse_autocorr_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cv Rmse Autocorr Pct"
+        },
+        "cv_rmse_pct": {
+          "ge": 0.0,
+          "title": "Cv Rmse Pct",
+          "type": "number"
+        },
+        "daily_aggregated_cv_rmse_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Daily Aggregated Cv Rmse Pct"
+        },
+        "daily_aggregated_mds_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Daily Aggregated Mds Pct"
+        },
+        "fsu_ceiling_pct": {
+          "gt": 0.0,
+          "title": "Fsu Ceiling Pct",
+          "type": "number"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "hourly_autocorr_caveat": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hourly Autocorr Caveat"
+        },
+        "lag1_autocorr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lag1 Autocorr"
+        },
+        "m_reporting": {
+          "gt": 0,
+          "title": "M Reporting",
+          "type": "integer"
+        },
+        "mds_mwh_per_year": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mds Mwh Per Year"
+        },
+        "mds_pct": {
+          "ge": 0.0,
+          "title": "Mds Pct",
+          "type": "number"
+        },
+        "n_baseline": {
+          "gt": 0,
+          "title": "N Baseline",
+          "type": "integer"
+        },
+        "n_prime_effective": {
+          "gt": 0.0,
+          "title": "N Prime Effective",
+          "type": "number"
+        },
+        "n_prime_raw": {
+          "gt": 0.0,
+          "title": "N Prime Raw",
+          "type": "number"
+        },
+        "num_model_params": {
+          "gt": 0,
+          "title": "Num Model Params",
+          "type": "integer"
+        },
+        "profile_id": {
+          "enum": [
+            "ashrae_14_2023",
+            "ieso_epp_v1_2_2",
+            "ieso_xlerate_v3_2",
+            "ens_p4p",
+            "hq_sge_sem",
+            "cpuc_nmec_v2_1"
+          ],
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "program_cliff_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Program Cliff Pct"
+        },
+        "t_statistic": {
+          "gt": 0.0,
+          "title": "T Statistic",
+          "type": "number"
+        },
+        "target_savings_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Savings Pct"
+        },
+        "upgrade_assumed_rho": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upgrade Assumed Rho"
+        },
+        "upgrade_to_daily_mds_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upgrade To Daily Mds Pct"
+        }
+      },
+      "required": [
+        "profile_id",
+        "granularity",
+        "confidence_level",
+        "fsu_ceiling_pct",
+        "t_statistic",
+        "n_baseline",
+        "n_prime_raw",
+        "n_prime_effective",
+        "m_reporting",
+        "num_model_params",
+        "cv_rmse_pct",
+        "mds_pct"
+      ],
+      "title": "MdsTriageResult",
       "type": "object"
     },
     "MeterPoint": {
@@ -1109,14 +1495,15 @@
           "title": "Peak Kw Column"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1216,14 +1603,15 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1317,6 +1705,78 @@
         "avoided_kwh"
       ],
       "title": "MonthlyComparisonRow",
+      "type": "object"
+    },
+    "ProgramComplianceVerdict": {
+      "additionalProperties": false,
+      "description": "Versioned North American utility program compliance verdict returned by `evaluate_fit`.",
+      "properties": {
+        "failure_diagnosis": {
+          "default": "none",
+          "enum": [
+            "none",
+            "insufficient_granularity",
+            "non_weather_load",
+            "net_export_solar",
+            "data_coverage",
+            "scale_or_cliff",
+            "multiple"
+          ],
+          "title": "Failure Diagnosis",
+          "type": "string"
+        },
+        "gates": {
+          "items": {
+            "$ref": "#/$defs/ComplianceGateResult"
+          },
+          "minItems": 1,
+          "title": "Gates",
+          "type": "array"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "profile_id": {
+          "enum": [
+            "ashrae_14_2023",
+            "ieso_epp_v1_2_2",
+            "ieso_xlerate_v3_2",
+            "ens_p4p",
+            "hq_sge_sem",
+            "cpuc_nmec_v2_1"
+          ],
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "profile_name": {
+          "minLength": 1,
+          "title": "Profile Name",
+          "type": "string"
+        },
+        "routing_guidance": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Routing Guidance",
+          "type": "array"
+        },
+        "vintage": {
+          "minLength": 1,
+          "title": "Vintage",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_id",
+        "profile_name",
+        "vintage",
+        "passed",
+        "gates"
+      ],
+      "title": "ProgramComplianceVerdict",
       "type": "object"
     },
     "ReportBrandingConfig": {
@@ -1575,14 +2035,15 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1718,6 +2179,124 @@
         "diagnostic_note"
       ],
       "title": "SlopeBreakDiagnostic",
+      "type": "object"
+    },
+    "StaticFactorChecklist": {
+      "additionalProperties": false,
+      "description": "Pre-retrofit static factor & utility disqualifier checklist persisted to `/logs/`.",
+      "properties": {
+        "checklist_id": {
+          "minLength": 1,
+          "title": "Checklist Id",
+          "type": "string"
+        },
+        "disqualifier_risk_detected": {
+          "title": "Disqualifier Risk Detected",
+          "type": "boolean"
+        },
+        "fuel_switching_boundaries": {
+          "$ref": "#/$defs/StaticFactorResponse"
+        },
+        "occupancy_or_shift_changes": {
+          "$ref": "#/$defs/StaticFactorResponse"
+        },
+        "planned_solar_pv_or_ev": {
+          "$ref": "#/$defs/StaticFactorResponse"
+        },
+        "pos_rebate_clawback_conflicts": {
+          "$ref": "#/$defs/StaticFactorResponse"
+        },
+        "program_profile": {
+          "default": "ashrae_14_2023",
+          "enum": [
+            "ashrae_14_2023",
+            "ieso_epp_v1_2_2",
+            "ieso_xlerate_v3_2",
+            "ens_p4p",
+            "hq_sge_sem",
+            "cpuc_nmec_v2_1"
+          ],
+          "title": "Program Profile",
+          "type": "string"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "2.7.0",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0",
+            "2.5.0",
+            "2.6.0",
+            "2.7.0"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "site_id": {
+          "minLength": 1,
+          "title": "Site Id",
+          "type": "string"
+        },
+        "summary_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary Note"
+        },
+        "upcoming_24mo_renovations": {
+          "$ref": "#/$defs/StaticFactorResponse"
+        }
+      },
+      "required": [
+        "checklist_id",
+        "site_id",
+        "recorded_at",
+        "upcoming_24mo_renovations",
+        "occupancy_or_shift_changes",
+        "planned_solar_pv_or_ev",
+        "fuel_switching_boundaries",
+        "pos_rebate_clawback_conflicts",
+        "disqualifier_risk_detected"
+      ],
+      "title": "StaticFactorChecklist",
+      "type": "object"
+    },
+    "StaticFactorResponse": {
+      "additionalProperties": false,
+      "description": "Single engineering response for one pre-retrofit utility disqualifier dimension.",
+      "properties": {
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "no",
+            "yes",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "StaticFactorResponse",
       "type": "object"
     },
     "TransformationRecord": {

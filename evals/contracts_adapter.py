@@ -635,14 +635,62 @@ class LiveMCPPipelineAdapter:
                 ]
             )
             for cp in nre.change_points:
+                for val in (
+                    float(cp.mean_shift),
+                    abs(float(cp.mean_shift)),
+                    float(cp.z_score),
+                    float(cp.pre_mean_residual),
+                    float(cp.post_mean_residual),
+                ):
+                    extra_values.extend([val, round(val, 2), round(val, 4)])
+            if nre.filtered_nre_summary is not None:
+                fnre = nre.filtered_nre_summary
                 extra_values.extend(
                     [
-                        float(cp.mean_shift),
-                        float(cp.z_score),
-                        float(cp.pre_mean_residual),
-                        float(cp.post_mean_residual),
+                        float(fnre.raw_pelt_break_count),
+                        float(fnre.filtered_break_count),
+                        float(fnre.suppressed_break_count),
+                        float(fnre.slope_threshold),
+                        float(fnre.min_segment_days),
+                        float(fnre.proximity_k),
                     ]
                 )
+        for opt_fit in (fit.cv_rmse_autocorr, fit.n_prime):
+            if opt_fit is not None:
+                val = float(opt_fit)
+                extra_values.extend([val, round(val, 2), round(val, 4)])
+        if fit.program_verdict is not None:
+            for gate in fit.program_verdict.gates:
+                for opt_g in (gate.observed_value, gate.threshold_value):
+                    if opt_g is not None:
+                        val = float(opt_g)
+                        extra_values.extend([val, round(val, 2), round(val, 4)])
+        if fit.mds_triage is not None:
+            mds = fit.mds_triage
+            for mds_val in (
+                mds.confidence_level * 100.0,
+                mds.fsu_ceiling_pct,
+                mds.t_statistic,
+                float(mds.n_baseline),
+                mds.n_prime_raw,
+                mds.n_prime_effective,
+                float(mds.m_reporting),
+                float(mds.num_model_params),
+                mds.lag1_autocorr,
+                mds.cv_rmse_pct,
+                mds.cv_rmse_autocorr_pct,
+                mds.mds_pct,
+                mds.mds_mwh_per_year,
+                mds.target_savings_pct,
+                mds.program_cliff_pct,
+                mds.upgrade_to_daily_mds_pct,
+                mds.upgrade_assumed_rho,
+                mds.daily_aggregated_cv_rmse_pct,
+                mds.daily_aggregated_mds_pct,
+            ):
+                if mds_val is not None:
+                    val = float(mds_val)
+                    extra_values.extend([val, round(val, 2), round(val, 4)])
         if fit.thresholds.min_r_squared is not None:
             extra_values.append(float(fit.thresholds.min_r_squared))
         for record in profile.audit_trail:

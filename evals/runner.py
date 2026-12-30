@@ -37,6 +37,7 @@ from evals.v2_1_evals import (
 from evals.v2_2_evals import run_eval9_pre_post_comparison
 from evals.v2_5_evals import run_eval10_audit_bundle_and_mcpb
 from evals.v2_6_evals import run_eval11_mcp_app_and_sandbox
+from evals.v2_7_evals import run_eval12_compliance_triage
 
 
 class SuiteReport(BaseModel):
@@ -585,14 +586,16 @@ def run_eval_suite(
     include_v2_2: bool | None = None,
     include_v2_5: bool | None = None,
     include_v2_6: bool | None = None,
+    include_v2_7: bool | None = None,
     reference_fn: Callable[[Path, Path], tuple[GoodnessOfFitData, SavingsData]] | None = None,
 ) -> SuiteReport:
-    """Execute selected Evals 1–11 against ``adapter`` and return a structured report."""
+    """Execute selected Evals 1–12 against ``adapter`` and return a structured report."""
     active_adapter = adapter if adapter is not None else load_live_pipeline_adapter()
     run_v2_1 = (adapter is None) if include_v2_1 is None else include_v2_1
     run_v2_2 = (adapter is None) if include_v2_2 is None else include_v2_2
     run_v2_5 = (adapter is None) if include_v2_5 is None else include_v2_5
     run_v2_6 = (adapter is None) if include_v2_6 is None else include_v2_6
+    run_v2_7 = (adapter is None) if include_v2_7 is None else include_v2_7
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
 
@@ -634,6 +637,10 @@ def run_eval_suite(
             results.append(run_eval10_audit_bundle_and_mcpb(cache_dir=cache_dir))
         if selected in ("11", "v2_6_mcp_app"):
             results.append(run_eval11_mcp_app_and_sandbox(cache_dir=cache_dir))
+        if selected in ("12", "v2_7_compliance_triage"):
+            results.append(
+                run_eval12_compliance_triage(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):
@@ -654,6 +661,10 @@ def run_eval_suite(
             results.append(run_eval10_audit_bundle_and_mcpb(cache_dir=cache_dir))
         if run_v2_6:
             results.append(run_eval11_mcp_app_and_sandbox(cache_dir=cache_dir))
+        if run_v2_7:
+            results.append(
+                run_eval12_compliance_triage(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
 
     passed = bool(results) and all(r.passed for r in results)
     return SuiteReport(passed=passed, results=tuple(results), grounding_audits=audits)
@@ -661,7 +672,7 @@ def run_eval_suite(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run V1, V2, V2.1, V2.2, V2.5 & V2.6 real-data eval suite (Evals 1–11)."
+        description="Run V1, V2, V2.1, V2.2, V2.5, V2.6 & V2.7 real-data eval suite (Evals 1–12)."
     )
     parser.add_argument(
         "--eval",
@@ -681,6 +692,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "v2_5_audit_bundle",
             "11",
             "v2_6_mcp_app",
+            "12",
+            "v2_7_compliance_triage",
         ),
         default="all",
     )

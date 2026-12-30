@@ -28,6 +28,7 @@ from contracts import (
     ReportBrandingConfig,
     SavingsResult,
     SlopeBreakDiagnostic,
+    StaticFactorChecklist,
 )
 from modules.reporting.i18n import (
     build_logo_data_uri,
@@ -118,9 +119,53 @@ def _status_label(status: str, locale: LocaleCode) -> str:
         "pass": t(locale, "pass"),
         "fail": t(locale, "fail"),
         "warning": t(locale, "warning"),
+        "informational": t(locale, "informational"),
         "not_applicable": t(locale, "not_applicable"),
     }
     return mapping.get(status, status.upper())
+
+
+def _format_gate_value(value: float | None, unit: str | None, locale: LocaleCode) -> str:
+    if value is None:
+        return "—"
+    if unit == "%":
+        return _format_pct(value, locale)
+    formatted = format_metric_number(value, locale)
+    return f"{formatted} {unit}" if unit else formatted
+
+
+def _failure_diagnosis_label(diagnosis: str, locale: LocaleCode) -> str:
+    key = f"diag_{diagnosis}"
+    try:
+        return t(locale, key)
+    except KeyError:
+        return diagnosis
+
+
+def _static_factor_status_label(status: str, locale: LocaleCode) -> str:
+    mapping = {
+        "yes": t(locale, "yes"),
+        "no": t(locale, "no"),
+        "unknown": t(locale, "unknown"),
+    }
+    return mapping.get(status, status.upper())
+
+
+def _static_factor_rows(
+    checklist: StaticFactorChecklist,
+    locale: LocaleCode,
+) -> list[tuple[str, str, str]]:
+    dims = (
+        ("sf_upcoming_24mo_renovations", checklist.upcoming_24mo_renovations),
+        ("sf_occupancy_or_shift_changes", checklist.occupancy_or_shift_changes),
+        ("sf_planned_solar_pv_or_ev", checklist.planned_solar_pv_or_ev),
+        ("sf_fuel_switching_boundaries", checklist.fuel_switching_boundaries),
+        ("sf_pos_rebate_clawback_conflicts", checklist.pos_rebate_clawback_conflicts),
+    )
+    return [
+        (t(locale, key), resp.status, resp.notes or "—")
+        for key, resp in dims
+    ]
 
 
 def build_grounded_claims(
@@ -288,6 +333,110 @@ def build_grounded_claims(
                 format_metric_number(goodness_of_fit.thresholds.min_r_squared, locale),
             )
         )
+
+    if goodness_of_fit.program_verdict is not None:
+        for idx, gate in enumerate(goodness_of_fit.program_verdict.gates):
+            if gate.observed_value is not None:
+                raw_claims.append(
+                    (
+                        "evaluate_fit",
+                        f"program_verdict.gates[{idx}].observed_value",
+                        gate.observed_value,
+                        _format_gate_value(gate.observed_value, gate.unit, locale),
+                    )
+                )
+            if gate.threshold_value is not None:
+                raw_claims.append(
+                    (
+                        "evaluate_fit",
+                        f"program_verdict.gates[{idx}].threshold_value",
+                        gate.threshold_value,
+                        _format_gate_value(gate.threshold_value, gate.unit, locale),
+                    )
+                )
+
+    if goodness_of_fit.mds_triage is not None:
+        mds = goodness_of_fit.mds_triage
+        raw_claims.extend(
+            [
+                (
+                    "evaluate_fit",
+                    "mds_triage.mds_pct",
+                    mds.mds_pct,
+                    _format_pct(mds.mds_pct, locale),
+                ),
+                (
+                    "evaluate_fit",
+                    "mds_triage.fsu_ceiling_pct",
+                    mds.fsu_ceiling_pct,
+                    _format_pct(mds.fsu_ceiling_pct, locale),
+                ),
+            ]
+        )
+        if mds.mds_mwh_per_year is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.mds_mwh_per_year",
+                    mds.mds_mwh_per_year,
+                    f"{format_metric_number(mds.mds_mwh_per_year, locale)} "
+                    f"{t(locale, 'mwh_per_year')}",
+                )
+            )
+        if mds.cv_rmse_autocorr_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.cv_rmse_autocorr_pct",
+                    mds.cv_rmse_autocorr_pct,
+                    _format_pct(mds.cv_rmse_autocorr_pct, locale),
+                )
+            )
+        if mds.target_savings_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.target_savings_pct",
+                    mds.target_savings_pct,
+                    _format_pct(mds.target_savings_pct, locale),
+                )
+            )
+        if mds.program_cliff_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.program_cliff_pct",
+                    mds.program_cliff_pct,
+                    _format_pct(mds.program_cliff_pct, locale),
+                )
+            )
+        if mds.upgrade_to_daily_mds_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.upgrade_to_daily_mds_pct",
+                    mds.upgrade_to_daily_mds_pct,
+                    _format_pct(mds.upgrade_to_daily_mds_pct, locale),
+                )
+            )
+        if mds.daily_aggregated_cv_rmse_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.daily_aggregated_cv_rmse_pct",
+                    mds.daily_aggregated_cv_rmse_pct,
+                    _format_pct(mds.daily_aggregated_cv_rmse_pct, locale),
+                )
+            )
+        if mds.daily_aggregated_mds_pct is not None:
+            raw_claims.append(
+                (
+                    "evaluate_fit",
+                    "mds_triage.daily_aggregated_mds_pct",
+                    mds.daily_aggregated_mds_pct,
+                    _format_pct(mds.daily_aggregated_mds_pct, locale),
+                )
+            )
 
     if dual_fuel_summary is not None:
         raw_claims.extend(
@@ -552,6 +701,7 @@ def render_markdown_report(
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
     compliance_checklist: Sequence[ComplianceChecklistItem] = (),
+    static_factor_checklist: StaticFactorChecklist | None = None,
     audit_comparison: AuditComparisonPayload | None = None,
 ) -> str:
     """Render a deterministic, plain-language EN/FR executive M&V Markdown report."""
@@ -746,6 +896,126 @@ def render_markdown_report(
         for flag in goodness_of_fit.diagnostic_flags:
             lines.append(f"- {flag}")
 
+    if goodness_of_fit.program_verdict is not None:
+        verdict = goodness_of_fit.program_verdict
+        verdict_badge = t(locale, "pass") if verdict.passed else t(locale, "fail")
+        lines.extend(
+            [
+                "",
+                f"## {t(locale, 'program_compliance_heading')} "
+                f"({verdict.profile_name} — {verdict_badge})",
+                "",
+                f"- **{t(locale, 'program_profile')}:** {verdict.profile_name} "
+                f"(`{verdict.profile_id}`)",
+                f"- **{t(locale, 'vintage')}:** {verdict.vintage}",
+                f"- **{t(locale, 'overall_verdict')}:** {verdict_badge}",
+                "",
+                f"| {t(locale, 'gate')} | {t(locale, 'gate_type')} "
+                f"| {t(locale, 'observed')} | {t(locale, 'threshold')} "
+                f"| {t(locale, 'status')} | {t(locale, 'detail')} |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for gate in verdict.gates:
+            gate_type = t(locale, "binding") if gate.binding else t(locale, "informational")
+            lines.append(
+                f"| {gate.label} | {gate_type} "
+                f"| {_format_gate_value(gate.observed_value, gate.unit, locale)} "
+                f"| {_format_gate_value(gate.threshold_value, gate.unit, locale)} "
+                f"| {_status_label(gate.status, locale)} | {gate.detail} |"
+            )
+        if not verdict.passed or verdict.failure_diagnosis != "none" or verdict.routing_guidance:
+            lines.append("")
+            lines.append(
+                f"- **{t(locale, 'failure_diagnosis')}:** "
+                f"{_failure_diagnosis_label(verdict.failure_diagnosis, locale)}"
+            )
+            if verdict.routing_guidance:
+                lines.append(f"- **{t(locale, 'routing_guidance')}:**")
+                for guidance in verdict.routing_guidance:
+                    lines.append(f"  - {guidance}")
+
+    if goodness_of_fit.mds_triage is not None:
+        mds = goodness_of_fit.mds_triage
+        mds_conf_str = _format_confidence_pct(mds.confidence_level, locale)
+        lines.extend(
+            [
+                "",
+                f"## {t(locale, 'mds_triage_heading')}",
+                "",
+                f"| {t(locale, 'metric')} | {t(locale, 'value')} |",
+                "| :--- | :--- |",
+                f"| {t(locale, 'mds_floor_pct')} | {_format_pct(mds.mds_pct, locale)} |",
+            ]
+        )
+        if mds.mds_mwh_per_year is not None:
+            lines.append(
+                f"| {t(locale, 'mds_floor_mwh')} | "
+                f"{format_metric_number(mds.mds_mwh_per_year, locale)} "
+                f"{t(locale, 'mwh_per_year')} |"
+            )
+        lines.append(
+            f"| {t(locale, 'fsu_ceiling')} | "
+            f"{_format_pct(mds.fsu_ceiling_pct, locale)} "
+            f"({mds_conf_str} {t(locale, 'confidence')}) |"
+        )
+        if mds.cv_rmse_autocorr_pct is not None:
+            lines.append(
+                f"| {t(locale, 'cv_rmse_autocorr')} | "
+                f"{_format_pct(mds.cv_rmse_autocorr_pct, locale)} |"
+            )
+        lines.append(
+            f"| {t(locale, 'n_prime_effective')} | "
+            f"{format_metric_number(mds.n_prime_effective, locale)} / "
+            f"{format_metric_number(mds.n_baseline, locale)} |"
+        )
+        if mds.target_savings_pct is not None:
+            lines.append(
+                f"| {t(locale, 'target_savings')} | "
+                f"{_format_pct(mds.target_savings_pct, locale)} |"
+            )
+        if mds.clears_mds is not None:
+            lines.append(
+                f"| {t(locale, 'clears_mds')} | "
+                f"{t(locale, 'pass') if mds.clears_mds else t(locale, 'fail')} |"
+            )
+        if mds.program_cliff_pct is not None:
+            lines.append(
+                f"| {t(locale, 'program_cliff')} | "
+                f"{_format_pct(mds.program_cliff_pct, locale)} |"
+            )
+        if mds.clears_program_cliff is not None:
+            lines.append(
+                f"| {t(locale, 'clears_program_cliff')} | "
+                f"{t(locale, 'pass') if mds.clears_program_cliff else t(locale, 'fail')} |"
+            )
+        if mds.upgrade_to_daily_mds_pct is not None:
+            upg_str = _format_pct(mds.upgrade_to_daily_mds_pct, locale)
+            if mds.upgrade_assumed_rho is not None:
+                upg_str += (
+                    f" ({t(locale, 'assumed_rho')} = "
+                    f"{format_metric_number(mds.upgrade_assumed_rho, locale)})"
+                )
+            lines.append(f"| {t(locale, 'granularity_upgrade')} | {upg_str} |")
+        if mds.daily_aggregated_cv_rmse_pct is not None:
+            lines.append(
+                f"| {t(locale, 'daily_aggregated_cv_rmse')} | "
+                f"{_format_pct(mds.daily_aggregated_cv_rmse_pct, locale)} |"
+            )
+        if mds.daily_aggregated_mds_pct is not None:
+            lines.append(
+                f"| {t(locale, 'daily_aggregated_mds')} | "
+                f"{_format_pct(mds.daily_aggregated_mds_pct, locale)} |"
+            )
+        if mds.hourly_autocorr_caveat is not None:
+            lines.extend(
+                [
+                    "",
+                    f"- **{t(locale, 'hourly_autocorr_caveat_label')}:** "
+                    f"{mds.hourly_autocorr_caveat}",
+                ]
+            )
+
     if effective_sb is not None:
         sb_status = (
             t(locale, "slope_break_detected")
@@ -911,6 +1181,26 @@ def render_markdown_report(
                 f"- **Note:** {t(locale, 'nre_audit_note')}",
             ]
         )
+        if nre_result.filtered_nre_summary is not None:
+            fnre = nre_result.filtered_nre_summary
+            lines.extend(
+                [
+                    f"- **{t(locale, 'nre_filter_method')}:** {fnre.filter_method} "
+                    f"({t(locale, 'nre_raw_pelt_breaks')}: "
+                    f"{format_metric_number(fnre.raw_pelt_break_count, locale)}, "
+                    f"{t(locale, 'nre_filtered_breaks')}: "
+                    f"{format_metric_number(fnre.filtered_break_count, locale)}, "
+                    f"{t(locale, 'nre_suppressed_breaks')}: "
+                    f"{format_metric_number(fnre.suppressed_break_count, locale)})",
+                    f"- **{t(locale, 'nre_rule1_params')}:** "
+                    f"{t(locale, 'nre_slope_threshold')} >= "
+                    f"{format_metric_number(fnre.slope_threshold, locale)}, "
+                    f"{t(locale, 'nre_min_segment_days')} >= "
+                    f"{format_metric_number(fnre.min_segment_days, locale)}, "
+                    f"{t(locale, 'nre_proximity_k')} = "
+                    f"{format_metric_number(fnre.proximity_k, locale)}",
+                ]
+            )
         if nre_result.change_points:
             lines.extend(
                 [
@@ -958,6 +1248,36 @@ def render_markdown_report(
                 f"| {entry.reported_by or '—'} "
                 f"| {entry.estimated_impact_note or '—'} |"
             )
+
+    if static_factor_checklist is not None:
+        sfc = static_factor_checklist
+        sfc_badge = (
+            t(locale, "static_factor_risk_detected")
+            if sfc.disqualifier_risk_detected
+            else t(locale, "static_factor_no_risk")
+        )
+        lines.extend(
+            [
+                "",
+                f"## {t(locale, 'static_factor_heading')} ({sfc_badge})",
+                "",
+                f"- **{t(locale, 'static_factor_checklist_id')}:** {sfc.checklist_id}",
+                f"- **{t(locale, 'program_profile')}:** {sfc.program_profile}",
+                f"- **{t(locale, 'static_factor_recorded_at')}:** {sfc.recorded_at.isoformat()}",
+                f"- **{t(locale, 'status')}:** {sfc_badge}",
+                "",
+                f"| {t(locale, 'static_factor_dimension')} | {t(locale, 'status')} "
+                f"| {t(locale, 'static_factor_notes')} |",
+                "| :--- | :--- | :--- |",
+            ]
+        )
+        for dim_label, raw_status, notes_str in _static_factor_rows(sfc, locale):
+            lines.append(
+                f"| {dim_label} | {_static_factor_status_label(raw_status, locale)} | {notes_str} |"
+            )
+        if sfc.summary_note is not None:
+            lines.append("")
+            lines.append(f"- **{t(locale, 'static_factor_summary')}:** {sfc.summary_note}")
 
     if savings.emission_factor_metadata is not None:
         ef = savings.emission_factor_metadata
@@ -1042,6 +1362,7 @@ def render_html_report(
     manual_nra_entries: Sequence[ManualNraEntry] = (),
     slope_break_diagnostic: SlopeBreakDiagnostic | None = None,
     compliance_checklist: Sequence[ComplianceChecklistItem] = (),
+    static_factor_checklist: StaticFactorChecklist | None = None,
     audit_comparison: AuditComparisonPayload | None = None,
 ) -> str:
     """Render a self-contained, XSS-safe, print-ready EN/FR HTML5 executive M&V report."""
@@ -1335,6 +1656,166 @@ def render_html_report(
             f"<ul>{flag_items}</ul></div>"
         )
 
+    program_verdict_html = ""
+    if goodness_of_fit.program_verdict is not None:
+        verdict = goodness_of_fit.program_verdict
+        v_badge = t(locale, "pass") if verdict.passed else t(locale, "fail")
+        v_cls = "pill-pass" if verdict.passed else "pill-fail"
+        gate_rows = []
+        for gate in verdict.gates:
+            g_type = t(locale, "binding") if gate.binding else t(locale, "informational")
+            g_cls = (
+                "pill-pass"
+                if gate.status == "pass"
+                else ("pill-fail" if gate.status == "fail" else "pill-warn")
+            )
+            gate_rows.append(
+                "<tr>"
+                f"<td>{esc(gate.label)}</td>"
+                f"<td>{esc(g_type)}</td>"
+                f'<td class="num">'
+                f"{esc(_format_gate_value(gate.observed_value, gate.unit, locale))}</td>"
+                f'<td class="num">'
+                f"{esc(_format_gate_value(gate.threshold_value, gate.unit, locale))}</td>"
+                f'<td><span class="pill {g_cls}">'
+                f"{esc(_status_label(gate.status, locale))}</span></td>"
+                f"<td>{esc(gate.detail)}</td>"
+                "</tr>"
+            )
+        diag_html = ""
+        if not verdict.passed or verdict.failure_diagnosis != "none" or verdict.routing_guidance:
+            guidance_items = "".join(f"<li>{esc(g)}</li>" for g in verdict.routing_guidance)
+            guidance_ul = (
+                f"<div><strong>{esc(t(locale, 'routing_guidance'))}:</strong>"
+                f"<ul>{guidance_items}</ul></div>"
+                if guidance_items
+                else ""
+            )
+            diag_html = (
+                '<div class="callout">'
+                f"<strong>{esc(t(locale, 'failure_diagnosis'))}:</strong> "
+                f"{esc(_failure_diagnosis_label(verdict.failure_diagnosis, locale))}"
+                f"{guidance_ul}</div>"
+            )
+        program_verdict_html = (
+            '<section class="section">'
+            f"<h2>{esc(t(locale, 'program_compliance_heading'))} "
+            f'<span class="pill {v_cls}">{esc(v_badge)}</span></h2>'
+            f'<p class="meta">{esc(t(locale, "program_profile"))}: '
+            f"<strong>{esc(verdict.profile_name)}</strong> ({esc(verdict.profile_id)}) | "
+            f"{esc(t(locale, 'vintage'))}: {esc(verdict.vintage)}</p>"
+            "<table><thead><tr>"
+            f"<th>{esc(t(locale, 'gate'))}</th>"
+            f"<th>{esc(t(locale, 'gate_type'))}</th>"
+            f'<th class="num">{esc(t(locale, "observed"))}</th>'
+            f'<th class="num">{esc(t(locale, "threshold"))}</th>'
+            f"<th>{esc(t(locale, 'status'))}</th>"
+            f"<th>{esc(t(locale, 'detail'))}</th>"
+            "</tr></thead><tbody>"
+            + "".join(gate_rows)
+            + "</tbody></table>"
+            f"{diag_html}</section>"
+        )
+
+    mds_triage_html = ""
+    if goodness_of_fit.mds_triage is not None:
+        mds = goodness_of_fit.mds_triage
+        mds_conf_str = _format_confidence_pct(mds.confidence_level, locale)
+        mds_rows: list[tuple[str, str]] = [
+            (t(locale, "mds_floor_pct"), _format_pct(mds.mds_pct, locale)),
+        ]
+        if mds.mds_mwh_per_year is not None:
+            mds_rows.append(
+                (
+                    t(locale, "mds_floor_mwh"),
+                    f"{format_metric_number(mds.mds_mwh_per_year, locale)} "
+                    f"{t(locale, 'mwh_per_year')}",
+                )
+            )
+        mds_rows.append(
+            (
+                t(locale, "fsu_ceiling"),
+                f"{_format_pct(mds.fsu_ceiling_pct, locale)} "
+                f"({mds_conf_str} {t(locale, 'confidence')})",
+            )
+        )
+        if mds.cv_rmse_autocorr_pct is not None:
+            mds_rows.append(
+                (t(locale, "cv_rmse_autocorr"), _format_pct(mds.cv_rmse_autocorr_pct, locale))
+            )
+        mds_rows.append(
+            (
+                t(locale, "n_prime_effective"),
+                f"{format_metric_number(mds.n_prime_effective, locale)} / "
+                f"{format_metric_number(mds.n_baseline, locale)}",
+            )
+        )
+        if mds.target_savings_pct is not None:
+            mds_rows.append(
+                (t(locale, "target_savings"), _format_pct(mds.target_savings_pct, locale))
+            )
+        if mds.clears_mds is not None:
+            mds_rows.append(
+                (
+                    t(locale, "clears_mds"),
+                    t(locale, "pass") if mds.clears_mds else t(locale, "fail"),
+                )
+            )
+        if mds.program_cliff_pct is not None:
+            mds_rows.append(
+                (t(locale, "program_cliff"), _format_pct(mds.program_cliff_pct, locale))
+            )
+        if mds.clears_program_cliff is not None:
+            mds_rows.append(
+                (
+                    t(locale, "clears_program_cliff"),
+                    t(locale, "pass") if mds.clears_program_cliff else t(locale, "fail"),
+                )
+            )
+        if mds.upgrade_to_daily_mds_pct is not None:
+            upg_str = _format_pct(mds.upgrade_to_daily_mds_pct, locale)
+            if mds.upgrade_assumed_rho is not None:
+                upg_str += (
+                    f" ({t(locale, 'assumed_rho')} = "
+                    f"{format_metric_number(mds.upgrade_assumed_rho, locale)})"
+                )
+            mds_rows.append((t(locale, "granularity_upgrade"), upg_str))
+        if mds.daily_aggregated_cv_rmse_pct is not None:
+            mds_rows.append(
+                (
+                    t(locale, "daily_aggregated_cv_rmse"),
+                    _format_pct(mds.daily_aggregated_cv_rmse_pct, locale),
+                )
+            )
+        if mds.daily_aggregated_mds_pct is not None:
+            mds_rows.append(
+                (
+                    t(locale, "daily_aggregated_mds"),
+                    _format_pct(mds.daily_aggregated_mds_pct, locale),
+                )
+            )
+        mds_rows_html = "".join(
+            f'<tr><td>{esc(lbl)}</td><td class="num">{esc(val)}</td></tr>'
+            for lbl, val in mds_rows
+        )
+        caveat_html = ""
+        if mds.hourly_autocorr_caveat is not None:
+            caveat_html = (
+                '<div class="callout">'
+                f"<strong>{esc(t(locale, 'hourly_autocorr_caveat_label'))}:</strong> "
+                f"{esc(mds.hourly_autocorr_caveat)}</div>"
+            )
+        mds_triage_html = (
+            '<section class="section">'
+            f"<h2>{esc(t(locale, 'mds_triage_heading'))}</h2>"
+            "<table><thead><tr>"
+            f"<th>{esc(t(locale, 'metric'))}</th>"
+            f'<th class="num">{esc(t(locale, "value"))}</th>'
+            "</tr></thead><tbody>"
+            f"{mds_rows_html}</tbody></table>"
+            f"{caveat_html}</section>"
+        )
+
     slope_break_html = ""
     if effective_sb is not None:
         sb_cls = "callout" if effective_sb.detected else "callout-info"
@@ -1537,6 +2018,26 @@ def render_html_report(
                 + "".join(row_parts)
                 + "</tbody></table>"
             )
+        filtered_nre_html = ""
+        if nre_result.filtered_nre_summary is not None:
+            fnre = nre_result.filtered_nre_summary
+            filtered_nre_html = (
+                f'<p class="meta"><strong>{esc(t(locale, "nre_filter_method"))}:</strong> '
+                f"{esc(fnre.filter_method)} | "
+                f"{esc(t(locale, 'nre_raw_pelt_breaks'))}: "
+                f"{esc(format_metric_number(fnre.raw_pelt_break_count, locale))} | "
+                f"{esc(t(locale, 'nre_filtered_breaks'))}: "
+                f"{esc(format_metric_number(fnre.filtered_break_count, locale))} | "
+                f"{esc(t(locale, 'nre_suppressed_breaks'))}: "
+                f"{esc(format_metric_number(fnre.suppressed_break_count, locale))} | "
+                f"{esc(t(locale, 'nre_rule1_params'))}: "
+                f"{esc(t(locale, 'nre_slope_threshold'))} &gt;= "
+                f"{esc(format_metric_number(fnre.slope_threshold, locale))}, "
+                f"{esc(t(locale, 'nre_min_segment_days'))} &gt;= "
+                f"{esc(format_metric_number(fnre.min_segment_days, locale))}, "
+                f"{esc(t(locale, 'nre_proximity_k'))} = "
+                f"{esc(format_metric_number(fnre.proximity_k, locale))}</p>"
+            )
         nre_html = (
             '<section class="section">'
             f"<h2>{esc(t(locale, 'nre_heading'))}</h2>"
@@ -1549,6 +2050,7 @@ def render_html_report(
             f"{esc(format_metric_number(nre_result.n_observations, locale))} | "
             f"{esc(t(locale, 'nre_detected_count'))}: "
             f"{esc(format_metric_number(len(nre_result.change_points), locale))}</p>"
+            f"{filtered_nre_html}"
             f"<p>{esc(nre_result.diagnostic_summary)} "
             f'<span class="muted">{esc(t(locale, "nre_audit_note"))}</span></p>'
             f"{cp_rows}"
@@ -1583,6 +2085,55 @@ def render_html_report(
             f"<th>{esc(t(locale, 'impact_note'))}</th>"
             "</tr></thead><tbody>"
             f"{nra_rows}</tbody></table></section>"
+        )
+
+    static_factor_html = ""
+    if static_factor_checklist is not None:
+        sfc = static_factor_checklist
+        sfc_badge = (
+            t(locale, "static_factor_risk_detected")
+            if sfc.disqualifier_risk_detected
+            else t(locale, "static_factor_no_risk")
+        )
+        sfc_cls = "pill-fail" if sfc.disqualifier_risk_detected else "pill-pass"
+        sfc_rows = []
+        for dim_label, raw_status, notes_str in _static_factor_rows(sfc, locale):
+            st_cls = (
+                "pill-fail"
+                if raw_status == "yes"
+                else ("pill-pass" if raw_status == "no" else "pill-warn")
+            )
+            sfc_rows.append(
+                "<tr>"
+                f"<td>{esc(dim_label)}</td>"
+                f'<td><span class="pill {st_cls}">'
+                f"{esc(_static_factor_status_label(raw_status, locale))}</span></td>"
+                f"<td>{esc(notes_str)}</td>"
+                "</tr>"
+            )
+        sfc_summary_html = (
+            f'<p class="meta"><strong>{esc(t(locale, "static_factor_summary"))}:</strong> '
+            f"{esc(sfc.summary_note)}</p>"
+            if sfc.summary_note is not None
+            else ""
+        )
+        static_factor_html = (
+            '<section class="section">'
+            f"<h2>{esc(t(locale, 'static_factor_heading'))} "
+            f'<span class="pill {sfc_cls}">{esc(sfc_badge)}</span></h2>'
+            f'<p class="meta">{esc(t(locale, "static_factor_checklist_id"))}: '
+            f"{esc(sfc.checklist_id)} | "
+            f"{esc(t(locale, 'program_profile'))}: {esc(sfc.program_profile)} | "
+            f"{esc(t(locale, 'static_factor_recorded_at'))}: "
+            f"{esc(sfc.recorded_at.isoformat())}</p>"
+            "<table><thead><tr>"
+            f"<th>{esc(t(locale, 'static_factor_dimension'))}</th>"
+            f"<th>{esc(t(locale, 'status'))}</th>"
+            f"<th>{esc(t(locale, 'static_factor_notes'))}</th>"
+            "</tr></thead><tbody>"
+            + "".join(sfc_rows)
+            + "</tbody></table>"
+            f"{sfc_summary_html}</section>"
         )
 
     ef_attr_html = ""
@@ -1902,6 +2453,8 @@ def render_html_report(
       </div>
     </section>
 
+    {program_verdict_html}
+    {mds_triage_html}
     {dual_fuel_html}
     {slope_break_html}
     {weather_cmp_html}
@@ -1925,6 +2478,7 @@ def render_html_report(
     {checklist_html}
     {nre_html}
     {nra_html}
+    {static_factor_html}
 
     <section class="section">
       <h2>{esc(t(locale, "data_quality_heading"))}</h2>

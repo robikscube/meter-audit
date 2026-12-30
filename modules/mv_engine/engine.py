@@ -24,12 +24,14 @@ from contracts import (
     CalculateSavingsOutput,
     DataSufficiencyStatus,
     EnergyTempPoint,
+    EnergyUnit,
     EvaluateFitInput,
     EvaluateFitOutput,
     FitBaselineInput,
     FitBaselineOutput,
     FuelType,
     GoodnessOfFitResult,
+    Granularity,
     MeterSeries,
     ModelType,
     MonthlyComparisonRow,
@@ -51,8 +53,15 @@ from modules.mv_engine._data_prep import (
     resolve_timezone,
 )
 from modules.mv_engine._opendsm_compat import OpenDSMRuntime, load_opendsm_runtime
+from modules.mv_engine.compliance import evaluate_program_compliance
 from modules.mv_engine.diagnostics import detect_cold_climate_slope_break
 from modules.mv_engine.emissions import resolve_emission_factor
+from modules.mv_engine.mds import (
+    build_mds_triage,
+    compute_daily_aggregated_hourly_metrics,
+    extract_daily_aggregated_hourly_stats,
+    get_profile_mds_defaults,
+)
 from modules.mv_engine.tariffs import calculate_tariff_breakdown
 
 DEFAULT_CONFIDENCE_LEVEL = 0.90
@@ -208,6 +217,15 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
                 baseline_data, ignore_disqualification=False
             )
             selected_model_name, parameters = extract_hourly_model_parameters(model)
+            raw_p = getattr(getattr(model, "baseline_metrics", None), "num_model_params", None)
+            hourly_params = max(1, int(raw_p)) if raw_p is not None else 2
+            daily_stats = extract_daily_aggregated_hourly_stats(
+                hourly_metrics=getattr(model, "baseline_metrics", None),
+                runtime=runtime,
+                num_model_params=hourly_params,
+            )
+            if daily_stats is not None:
+                parameters.update(daily_stats)
         else:
             model = model_cls().fit(baseline_data, ignore_disqualification=False)
             selected_model_name, parameters = extract_model_parameters(model)
@@ -264,8 +282,43 @@ def fit_baseline(request: FitBaselineInput) -> FitBaselineOutput:
         )
 
 
+def _estimate_annual_baseline_mwh(
+    *,
+    artifact: BaselineModelArtifact,
+    metrics: Any,
+    explicit_annual_mwh: float | None,
+) -> float | None:
+    if explicit_annual_mwh is not None:
+        return float(explicit_annual_mwh)
+    if artifact.unit != EnergyUnit.KWH:
+        return None
+    obs_mean: float | None = None
+    obs_stats = getattr(metrics, "observed", None)
+    if obs_stats is not None:
+        obs_mean = _to_finite_float(getattr(obs_stats, "mean", None))
+    if obs_mean is None:
+        raw_df = getattr(metrics, "df", None)
+        if raw_df is None:
+            raw_df = getattr(metrics, "_df", None)
+        if isinstance(raw_df, pd.DataFrame) and "observed" in raw_df.columns:
+            valid_obs = raw_df["observed"].dropna()
+            if not valid_obs.empty:
+                obs_mean = _to_finite_float(valid_obs.mean())
+    if obs_mean is None or obs_mean < 0.0:
+        return None
+    periods_per_year = (
+        12.0
+        if artifact.granularity == Granularity.MONTHLY
+        else 8760.0
+        if artifact.granularity == Granularity.HOURLY
+        else 365.0
+    )
+    annual_mwh = (obs_mean * periods_per_year) / 1000.0
+    return annual_mwh if math.isfinite(annual_mwh) and annual_mwh >= 0.0 else None
+
+
 def evaluate_fit(request: EvaluateFitInput) -> EvaluateFitOutput:
-    """Evaluate a fitted ``opendsm`` baseline model against ASHRAE Guideline 14 thresholds."""
+    """Evaluate a fitted ``opendsm`` baseline model against ASHRAE G14 and ProgramProfiles."""
     artifact, err_status, err_msg = _resolve_artifact(
         baseline_model_id=request.baseline_model_id,
         baseline_model=request.baseline_model,
@@ -303,6 +356,23 @@ def evaluate_fit(request: EvaluateFitInput) -> EvaluateFitOutput:
 
         cv_rmse_pct = cv_rmse_raw * 100.0
         nmbe_pct = nmbe_raw * 100.0
+        cv_rmse_autocorr_raw = _to_finite_float(getattr(metrics, "cvrmse_autocorr", None))
+        cv_rmse_autocorr_pct = (
+            cv_rmse_autocorr_raw * 100.0
+            if cv_rmse_autocorr_raw is not None and cv_rmse_autocorr_raw >= 0.0
+            else None
+        )
+        n_prime_raw_val = _to_finite_float(getattr(metrics, "n_prime", None))
+        n_prime_val = (
+            n_prime_raw_val if n_prime_raw_val is not None and n_prime_raw_val > 0.0 else None
+        )
+        raw_params = getattr(metrics, "num_model_params", None)
+        num_model_params = (
+            max(1, int(raw_params))
+            if raw_params is not None and math.isfinite(float(raw_params))
+            else 2
+        )
+
         flags: list[str] = []
 
         if not math.isfinite(r_squared_raw):
@@ -344,6 +414,56 @@ def evaluate_fit(request: EvaluateFitInput) -> EvaluateFitOutput:
         for warning in getattr(model, "warnings", []) or []:
             flags.append(f"OpenDSM warning: {format_eemeter_warning(warning)}")
 
+        annual_mwh = _estimate_annual_baseline_mwh(
+            artifact=artifact,
+            metrics=metrics,
+            explicit_annual_mwh=request.annual_baseline_mwh,
+        )
+        conf_level, fsu_ceiling_pct, _ = get_profile_mds_defaults(request.program_profile)
+        daily_agg_cv_pct: float | None = None
+        daily_agg_mds_pct: float | None = None
+        if artifact.granularity == Granularity.HOURLY:
+            daily_agg_cv_pct, daily_agg_mds_pct = compute_daily_aggregated_hourly_metrics(
+                hourly_metrics=metrics,
+                runtime=runtime,
+                confidence_level=conf_level,
+                fsu_ceiling_pct=fsu_ceiling_pct,
+                num_model_params=num_model_params,
+                artifact_parameters=artifact.parameters,
+            )
+
+        mds_triage = build_mds_triage(
+            profile_id=request.program_profile,
+            granularity=artifact.granularity,
+            cv_rmse_pct=cv_rmse_pct,
+            cv_rmse_autocorr_pct=cv_rmse_autocorr_pct,
+            n_baseline=n_obs,
+            n_prime_raw=n_prime_val if n_prime_val is not None else float(n_obs),
+            num_model_params=num_model_params,
+            annual_baseline_mwh=annual_mwh,
+            target_savings_pct=request.target_savings_pct,
+            daily_aggregated_cv_rmse_pct=daily_agg_cv_pct,
+            daily_aggregated_mds_pct=daily_agg_mds_pct,
+        )
+
+        program_verdict = evaluate_program_compliance(
+            profile_id=request.program_profile,
+            granularity=artifact.granularity,
+            cv_rmse_pct=cv_rmse_pct,
+            nmbe_pct=nmbe_pct,
+            r_squared=r_squared,
+            n_observations=n_obs,
+            observed_days=artifact.training_sufficiency.observed_days,
+            missing_interval_pct=artifact.training_sufficiency.missing_interval_pct,
+            mds_triage=mds_triage,
+            target_savings_pct=request.target_savings_pct,
+            annual_baseline_mwh=annual_mwh,
+            nre_excluded_pct=request.nre_excluded_pct,
+            iv_coverage_pct=request.iv_coverage_pct,
+            excluded_data_pct=request.excluded_data_pct,
+            has_net_export_solar=request.has_net_export_solar,
+        )
+
         fit_result = GoodnessOfFitResult(
             baseline_model_id=artifact.baseline_model_id,
             granularity=artifact.granularity,
@@ -354,6 +474,10 @@ def evaluate_fit(request: EvaluateFitInput) -> EvaluateFitOutput:
             thresholds=thresholds,
             passes_ashrae_g14=passes,
             diagnostic_flags=tuple(flags),
+            cv_rmse_autocorr=cv_rmse_autocorr_pct,
+            n_prime=n_prime_val,
+            program_verdict=program_verdict,
+            mds_triage=mds_triage,
         )
         return EvaluateFitOutput(status=ToolStatus.OK, fit_result=fit_result)
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
@@ -714,9 +838,7 @@ def calculate_savings(request: CalculateSavingsInput) -> CalculateSavingsOutput:
             user_override_kg_per_kwh=request.co2_factor_kg_per_kwh,
             factor_basis=request.emission_factor_basis,
         )
-        co2_saved_kg = (
-            avoided * effective_co2_factor if effective_co2_factor is not None else None
-        )
+        co2_saved_kg = avoided * effective_co2_factor if effective_co2_factor is not None else None
 
         # Flag-only extreme-cold heat-pump switchover diagnostic (never alters opendsm math).
         slope_break_diagnostic = (

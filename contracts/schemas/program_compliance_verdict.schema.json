@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "ComplianceGateResult": {
+      "additionalProperties": false,
+      "description": "Single deterministic pass/fail/informational gate under a North American ProgramProfile.",
+      "properties": {
+        "binding": {
+          "title": "Binding",
+          "type": "boolean"
+        },
+        "detail": {
+          "minLength": 1,
+          "title": "Detail",
+          "type": "string"
+        },
+        "gate_id": {
+          "minLength": 1,
+          "title": "Gate Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Value"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail",
+            "informational",
+            "not_applicable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "threshold_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Threshold Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "gate_id",
+        "label",
+        "binding",
+        "status",
+        "detail"
+      ],
+      "title": "ComplianceGateResult",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Versioned North American utility program compliance verdict returned by `evaluate_fit`.",
+  "properties": {
+    "failure_diagnosis": {
+      "default": "none",
+      "enum": [
+        "none",
+        "insufficient_granularity",
+        "non_weather_load",
+        "net_export_solar",
+        "data_coverage",
+        "scale_or_cliff",
+        "multiple"
+      ],
+      "title": "Failure Diagnosis",
+      "type": "string"
+    },
+    "gates": {
+      "items": {
+        "$ref": "#/$defs/ComplianceGateResult"
+      },
+      "minItems": 1,
+      "title": "Gates",
+      "type": "array"
+    },
+    "passed": {
+      "title": "Passed",
+      "type": "boolean"
+    },
+    "profile_id": {
+      "enum": [
+        "ashrae_14_2023",
+        "ieso_epp_v1_2_2",
+        "ieso_xlerate_v3_2",
+        "ens_p4p",
+        "hq_sge_sem",
+        "cpuc_nmec_v2_1"
+      ],
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "profile_name": {
+      "minLength": 1,
+      "title": "Profile Name",
+      "type": "string"
+    },
+    "routing_guidance": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Routing Guidance",
+      "type": "array"
+    },
+    "vintage": {
+      "minLength": 1,
+      "title": "Vintage",
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile_id",
+    "profile_name",
+    "vintage",
+    "passed",
+    "gates"
+  ],
+  "title": "ProgramComplianceVerdict",
+  "type": "object"
+}

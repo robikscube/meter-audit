@@ -552,9 +552,7 @@ def build_sufficiency_report(
     )
 
     if not passed:
-        reasons = tuple(
-            [format_eemeter_warning(w) for w in disqualifications] + extra_disq_reasons
-        )
+        reasons = tuple([format_eemeter_warning(w) for w in disqualifications] + extra_disq_reasons)
         guidance = build_remediation_guidance(
             is_billing=is_billing,
             is_hourly=is_hourly,

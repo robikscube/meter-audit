@@ -397,8 +397,7 @@ def test_bdg2_stationary_controls_have_no_high_severity_nre(
     high_non_holiday_cps = [
         cp
         for cp in nre_out.nre_result.change_points
-        if cp.severity == "high"
-        and not (cp.change_date.month == 12 and cp.change_date.day >= 15)
+        if cp.severity == "high" and not (cp.change_date.month == 12 and cp.change_date.day >= 15)
     ]
     assert len(high_non_holiday_cps) == 0, (
         f"Unexpected high-severity NRE on {building_id}: {nre_out.nre_result}"

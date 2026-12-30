@@ -71,6 +71,10 @@ _DOMAIN_CONSTANTS_RE = re.compile(
     r"|ASHRAE\s+G14"
     r"|ASHRAE\s+14"
     r"|ISO[\s_-]+50015(?::2014)?"
+    r"|LBNL\s+Rule\s+1"
+    r"|Règle\s+1\s+LBNL"
+    r"|24-month"
+    r"|24\s+mois"
     r"|base\s+18\s*°C"
     r"|18\s*°C"
     r"|HDD\s*18"
@@ -363,6 +367,46 @@ def _build_numeric_ledger(
 
     if fit.thresholds.min_r_squared is not None:
         values.append(float(fit.thresholds.min_r_squared))
+    if fit.cv_rmse_autocorr is not None:
+        values.append(float(fit.cv_rmse_autocorr))
+    if fit.n_prime is not None:
+        values.append(float(fit.n_prime))
+    if fit.program_verdict is not None:
+        for gate in fit.program_verdict.gates:
+            if gate.observed_value is not None:
+                values.append(float(gate.observed_value))
+            if gate.threshold_value is not None:
+                values.append(float(gate.threshold_value))
+    if fit.mds_triage is not None:
+        mds = fit.mds_triage
+        values.extend(
+            [
+                float(mds.confidence_level),
+                float(round(mds.confidence_level * 100.0, 6)),
+                float(mds.fsu_ceiling_pct),
+                float(mds.t_statistic),
+                float(mds.n_baseline),
+                float(mds.n_prime_raw),
+                float(mds.n_prime_effective),
+                float(mds.m_reporting),
+                float(mds.num_model_params),
+                float(mds.cv_rmse_pct),
+                float(mds.mds_pct),
+            ]
+        )
+        for opt_mds in (
+            mds.lag1_autocorr,
+            mds.cv_rmse_autocorr_pct,
+            mds.mds_mwh_per_year,
+            mds.target_savings_pct,
+            mds.program_cliff_pct,
+            mds.upgrade_to_daily_mds_pct,
+            mds.upgrade_assumed_rho,
+            mds.daily_aggregated_cv_rmse_pct,
+            mds.daily_aggregated_mds_pct,
+        ):
+            if opt_mds is not None:
+                values.append(float(opt_mds))
     if savings.rate_per_kwh is not None:
         values.append(float(savings.rate_per_kwh))
     if savings.co2_factor_kg_per_kwh is not None:
@@ -448,6 +492,18 @@ def _build_numeric_ledger(
                     float(cp.post_mean_residual),
                     float(cp.mean_shift),
                     float(cp.z_score),
+                ]
+            )
+        if nre_result.filtered_nre_summary is not None:
+            fnre = nre_result.filtered_nre_summary
+            values.extend(
+                [
+                    float(fnre.raw_pelt_break_count),
+                    float(fnre.filtered_break_count),
+                    float(fnre.suppressed_break_count),
+                    float(fnre.slope_threshold),
+                    float(fnre.min_segment_days),
+                    float(fnre.proximity_k),
                 ]
             )
     else:
@@ -540,6 +596,9 @@ def _build_date_ledger(
         if entry.end_date is not None:
             _register_date(entry.end_date)
 
+    if payload.static_factor_checklist is not None:
+        _register_dt(payload.static_factor_checklist.recorded_at)
+
     if nre_result is not None:
         for cp in nre_result.change_points:
             _register_date(cp.change_date)
@@ -580,6 +639,40 @@ def _build_metadata_allowlist(
     candidates.update(payload.meter_profile.detected_columns)
     candidates.update(chart.file_path for chart in payload.charts)
     candidates.update(payload.goodness_of_fit.diagnostic_flags)
+    if payload.goodness_of_fit.program_verdict is not None:
+        verdict = payload.goodness_of_fit.program_verdict
+        candidates.update(
+            (
+                verdict.profile_id,
+                verdict.profile_name,
+                verdict.vintage,
+                verdict.failure_diagnosis,
+            )
+        )
+        candidates.update(verdict.routing_guidance)
+        for gate in verdict.gates:
+            candidates.update((gate.gate_id, gate.label, gate.detail))
+            if gate.unit is not None:
+                candidates.add(gate.unit)
+    if payload.goodness_of_fit.mds_triage is not None:
+        mds = payload.goodness_of_fit.mds_triage
+        candidates.add(mds.profile_id)
+        if mds.hourly_autocorr_caveat is not None:
+            candidates.add(mds.hourly_autocorr_caveat)
+    if payload.static_factor_checklist is not None:
+        sfc = payload.static_factor_checklist
+        candidates.update((sfc.checklist_id, sfc.site_id, sfc.program_profile))
+        if sfc.summary_note is not None:
+            candidates.add(sfc.summary_note)
+        for resp in (
+            sfc.upcoming_24mo_renovations,
+            sfc.occupancy_or_shift_changes,
+            sfc.planned_solar_pv_or_ev,
+            sfc.fuel_switching_boundaries,
+            sfc.pos_rebate_clawback_conflicts,
+        ):
+            if resp.notes:
+                candidates.add(resp.notes)
     candidates.update(payload.meter_profile.sufficiency.reasons)
     if payload.branding is not None:
         candidates.add(payload.branding.firm_name)
@@ -620,6 +713,8 @@ def _build_metadata_allowlist(
         )
         for cp in nre_result.change_points:
             candidates.add(cp.explanation)
+        if nre_result.filtered_nre_summary is not None:
+            candidates.add(nre_result.filtered_nre_summary.filter_method)
     for rec in payload.meter_profile.audit_trail:
         candidates.add(rec.step)
         candidates.add(rec.description)
@@ -676,7 +771,15 @@ def _audit_full_text(
         scrubbed = _strip_markdown_urls(scrubbed)
 
     for meta in metadata_strings:
-        scrubbed = scrubbed.replace(_normalize_minus(meta), " ")
+        norm_meta = _normalize_minus(meta)
+        if norm_meta.isdigit():
+            scrubbed = re.sub(
+                rf"(?<![A-Za-z0-9_-]){re.escape(norm_meta)}(?![A-Za-z0-9_-])",
+                " ",
+                scrubbed,
+            )
+        else:
+            scrubbed = scrubbed.replace(norm_meta, " ")
 
     scrubbed = _DOMAIN_CONSTANTS_RE.sub(" ", scrubbed)
 

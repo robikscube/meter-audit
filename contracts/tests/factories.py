@@ -16,6 +16,7 @@ from contracts import (
     CalendarAlignedPoint,
     ChartArtifact,
     ComplianceChecklistItem,
+    ComplianceGateResult,
     DataSufficiencyReport,
     DataSufficiencyStatus,
     DateGap,
@@ -26,6 +27,7 @@ from contracts import (
     ExploratoryDataPoint,
     ExploratoryTrendPayload,
     ExportArtifactStatus,
+    FilteredNreSummary,
     FuelType,
     GoodnessOfFitResult,
     Granularity,
@@ -34,6 +36,7 @@ from contracts import (
     LocationQuery,
     ManualNraEntry,
     MarkupSelection,
+    MdsTriageResult,
     MeterPoint,
     MeterProfile,
     MeterSeries,
@@ -44,10 +47,13 @@ from contracts import (
     PeriodWeatherSummary,
     PreAuditFlag,
     PreAuditFlagsLog,
+    ProgramComplianceVerdict,
     ReportBrandingConfig,
     ReviewBoardPayload,
     SavingsResult,
     SlopeBreakDiagnostic,
+    StaticFactorChecklist,
+    StaticFactorResponse,
     TariffSchedule,
     TimeSeriesPlotPoint,
     TouPeriodRate,
@@ -853,4 +859,112 @@ def make_review_board_payload(*, mode: str = "audit_ready") -> ReviewBoardPayloa
         initial_rows=(make_bill_table_row(),),
         exports=(make_export_artifact_status(ready=True),),
         flags=(make_pre_audit_flag(),),
+    )
+
+
+def make_compliance_gate_result(*, passed: bool = True) -> ComplianceGateResult:
+    return ComplianceGateResult(
+        gate_id="cv_rmse",
+        label="CV(RMSE) <= 25%",
+        binding=True,
+        status="pass" if passed else "fail",
+        observed_value=12.4 if passed else 29.8,
+        threshold_value=25.0,
+        unit="percent",
+        detail="CV(RMSE) within ASHRAE 14-2023 threshold." if passed else "CV(RMSE) exceeds 25%.",
+    )
+
+
+def make_program_compliance_verdict(*, passed: bool = True) -> ProgramComplianceVerdict:
+    return ProgramComplianceVerdict(
+        profile_id="ashrae_14_2023",
+        profile_name="ASHRAE Guideline 14-2023",
+        vintage="2023 (2024 Errata)",
+        passed=passed,
+        gates=(
+            make_compliance_gate_result(passed=passed),
+            ComplianceGateResult(
+                gate_id="ndbe_legacy_0_005",
+                label="Legacy NDBE <= 0.005%",
+                binding=False,
+                status="informational",
+                observed_value=0.12,
+                threshold_value=0.005,
+                unit="percent",
+                detail="Informational legacy NDBE reference (2024 Errata relaxed binding to 0.5%).",
+            ),
+        ),
+        failure_diagnosis="none" if passed else "non_weather_load",
+        routing_guidance=() if passed else ("Consider IPMVP Option B retrofit isolation.",),
+    )
+
+
+def make_mds_triage_result(*, granularity: Granularity = Granularity.MONTHLY) -> MdsTriageResult:
+    is_hourly = granularity == Granularity.HOURLY
+    return MdsTriageResult(
+        profile_id="ashrae_14_2023",
+        granularity=granularity,
+        confidence_level=0.68,
+        fsu_ceiling_pct=50.0,
+        t_statistic=1.0464 if not is_hourly else 0.9945,
+        n_baseline=12 if not is_hourly else 8760,
+        n_prime_raw=12.0 if not is_hourly else 1850.0,
+        n_prime_effective=12.0 if not is_hourly else 1850.0,
+        m_reporting=12 if not is_hourly else 8760,
+        num_model_params=2,
+        lag1_autocorr=0.0 if not is_hourly else 0.65,
+        cv_rmse_pct=15.0,
+        cv_rmse_autocorr_pct=15.0 if not is_hourly else 32.6,
+        mds_pct=12.33 if not is_hourly else 1.85,
+        mds_mwh_per_year=123.3 if not is_hourly else 18.5,
+        target_savings_pct=15.0,
+        program_cliff_pct=10.0,
+        clears_mds=True,
+        clears_program_cliff=True,
+        upgrade_to_daily_mds_pct=3.44 if granularity == Granularity.MONTHLY else None,
+        upgrade_assumed_rho=0.5 if granularity == Granularity.MONTHLY else None,
+        hourly_autocorr_caveat=(
+            "Hourly algebraic FSU ignores 24h/168h multi-lag autocorrelation; "
+            "review daily-aggregated MDS alongside hourly metrics."
+            if is_hourly
+            else None
+        ),
+        daily_aggregated_cv_rmse_pct=11.2 if is_hourly else None,
+        daily_aggregated_mds_pct=2.95 if is_hourly else None,
+    )
+
+
+def make_filtered_nre_summary(
+    *,
+    raw_count: int = 5,
+    filtered_count: int = 1,
+) -> FilteredNreSummary:
+    return FilteredNreSummary(
+        filter_applied=True,
+        filter_method="lbnl_rule_1",
+        raw_pelt_break_count=raw_count,
+        filtered_break_count=filtered_count,
+        suppressed_break_count=raw_count - filtered_count,
+        slope_threshold=0.75,
+        min_segment_days=14,
+        proximity_k=2.5,
+    )
+
+
+def make_static_factor_checklist(*, risk_detected: bool = False) -> StaticFactorChecklist:
+    return StaticFactorChecklist(
+        checklist_id="sfc-001",
+        site_id="site-syr-01",
+        program_profile="ieso_epp_v1_2_2",
+        recorded_at=datetime(2026, 4, 1, 10, 0, tzinfo=UTC),
+        upcoming_24mo_renovations=StaticFactorResponse(
+            status="yes" if risk_detected else "no",
+            notes="Planned west-wing expansion." if risk_detected else "None planned.",
+        ),
+        occupancy_or_shift_changes=StaticFactorResponse(status="no"),
+        planned_solar_pv_or_ev=StaticFactorResponse(status="no"),
+        fuel_switching_boundaries=StaticFactorResponse(status="no"),
+        pos_rebate_clawback_conflicts=StaticFactorResponse(status="no"),
+        disqualifier_risk_detected=risk_detected,
+        summary_note="Pre-retrofit disqualifier review completed.",
     )

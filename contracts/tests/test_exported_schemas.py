@@ -38,6 +38,8 @@ from contracts import (
     PaginateMeterRowsOutput,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
+    RecordStaticFactorChecklistInput,
+    RecordStaticFactorChecklistOutput,
     SavePreAuditFlagInput,
     SavePreAuditFlagOutput,
     ToolStatus,
@@ -53,26 +55,31 @@ from contracts.tests.factories import (
     make_baseline_artifact,
     make_bill_table_row,
     make_compliance_checklist_item,
+    make_compliance_gate_result,
     make_dual_fuel_account_result,
     make_executive_report,
     make_exploratory_trend_payload,
     make_export_artifact_status,
+    make_filtered_nre_summary,
     make_goodness_of_fit,
     make_grid_emission_factor,
     make_insufficient_sufficiency,
     make_location_query,
     make_manual_nra_entry,
     make_markup_selection,
+    make_mds_triage_result,
     make_meter_profile,
     make_meter_series,
     make_nre_detection_result,
     make_period_weather_summary,
     make_pre_audit_flag,
     make_pre_audit_flags_log,
+    make_program_compliance_verdict,
     make_report_branding_config,
     make_review_board_payload,
     make_savings_result,
     make_slope_break_diagnostic,
+    make_static_factor_checklist,
     make_tariff_schedule,
     make_time_series_plot_point,
     make_weather_comparison_summary,
@@ -267,6 +274,20 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         flags_json_path="logs/pre_audit_flags.json",
         checklist_md_path="logs/pre_audit_checklist.md",
     ),
+    "compliance_gate_result": make_compliance_gate_result(),
+    "program_compliance_verdict": make_program_compliance_verdict(),
+    "mds_triage_result": make_mds_triage_result(),
+    "filtered_nre_summary": make_filtered_nre_summary(),
+    "static_factor_checklist": make_static_factor_checklist(),
+    "record_static_factor_checklist_input": RecordStaticFactorChecklistInput(
+        checklist=make_static_factor_checklist(),
+    ),
+    "record_static_factor_checklist_output": RecordStaticFactorChecklistOutput(
+        status=ToolStatus.OK,
+        checklist=make_static_factor_checklist(),
+        flags_json_path="logs/pre_audit_flags.json",
+        checklist_md_path="logs/pre_audit_checklist.md",
+    ),
 }
 
 
@@ -274,7 +295,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 60
+    assert len(SCHEMA_MODELS) == 67
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

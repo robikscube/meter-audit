@@ -310,14 +310,15 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -627,14 +628,15 @@
           "title": "Rate Class"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -933,14 +935,15 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.6.0",
+          "default": "2.7.0",
           "enum": [
             "1.0.0",
             "2.0.0",
             "2.1.0",
             "2.2.0",
             "2.5.0",
-            "2.6.0"
+            "2.6.0",
+            "2.7.0"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1084,6 +1087,11 @@
       ],
       "title": "Alignment Mode",
       "type": "string"
+    },
+    "apply_lbnl_rule_1": {
+      "default": true,
+      "title": "Apply Lbnl Rule 1",
+      "type": "boolean"
     },
     "baseline_peak_kva": {
       "anyOf": [
@@ -1268,6 +1276,19 @@
       ],
       "default": null
     },
+    "program_profile": {
+      "default": "ashrae_14_2023",
+      "enum": [
+        "ashrae_14_2023",
+        "ieso_epp_v1_2_2",
+        "ieso_xlerate_v3_2",
+        "ens_p4p",
+        "hq_sge_sem",
+        "cpuc_nmec_v2_1"
+      ],
+      "title": "Program Profile",
+      "type": "string"
+    },
     "rate_per_kwh": {
       "anyOf": [
         {
@@ -1324,6 +1345,19 @@
       ],
       "default": null,
       "title": "Site Id"
+    },
+    "target_savings_pct": {
+      "anyOf": [
+        {
+          "ge": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Savings Pct"
     },
     "tariff_schedule": {
       "anyOf": [
