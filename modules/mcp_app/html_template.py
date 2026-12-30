@@ -856,7 +856,6 @@ _BOARD_JS = r"""
       tabReport: "Report & Export Preview",
       askAi: "Ask AI",
       saveFlag: "Save Flag",
-      saveAndAnother: "Save & Add Another",
       editFlag: "Edit",
       saveEdit: "Save",
       deleteFlag: "Delete flag",
@@ -864,8 +863,7 @@ _BOARD_JS = r"""
       noteRequired: "Note cannot be empty.",
       flagUpdated: "Pre-audit flag updated.",
       flagDeleted: "Pre-audit flag deleted.",
-      addComment: "Add Comment",
-      existingComments: "Saved comments on this interval",
+      existingFlags: "Existing flags on this interval",
       cancel: "Cancel",
       clearSelection: "Clear Selection",
       selectRange: "Select Range",
@@ -918,7 +916,6 @@ _BOARD_JS = r"""
       tabReport: "Aperçu du rapport et exports",
       askAi: "Demander à l'IA",
       saveFlag: "Enregistrer",
-      saveAndAnother: "Enregistrer et ajouter",
       editFlag: "Modifier",
       saveEdit: "Enregistrer",
       deleteFlag: "Supprimer le marqueur",
@@ -926,8 +923,7 @@ _BOARD_JS = r"""
       noteRequired: "La note ne peut pas être vide.",
       flagUpdated: "Marqueur pré-audit mis à jour.",
       flagDeleted: "Marqueur pré-audit supprimé.",
-      addComment: "Ajouter un commentaire",
-      existingComments: "Commentaires enregistrés sur cet intervalle",
+      existingFlags: "Marqueurs existants sur cet intervalle",
       cancel: "Annuler",
       clearSelection: "Effacer",
       selectRange: "Sélectionner",
@@ -1320,7 +1316,7 @@ _BOARD_JS = r"""
     });
   }
 
-  function invokeSaveFlag(selection, category, note, keepSelection) {
+  function invokeSaveFlag(selection, category, note) {
     var seq = state.nextFlagSeq++;
     var flagId = "flag-" + Date.now() + "-" + seq;
     var flag = {
@@ -1353,13 +1349,11 @@ _BOARD_JS = r"""
       state.activeFlagId = saved.flag_id;
       state.railOpen = true;
       state.lastSavedSummary = "Saved #" + state.flags.length + " (" + saved.target_label + ")";
-      if (!keepSelection) {
-        state.selection = null;
-        state.selectedStartIdx = null;
-        state.selectedEndIdx = null;
-        state.previewStartIdx = null;
-        state.previewEndIdx = null;
-      }
+      state.selection = null;
+      state.selectedStartIdx = null;
+      state.selectedEndIdx = null;
+      state.previewStartIdx = null;
+      state.previewEndIdx = null;
       announce("Saved pre-audit flag #" + state.flags.length + ".");
       render();
     }).catch(function (err) {
@@ -1906,33 +1900,6 @@ _BOARD_JS = r"""
     updateTabVisibility();
     renderChartTab();
     renderFlagsRail();
-  }
-
-  function reopenFlagForComment(flag) {
-    var series = (state.payload && state.payload.series) || [];
-    var dateToIdx = {};
-    series.forEach(function (pt, idx) { dateToIdx[pt.date] = idx; });
-    var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
-    state.activeFlagId = flag.flag_id;
-    state.editingFlagId = null;
-    state.activeTab = "chart";
-    updateTabVisibility();
-    if (span) {
-      selectRangeIndices(span.lo, span.hi, flag.target_type || "chart_range");
-      return;
-    }
-    state.selection = {
-      target_type: flag.target_type || "chart_range",
-      target_id: flag.target_id,
-      target_label: flag.target_label,
-      start_date: flag.start_date || null,
-      end_date: flag.end_date || null,
-      summary: "Adding follow-up comment on " + flag.target_label + ".",
-      suggested_category: flag.category || "general"
-    };
-    syncMarkupContext(state.selection);
-    renderChartTab();
-    renderMarkupPopover("chart");
   }
 
   function renderChartTab() {
@@ -2601,7 +2568,7 @@ _BOARD_JS = r"""
       var existingBox = el("div", { className: "ma-popover-existing" }, [
         el("span", {
           className: "ma-muted",
-          text: t("existingComments") + " (" + matchingFlags.length + "):"
+          text: t("existingFlags") + " (" + matchingFlags.length + "):"
         })
       ]);
       matchingFlags.forEach(function (item) {
@@ -2625,13 +2592,7 @@ _BOARD_JS = r"""
         type: "button",
         className: "ma-btn ma-btn-accent",
         text: t("saveFlag"),
-        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value, false); }
-      }),
-      el("button", {
-        type: "button",
-        className: "ma-btn",
-        text: t("saveAndAnother"),
-        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value, true); }
+        onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value); }
       }),
       el("button", {
         type: "button",
@@ -3028,15 +2989,6 @@ _BOARD_JS = r"""
                   ev.stopPropagation();
                   state.editingFlagId = f.flag_id;
                   renderFlagsRail();
-                }
-              }),
-              el("button", {
-                type: "button",
-                className: "ma-btn ma-btn-xs",
-                text: t("addComment"),
-                onClick: function (ev) {
-                  ev.stopPropagation();
-                  reopenFlagForComment(f);
                 }
               })
             ])

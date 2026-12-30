@@ -566,12 +566,20 @@ def test_multiple_flags_and_chart_pin_ux_contract() -> None:
     html = render_review_board_html()
     assert "function resolveFlagSeriesIndices(" in html
     assert "function focusSavedFlag(" in html
-    assert "function reopenFlagForComment(" in html
     assert "ma-chart-flag-pin" in html
     assert "ma-range-track-saved" in html
     assert "ma-popover-existing" in html
-    assert "Save & Add Another" in html
-    assert "Add Comment" in html
+    assert "existingFlags" in html
+    # Redundant same-interval comment entry points are removed; edit/delete remain.
+    assert "function reopenFlagForComment(" not in html
+    assert "Save & Add Another" not in html
+    assert "Add Comment" not in html
+    assert "saveAndAnother" not in html
+    assert "addComment" not in html
+    assert "Enregistrer et ajouter" not in html
+    assert "Ajouter un commentaire" not in html
+    assert "function invokeSaveFlag(selection, category, note)" in html
+    assert "keepSelection" not in html
     assert verify_html_csp_and_design_invariants(html) == []
 
 
