@@ -33,6 +33,7 @@ from contracts import (
     Granularity,
     GridEmissionFactor,
     GroundedMetricClaim,
+    JurisdictionProfileHint,
     LocationQuery,
     ManualNraEntry,
     MarkupSelection,
@@ -967,4 +968,15 @@ def make_static_factor_checklist(*, risk_detected: bool = False) -> StaticFactor
         pos_rebate_clawback_conflicts=StaticFactorResponse(status="no"),
         disqualifier_risk_detected=risk_detected,
         summary_note="Pre-retrofit disqualifier review completed.",
+    )
+
+
+def make_jurisdiction_profile_hint() -> JurisdictionProfileHint:
+    return JurisdictionProfileHint(
+        country="CA",
+        region="ON",
+        source="weather_station",
+        suggested_profiles=("ieso_epp_v1_2_2", "ieso_xlerate_v3_2"),
+        fallback_profile="ashrae_14_2023",
+        requires_user_confirmation=True,
     )

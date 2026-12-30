@@ -1,0 +1,77 @@
+{
+  "additionalProperties": false,
+  "description": "Advisory, non-PII regional hint helping desktop AI agents suggest a program profile.",
+  "properties": {
+    "country": {
+      "default": "UNKNOWN",
+      "enum": [
+        "CA",
+        "US",
+        "UNKNOWN"
+      ],
+      "title": "Country",
+      "type": "string"
+    },
+    "fallback_profile": {
+      "default": "ashrae_14_2023",
+      "enum": [
+        "ashrae_14_2023",
+        "ieso_epp_v1_2_2",
+        "ieso_xlerate_v3_2",
+        "ens_p4p",
+        "hq_sge_sem",
+        "cpuc_nmec_v2_1"
+      ],
+      "title": "Fallback Profile",
+      "type": "string"
+    },
+    "region": {
+      "anyOf": [
+        {
+          "maxLength": 2,
+          "minLength": 2,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Region"
+    },
+    "requires_user_confirmation": {
+      "default": true,
+      "title": "Requires User Confirmation",
+      "type": "boolean"
+    },
+    "source": {
+      "default": "none",
+      "enum": [
+        "weather_station",
+        "utility_header",
+        "user_input",
+        "none"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "suggested_profiles": {
+      "default": [],
+      "items": {
+        "enum": [
+          "ashrae_14_2023",
+          "ieso_epp_v1_2_2",
+          "ieso_xlerate_v3_2",
+          "ens_p4p",
+          "hq_sge_sem",
+          "cpuc_nmec_v2_1"
+        ],
+        "type": "string"
+      },
+      "title": "Suggested Profiles",
+      "type": "array"
+    }
+  },
+  "title": "JurisdictionProfileHint",
+  "type": "object"
+}

@@ -29,6 +29,7 @@ from contracts.base import (
     StrictNonEmptyStr,
     ToolStatus,
 )
+from contracts.jurisdiction import JurisdictionProfileHint
 from contracts.mcp_app import (
     BillTableRow,
     BillTableRowStatus,
@@ -109,6 +110,7 @@ class ProfileMeterFileOutput(ContractModel):
     schema_version: SchemaVersion = SCHEMA_VERSION
     status: ToolStatus
     profile: MeterProfile | None = None
+    jurisdiction_hint: JurisdictionProfileHint | None = None
     error_message: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
@@ -143,6 +145,7 @@ class FetchWeatherOutput(ContractModel):
     schema_version: SchemaVersion = SCHEMA_VERSION
     status: ToolStatus
     weather_series: WeatherSeries | None = None
+    jurisdiction_hint: JurisdictionProfileHint | None = None
     error_message: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
@@ -232,6 +235,7 @@ class EvaluateFitOutput(ContractModel):
     schema_version: SchemaVersion = SCHEMA_VERSION
     status: ToolStatus
     fit_result: GoodnessOfFitResult | None = None
+    jurisdiction_hint: JurisdictionProfileHint | None = None
     error_message: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")
@@ -554,6 +558,7 @@ class CompareRetrofitPeriodsOutput(ContractModel):
     audit_comparison: AuditComparisonPayload | None = None
     exploratory_trend: ExploratoryTrendPayload | None = None
     baseline_model: BaselineModelArtifact | None = None
+    jurisdiction_hint: JurisdictionProfileHint | None = None
     error_message: StrictNonEmptyStr | None = None
 
     @model_validator(mode="after")

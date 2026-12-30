@@ -8,6 +8,7 @@ from typing import Final
 
 from pydantic import BaseModel
 
+from contracts.jurisdiction import JurisdictionProfileHint
 from contracts.mcp_app import (
     BillTableRow,
     ExportArtifactStatus,
@@ -150,6 +151,7 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "static_factor_checklist": StaticFactorChecklist,
     "record_static_factor_checklist_input": RecordStaticFactorChecklistInput,
     "record_static_factor_checklist_output": RecordStaticFactorChecklistOutput,
+    "jurisdiction_profile_hint": JurisdictionProfileHint,
 }
 
 

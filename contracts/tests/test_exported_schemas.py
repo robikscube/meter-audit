@@ -64,6 +64,7 @@ from contracts.tests.factories import (
     make_goodness_of_fit,
     make_grid_emission_factor,
     make_insufficient_sufficiency,
+    make_jurisdiction_profile_hint,
     make_location_query,
     make_manual_nra_entry,
     make_markup_selection,
@@ -288,6 +289,7 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         flags_json_path="logs/pre_audit_flags.json",
         checklist_md_path="logs/pre_audit_checklist.md",
     ),
+    "jurisdiction_profile_hint": make_jurisdiction_profile_hint(),
 }
 
 
@@ -295,7 +297,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 67
+    assert len(SCHEMA_MODELS) == 68
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

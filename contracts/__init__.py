@@ -37,6 +37,12 @@ from contracts.base import (
     UnitIntervalFloat,
     YearMonthStr,
 )
+from contracts.jurisdiction import (
+    JurisdictionCountry,
+    JurisdictionHintSource,
+    JurisdictionProfileHint,
+    RegionCode,
+)
 from contracts.mcp_app import (
     MCP_APP_MIME_TYPE,
     MCP_APP_RESOURCE_URI,
@@ -226,6 +232,9 @@ __all__ = [
     "Granularity",
     "GridEmissionFactor",
     "GroundedMetricClaim",
+    "JurisdictionCountry",
+    "JurisdictionHintSource",
+    "JurisdictionProfileHint",
     "LatitudeFloat",
     "ListPreAuditFlagsInput",
     "ListPreAuditFlagsOutput",
@@ -263,6 +272,7 @@ __all__ = [
     "ProgramComplianceVerdict",
     "ProgramProfileId",
     "RSquaredFloat",
+    "RegionCode",
     "RecordStaticFactorChecklistInput",
     "RecordStaticFactorChecklistOutput",
     "ReportBrandingConfig",

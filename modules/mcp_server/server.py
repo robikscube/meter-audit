@@ -101,6 +101,7 @@ from modules.mcp_server.app_tools import (
     render_review_board_html_safe,
     save_pre_audit_flag_impl,
 )
+from modules.mcp_server.jurisdiction import build_jurisdiction_profile_hint
 from modules.mcp_server.security import (
     RemoteSecurityConfig,
     SecurityValidationError,
@@ -535,12 +536,21 @@ def create_mcp_server(
                 error_message=str(exc),
             )
 
-        return _profile_input_in_sandbox(
+        output = _profile_input_in_sandbox(
             request,
             effective_remote=effective_remote,
             cfg=cfg,
             field_prefix="file_path",
         )
+        if output.status != ToolStatus.OK or output.profile is None:
+            return output
+        hint = build_jurisdiction_profile_hint(
+            country_code=request.country_code,
+            region_code=request.region_code,
+            weather_series=(request.weather_series,),
+            meter_profiles=(output.profile,),
+        )
+        return output.model_copy(update={"jurisdiction_hint": hint})
 
     @server.tool()
     def fetch_weather(
@@ -564,9 +574,18 @@ def create_mcp_server(
                 weather_series=None,
                 error_message=str(exc),
             )
-        if enable_station_matching:
-            return weather_fetch_with_cascade(request)
-        return weather_fetch_weather(request)
+        output = (
+            weather_fetch_with_cascade(request)
+            if enable_station_matching
+            else weather_fetch_weather(request)
+        )
+        if output.status != ToolStatus.OK or output.weather_series is None:
+            return output
+        hint = build_jurisdiction_profile_hint(
+            location=request.location,
+            weather_series=(output.weather_series,),
+        )
+        return output.model_copy(update={"jurisdiction_hint": hint})
 
     @server.tool()
     def fetch_tmy_weather(
@@ -592,13 +611,20 @@ def create_mcp_server(
                 weather_series=None,
                 error_message=str(exc),
             )
-        return weather_fetch_tmy_weather(
+        output = weather_fetch_tmy_weather(
             location=location,
             tmy_file_path=resolved_tmy_path,
             granularity=granularity,
             reference_year=reference_year,
             raddatabase=raddatabase,
         )
+        if output.status != ToolStatus.OK or output.weather_series is None:
+            return output
+        hint = build_jurisdiction_profile_hint(
+            location=location,
+            weather_series=(output.weather_series,),
+        )
+        return output.model_copy(update={"jurisdiction_hint": hint})
 
     @server.tool()
     def fit_baseline(
@@ -686,7 +712,14 @@ def create_mcp_server(
                 fit_result=None,
                 error_message=str(exc),
             )
-        return mv_evaluate_fit(request)
+        output = mv_evaluate_fit(request)
+        if output.status != ToolStatus.OK or output.fit_result is None:
+            return output
+        hint = build_jurisdiction_profile_hint(
+            baseline_model=request.baseline_model,
+            explicit_program_profile=request.program_profile,
+        )
+        return output.model_copy(update={"jurisdiction_hint": hint})
 
     @server.tool(meta=tool_resource_meta)
     def calculate_savings(
@@ -1101,6 +1134,26 @@ def create_mcp_server(
                 error_message=f"weather summary helpers unavailable: {exc}",
             )
 
+        cmp_hint = build_jurisdiction_profile_hint(
+            country_code=(
+                request.pre_profile_input.country_code
+                if request.pre_profile_input is not None
+                else None
+            ),
+            region_code=(
+                request.emission_region_code
+                or (
+                    request.pre_profile_input.region_code
+                    if request.pre_profile_input is not None
+                    else None
+                )
+            ),
+            location=request.location,
+            weather_series=(pre_weather, post_weather),
+            meter_profiles=(pre_profile, post_profile),
+            explicit_program_profile=request.program_profile,
+        )
+
         # 3. Fail closed to dual-period exploratory output if Pre sufficiency failed.
         if not pre_profile.sufficiency.passed:
             try:
@@ -1128,6 +1181,7 @@ def create_mcp_server(
                 audit_comparison=None,
                 exploratory_trend=exploratory,
                 baseline_model=None,
+                jurisdiction_hint=cmp_hint,
             )
 
         if (
@@ -1193,6 +1247,7 @@ def create_mcp_server(
                 audit_comparison=None,
                 exploratory_trend=exploratory,
                 baseline_model=None,
+                jurisdiction_hint=cmp_hint,
             )
 
         if fit_out.status != ToolStatus.OK or fit_out.baseline_model is None:
@@ -1313,6 +1368,7 @@ def create_mcp_server(
             audit_comparison=cast(AuditComparisonPayload, comparison_payload),
             exploratory_trend=None,
             baseline_model=model_artifact,
+            jurisdiction_hint=cmp_hint,
         )
 
     @server.tool()
