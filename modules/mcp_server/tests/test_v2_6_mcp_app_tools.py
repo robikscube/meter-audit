@@ -174,7 +174,7 @@ def test_tool_meta_visibility_and_resource_uri(tmp_path: Path) -> None:
     async def _run() -> None:
         async with Client(server) as client:
             listed = await client.list_tools()
-            assert len(listed.tools) == 21
+            assert len(listed.tools) == 22
             by_name = {tool.name: tool for tool in listed.tools}
 
             for linked_name in LINKED_UI_TOOLS:

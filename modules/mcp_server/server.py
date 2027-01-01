@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 21 V2.8 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 22 V2.8.1 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -61,6 +61,8 @@ from contracts import (
     FuelType,
     GoodnessOfFitResult,
     Granularity,
+    IngestRawDocumentInput,
+    IngestRawDocumentOutput,
     ListPreAuditFlagsInput,
     ListPreAuditFlagsOutput,
     LocaleCode,
@@ -92,7 +94,12 @@ from contracts import (
     WeatherComparisonSummary,
     WeatherSeries,
 )
-from modules.ingestion import AlignedRow, assess_quality_and_sufficiency, profile_meter_file_tool
+from modules.ingestion import (
+    AlignedRow,
+    assess_quality_and_sufficiency,
+    ingest_raw_document_tool,
+    profile_meter_file_tool,
+)
 from modules.ingestion.pii_scrubber import PiiTokenizer, load_or_create_tokenizer
 from modules.mcp_app import (
     HARD_SEP1865_LIMIT_BYTES,
@@ -466,6 +473,7 @@ def _profile_input_in_sandbox(
         delegated,
         pii_tokenizer=tokenizer,
         token_map_path=token_map_path,
+        workspace_dir=cfg.workspace_dir if resolved_file_path is not None else None,
     )
 
 
@@ -640,7 +648,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 21 V2.8 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 22 V2.8.1 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -703,6 +711,72 @@ def create_mcp_server(
     def review_board_ui() -> str:
         """Return the self-contained zero-CDN HTML shell for the MCP App review board."""
         return render_review_board_html_safe()
+
+    @server.tool()
+    def ingest_raw_document(
+        file_path: str,
+        column_hints: dict[str, str] | None = None,
+        fuel_type: FuelType | None = None,
+        meter_scope: MeterScope = "whole_building",
+        source_timezone: str | None = None,
+        country_code: str | None = None,
+        region_code: str | None = None,
+        weather_series: WeatherSeries | None = None,
+        companion_value_columns: tuple[str, ...] = (),
+        force_reingest: bool = False,
+        min_required_days: int = 365,
+    ) -> IngestRawDocumentOutput:
+        """Convert raw utility file in /raw/ to opaque timestamped /cleaned/ CSV offline."""
+        tokenizer, token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
+        try:
+            reject_host_path_in_remote_mode(
+                file_path, field_name="file_path", remote_mode=effective_remote
+            )
+            if cfg.workspace_dir is None:
+                return IngestRawDocumentOutput(
+                    status=ToolStatus.VALIDATION_ERROR,
+                    error_message=(
+                        "ingest_raw_document requires a configured workspace_dir "
+                        "(--workspace-dir) for immutable /raw/ -> /cleaned/ containment."
+                    ),
+                )
+            request = IngestRawDocumentInput(
+                file_path=file_path,
+                column_hints=column_hints or {},
+                fuel_type=fuel_type,
+                meter_scope=meter_scope,
+                source_timezone=source_timezone,
+                country_code=country_code,
+                region_code=region_code,
+                weather_series=weather_series,
+                companion_value_columns=companion_value_columns,
+                force_reingest=force_reingest,
+                min_required_days=min_required_days,
+            )
+            resolved_path = resolve_workspace_path(
+                request.file_path,
+                workspace_dir=cfg.workspace_dir,
+                allow_missing=False,
+                extra_allowed_roots=cfg.extra_allowed_read_dirs,
+            )
+        except (SecurityValidationError, ValidationError) as exc:
+            return IngestRawDocumentOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                error_message=_scrub_error_text(
+                    str(exc),
+                    tokenizer=tokenizer,
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=file_path,
+                ),
+            )
+
+        delegated = request.model_copy(update={"file_path": str(resolved_path)})
+        return ingest_raw_document_tool(
+            delegated,
+            workspace_dir=cfg.workspace_dir,
+            pii_tokenizer=tokenizer,
+            token_map_path=token_map_path,
+        )
 
     @server.tool()
     def profile_meter_file(

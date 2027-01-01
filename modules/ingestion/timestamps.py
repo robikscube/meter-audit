@@ -24,7 +24,66 @@ _EXCEL_SERIAL_MIN = 20000.0  # ~1954
 _EXCEL_SERIAL_MAX = 80000.0  # ~2119
 _EXACT_DUP_TOL = 1e-9
 
+_FRENCH_ORDINAL_RE = re.compile(r"\b1er\b", re.IGNORECASE)
+_FRENCH_MONTH_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bjanvier\b|\bjanv\.?(?=\s|$|,)", re.IGNORECASE), "January"),
+    (re.compile(r"\bf[ée]vrier\b|\bf[ée]vr\.?(?=\s|$|,)", re.IGNORECASE), "February"),
+    (re.compile(r"\bmars\b", re.IGNORECASE), "March"),
+    (re.compile(r"\bavril\b|\bavr\.?(?=\s|$|,)", re.IGNORECASE), "April"),
+    (re.compile(r"\bmai\b", re.IGNORECASE), "May"),
+    (re.compile(r"\bjuin\b", re.IGNORECASE), "June"),
+    (re.compile(r"\bjuillet\b|\bjuil\.?(?=\s|$|,)", re.IGNORECASE), "July"),
+    (re.compile(r"\bao[ûu]t\b", re.IGNORECASE), "August"),
+    (re.compile(r"\bseptembre\b|\bsept\.?(?=\s|$|,)", re.IGNORECASE), "September"),
+    (re.compile(r"\boctobre\b", re.IGNORECASE), "October"),
+    (re.compile(r"\bnovembre\b", re.IGNORECASE), "November"),
+    (re.compile(r"\bd[ée]cembre\b|\bd[ée]c\.?(?=\s|$|,)", re.IGNORECASE), "December"),
+)
+_CANCEL_STATUS_TOKENS = frozenset(
+    {
+        "cancel",
+        "cancelled",
+        "canceled",
+        "reversal",
+        "reverse",
+        "reversed",
+        "credit",
+        "annulation",
+        "annule",
+        "annulé",
+        "annulée",
+        "crédit",
+    }
+)
+_REBILL_STATUS_TOKENS = frozenset(
+    {
+        "rebill",
+        "rebilled",
+        "re-bill",
+        "refacturation",
+        "réfacturation",
+        "refacture",
+        "réfacturé",
+        "corrected",
+        "adjusted",
+    }
+)
+
 DuplicateConflictPolicy = Literal["flag", "error"]
+
+
+@dataclass(frozen=True)
+class RowForensicMetadata:
+    """Optional invoice/meter metadata aligned with an input row for checksum & OCR checks."""
+
+    line_item_values: tuple[float, ...] = ()
+    previous_read: float | None = None
+    current_read: float | None = None
+    meter_multiplier: float | None = None
+    invoice_subtotal_value: float | None = None
+    min_ocr_confidence: float | None = None
+    mean_ocr_confidence: float | None = None
+    meter_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +98,9 @@ class AlignedRow:
     peak_kw: float | None = None
     peak_kva: float | None = None
     companion_values: tuple[tuple[str, float | None], ...] = ()
+    meter_id: str | None = None
+    read_status: str | None = None
+    row_meta: RowForensicMetadata | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +113,19 @@ class NormalizedTimeSeriesData:
     conflict_timestamps: tuple[datetime, ...]
     exact_duplicates_removed: int
     dst_adjusted_count: int
+    cancel_rebill_pairs_reconciled: int = 0
+    cancelled_without_rebill_dates: tuple[date, ...] = ()
+    dst_spring_phantom_dates: tuple[date, ...] = ()
+    tz_was_explicit: bool = False
+
+
+def normalize_french_date_text(text: str) -> str:
+    """Translate French-Canadian month names and `1er` ordinals to English for date parsing."""
+    normalized = text.replace("\u00a0", " ").replace("\u202f", " ").strip()
+    normalized = _FRENCH_ORDINAL_RE.sub("1", normalized)
+    for pattern, eng_month in _FRENCH_MONTH_PATTERNS:
+        normalized = pattern.sub(eng_month, normalized)
+    return normalized
 
 
 def _validate_timezone(tz_name: str) -> ZoneInfo:
@@ -158,7 +233,9 @@ def _parse_single_timestamp(
     if not text:
         raise TimestampNormalizationError("Encountered empty timestamp string.")
 
-    # Handle month-only strings ("2024-01", "Jan 2024", "January 2024").
+    text = normalize_french_date_text(text)
+
+    # Handle month-only strings ("2024-01", "Jan 2024", "January 2024", "févr. 2025").
     month_match = _ISO_MONTH_RE.match(text)
     if month_match:
         year, month = int(month_match.group(1)), int(month_match.group(2))
@@ -197,12 +274,13 @@ def _localize_to_utc(
     tz_was_explicit: bool,
     audit: AuditTrailBuilder,
     field_name: str,
-) -> tuple[list[datetime], int]:
+) -> tuple[list[datetime], int, set[date]]:
     tz = _validate_timezone(source_tz_name)
     utc_results: list[datetime] = []
     aware_count = 0
     naive_count = 0
     dst_adjusted = 0
+    spring_nonexistent_dates: set[date] = set()
     ambiguous_seen: dict[pd.Timestamp, int] = defaultdict(int)
 
     for ts in parsed_list:
@@ -219,6 +297,7 @@ def _localize_to_utc(
             if "NonExistentTimeError" in exc_name:
                 localized = ts.tz_localize(tz, nonexistent="shift_forward")
                 dst_adjusted += 1
+                spring_nonexistent_dates.add(ts.date())
             elif "AmbiguousTimeError" in exc_name:
                 # Deterministic fall-back rule: first occurrence is DST active (True),
                 # second occurrence is standard time (False) so hourly AMI rows don't collide.
@@ -266,19 +345,19 @@ def _localize_to_utc(
         )
 
     if dst_adjusted > 0:
-            audit.record(
-                "dst_adjustment",
-                (
-                    f"Applied deterministic DST handling (nonexistent='shift_forward', "
-                    f"sequential ambiguous fall-back disambiguation) "
-                    f"to {dst_adjusted} timestamp(s) in '{source_tz_name}'."
-                ),
-                source_field=source_tz_name,
-                target_field="UTC",
-                affected_rows=dst_adjusted,
-            )
+        audit.record(
+            "dst_adjustment",
+            (
+                f"Applied deterministic DST handling (nonexistent='shift_forward', "
+                f"sequential ambiguous fall-back disambiguation) "
+                f"to {dst_adjusted} timestamp(s) in '{source_tz_name}'."
+            ),
+            source_field=source_tz_name,
+            target_field="UTC",
+            affected_rows=dst_adjusted,
+        )
 
-    return utc_results, dst_adjusted
+    return utc_results, dst_adjusted, spring_nonexistent_dates
 
 
 def _parse_single_column(
@@ -291,7 +370,7 @@ def _parse_single_column(
     date_format_hint: str | None,
     excel_epoch: str | None,
     audit: AuditTrailBuilder,
-) -> tuple[list[datetime], int]:
+) -> tuple[list[datetime], int, set[date]]:
     dayfirst = _detect_slash_dayfirst(
         raw_values, dayfirst_hint, date_format_hint, audit, field_name
     )
@@ -399,6 +478,122 @@ def _detect_granularity(rows: Sequence[AlignedRow], has_end_timestamps: bool) ->
     )
 
 
+_GroupedEntry = tuple[
+    datetime | None,
+    float | None,
+    bool,
+    float | None,
+    float | None,
+    tuple[tuple[str, float | None], ...],
+    str | None,
+    str | None,
+    RowForensicMetadata | None,
+]
+
+
+def _is_cancel_status(status: str | None) -> bool:
+    if not status:
+        return False
+    tokens = re.split(r"[\s_\-/]+", status.strip().lower())
+    return any(tok in _CANCEL_STATUS_TOKENS for tok in tokens)
+
+
+def _is_rebill_status(status: str | None) -> bool:
+    if not status:
+        return False
+    tokens = re.split(r"[\s_\-/]+", status.strip().lower())
+    return any(tok in _REBILL_STATUS_TOKENS for tok in tokens)
+
+
+def _reconcile_cancel_rebill_group(
+    entries: Sequence[_GroupedEntry],
+) -> tuple[str, _GroupedEntry | None, int]:
+    """Deterministically reconcile cancel-rebill reversals on matching `(start, end)`.
+
+    Returns ``(outcome, surviving_entry, cancelled_pairs)`` where ``outcome`` is:
+    - ``"reconciled"``: matched ``(+X, -X)`` cancelled and exactly 1 positive rebill remains.
+    - ``"cancelled_no_rebill"``: all rows cancelled cleanly with 0 surviving positive bills.
+    - ``"not_applicable"``: no valid cancel-rebill pattern (fall through to normal dup handling).
+    """
+    if len(entries) < 2:
+        return "not_applicable", None, 0
+
+    # Require identical end_timestamp across the group to avoid merging unrelated spans.
+    first_end = entries[0][0]
+    if any(e[0] != first_end for e in entries[1:]):
+        return "not_applicable", None, 0
+
+    has_negative = any(e[1] is not None and e[1] < 0.0 for e in entries)
+    has_cancel_token = any(_is_cancel_status(e[7]) for e in entries)
+    has_rebill_token = any(_is_rebill_status(e[7]) for e in entries)
+
+    if not (has_negative or has_cancel_token or has_rebill_token):
+        return "not_applicable", None, 0
+
+    # Match (+X, -X) pairs deterministically (or explicit cancel-tagged row matching positive +X).
+    used: set[int] = set()
+    cancelled_pairs = 0
+
+    for neg_idx, neg_e in enumerate(entries):
+        if neg_idx in used:
+            continue
+        neg_val = neg_e[1]
+        is_neg_reversal = neg_val is not None and neg_val < 0.0
+        is_explicit_cancel = _is_cancel_status(neg_e[7])
+        if not (is_neg_reversal or is_explicit_cancel):
+            continue
+
+        # If explicit cancel row has positive value +X, match another positive +X or cancel directly
+        target_mag = abs(neg_val) if neg_val is not None else None
+        matched_pos: int | None = None
+        if target_mag is not None:
+            tol = max(1e-3, 1e-4 * target_mag)
+            for pos_idx, pos_e in enumerate(entries):
+                if pos_idx == neg_idx or pos_idx in used:
+                    continue
+                pos_val = pos_e[1]
+                if pos_val is None or pos_val <= 0.0:
+                    continue
+                if _is_rebill_status(pos_e[7]):
+                    continue
+                if abs(pos_val - target_mag) <= tol:
+                    matched_pos = pos_idx
+                    break
+        if matched_pos is not None:
+            used.add(neg_idx)
+            used.add(matched_pos)
+            cancelled_pairs += 1
+        elif is_explicit_cancel and not is_neg_reversal:
+            # Standalone row explicitly tagged "cancelled"/"annulé" without separate -X row
+            used.add(neg_idx)
+            cancelled_pairs += 1
+
+    if cancelled_pairs == 0:
+        return "not_applicable", None, 0
+
+    remaining = [e for idx, e in enumerate(entries) if idx not in used]
+    if not remaining:
+        return "cancelled_no_rebill", None, cancelled_pairs
+
+    # Must have NO unmatched negative rows and exactly 1 surviving positive rebill
+    if any(e[1] is not None and e[1] < 0.0 for e in remaining):
+        return "not_applicable", None, 0
+
+    if len(remaining) == 1:
+        survivor = remaining[0]
+        if survivor[1] is not None and survivor[1] >= 0.0:
+            return "reconciled", survivor, cancelled_pairs
+
+    # Multiple remaining rows that are exact duplicates of the same rebill
+    first_rem = remaining[0]
+    if first_rem[1] is not None and first_rem[1] >= 0.0 and all(
+        _values_equal(r[1], first_rem[1]) for r in remaining[1:]
+    ):
+        return "reconciled", first_rem, cancelled_pairs
+
+    return "not_applicable", None, 0
+
+
 def normalize_timestamps_and_deduplicate(
     raw_timestamps: Sequence[Any],
     normalized_values: Sequence[float | None],
@@ -408,6 +603,9 @@ def normalize_timestamps_and_deduplicate(
     peak_kw_values: Sequence[float | None] | None = None,
     peak_kva_values: Sequence[float | None] | None = None,
     companion_row_values: Sequence[tuple[tuple[str, float | None], ...]] | None = None,
+    meter_id_values: Sequence[str | None] | None = None,
+    read_status_values: Sequence[str | None] | None = None,
+    row_metadata_values: Sequence[RowForensicMetadata | None] | None = None,
     timestamp_field: str = "timestamp",
     end_timestamp_field: str = "end_timestamp",
     source_timezone: str | None = None,
@@ -417,7 +615,7 @@ def normalize_timestamps_and_deduplicate(
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     audit: AuditTrailBuilder | None = None,
 ) -> NormalizedTimeSeriesData:
-    """Parse timestamps, convert to UTC, classify/resolve duplicates, and infer granularity."""
+    """Parse timestamps, convert to UTC, reconcile cancel-rebills, dedup, infer granularity."""
     if len(raw_timestamps) != len(normalized_values):
         raise TimestampNormalizationError("Timestamp and value column lengths do not match.")
     if not raw_timestamps:
@@ -427,7 +625,7 @@ def normalize_timestamps_and_deduplicate(
     tz_was_explicit = source_timezone is not None
     tz_name = source_timezone if source_timezone is not None else "UTC"
 
-    utc_starts, dst_count_start = _parse_single_column(
+    utc_starts, dst_count_start, spring_nonexistent_dates = _parse_single_column(
         raw_timestamps,
         field_name=timestamp_field,
         source_timezone=tz_name,
@@ -441,7 +639,7 @@ def normalize_timestamps_and_deduplicate(
     utc_ends: list[datetime | None]
     dst_count_end = 0
     if raw_end_timestamps is not None:
-        parsed_ends, dst_count_end = _parse_single_column(
+        parsed_ends, dst_count_end, _ = _parse_single_column(
             raw_end_timestamps,
             field_name=end_timestamp_field,
             source_timezone=tz_name,
@@ -476,25 +674,34 @@ def normalize_timestamps_and_deduplicate(
         if companion_row_values is not None
         else [() for _ in utc_starts]
     )
+    meter_list = (
+        list(meter_id_values) if meter_id_values is not None else [None] * len(utc_starts)
+    )
+    status_list = (
+        list(read_status_values) if read_status_values is not None else [None] * len(utc_starts)
+    )
+    meta_list = (
+        list(row_metadata_values)
+        if row_metadata_values is not None
+        else [None] * len(utc_starts)
+    )
 
-    # Group by UTC timestamp for deterministic duplicate classification.
-    grouped: dict[
-        datetime,
-        list[
-            tuple[
-                datetime | None,
-                float | None,
-                bool,
-                float | None,
-                float | None,
-                tuple[tuple[str, float | None], ...],
-            ]
-        ],
-    ] = defaultdict(list)
-    for ts, end_ts, val, is_est, p_kw, p_kva, comps in zip(
-        utc_starts, utc_ends, normalized_values, est_list, kw_list, kva_list, comp_list, strict=True
+    # Group by UTC timestamp for deterministic cancel-rebill & duplicate classification.
+    grouped: dict[datetime, list[_GroupedEntry]] = defaultdict(list)
+    for ts, end_ts, val, is_est, p_kw, p_kva, comps, mid, rstat, rmeta in zip(
+        utc_starts,
+        utc_ends,
+        normalized_values,
+        est_list,
+        kw_list,
+        kva_list,
+        comp_list,
+        meter_list,
+        status_list,
+        meta_list,
+        strict=True,
     ):
-        grouped[ts].append((end_ts, val, is_est, p_kw, p_kva, comps))
+        grouped[ts].append((end_ts, val, is_est, p_kw, p_kva, comps, mid, rstat, rmeta))
 
     sorted_timestamps = sorted(grouped.keys())
     was_unsorted = utc_starts != sorted(utc_starts)
@@ -510,11 +717,14 @@ def normalize_timestamps_and_deduplicate(
     aligned_rows: list[AlignedRow] = []
     exact_dups_removed = 0
     conflict_timestamps: list[datetime] = []
+    cancel_rebill_pairs_total = 0
+    cancelled_without_rebill_dates: list[date] = []
+    tz_obj = _validate_timezone(tz_name)
 
     for ts in sorted_timestamps:
         entries = grouped[ts]
         if len(entries) == 1:
-            end_ts, val, is_est, p_kw, p_kva, comps = entries[0]
+            end_ts, val, is_est, p_kw, p_kva, comps, mid, rstat, rmeta = entries[0]
             aligned_rows.append(
                 AlignedRow(
                     timestamp=ts,
@@ -525,13 +735,52 @@ def normalize_timestamps_and_deduplicate(
                     peak_kw=p_kw,
                     peak_kva=p_kva,
                     companion_values=comps,
+                    meter_id=mid,
+                    read_status=rstat,
+                    row_meta=rmeta,
                 )
             )
             continue
 
-        first_end, first_val, _, first_kw, first_kva, first_comps = entries[0]
+        # Rule (e): Attempt deterministic cancel-rebill reconciliation BEFORE conflict quarantine.
+        cr_outcome, cr_survivor, cr_pairs = _reconcile_cancel_rebill_group(entries)
+        if cr_outcome == "reconciled" and cr_survivor is not None:
+            cancel_rebill_pairs_total += cr_pairs
+            end_ts, val, is_est, p_kw, p_kva, comps, mid, rstat, rmeta = cr_survivor
+            aligned_rows.append(
+                AlignedRow(
+                    timestamp=ts,
+                    end_timestamp=end_ts,
+                    value=val,
+                    is_estimated=is_est,
+                    is_conflict=False,
+                    peak_kw=p_kw,
+                    peak_kva=p_kva,
+                    companion_values=comps,
+                    meter_id=mid,
+                    read_status=rstat,
+                    row_meta=rmeta,
+                )
+            )
+            continue
+        if cr_outcome == "cancelled_no_rebill":
+            cancel_rebill_pairs_total += cr_pairs
+            cancelled_without_rebill_dates.append(ts.astimezone(tz_obj).date())
+            continue
+
+        (
+            first_end,
+            first_val,
+            _,
+            first_kw,
+            first_kva,
+            first_comps,
+            first_mid,
+            first_stat,
+            first_meta,
+        ) = entries[0]
         is_exact = all(
-            e_ts == first_end and _values_equal(v, first_val) for e_ts, v, _, _, _, _ in entries[1:]
+            e[0] == first_end and _values_equal(e[1], first_val) for e in entries[1:]
         )
         if is_exact:
             exact_dups_removed += len(entries) - 1
@@ -545,6 +794,9 @@ def normalize_timestamps_and_deduplicate(
                     peak_kw=first_kw,
                     peak_kva=first_kva,
                     companion_values=first_comps,
+                    meter_id=first_mid,
+                    read_status=first_stat,
+                    row_meta=first_meta,
                 )
             )
         else:
@@ -565,9 +817,23 @@ def normalize_timestamps_and_deduplicate(
                     peak_kw=first_kw,
                     peak_kva=first_kva,
                     companion_values=first_comps,
+                    meter_id=first_mid,
+                    read_status=first_stat,
+                    row_meta=first_meta,
                 )
             )
 
+    if cancel_rebill_pairs_total > 0:
+        local_audit.record(
+            "cancel_rebill_reconciliation",
+            (
+                f"Deterministically reconciled {cancel_rebill_pairs_total} cancel-rebill "
+                "reversal pair(s) prior to duplicate-conflict screening."
+            ),
+            source_field=timestamp_field,
+            target_field="value",
+            affected_rows=cancel_rebill_pairs_total,
+        )
     if exact_dups_removed > 0:
         local_audit.record(
             "duplicate_handling",
@@ -592,6 +858,11 @@ def normalize_timestamps_and_deduplicate(
             affected_rows=len(conflict_timestamps),
         )
 
+    if not aligned_rows:
+        raise TimestampNormalizationError(
+            "No valid meter rows remain after cancel-rebill reconciliation."
+        )
+
     granularity = _detect_granularity(aligned_rows, raw_end_timestamps is not None)
     local_audit.record(
         "granularity_detection",
@@ -611,4 +882,8 @@ def normalize_timestamps_and_deduplicate(
         conflict_timestamps=tuple(conflict_timestamps),
         exact_duplicates_removed=exact_dups_removed,
         dst_adjusted_count=dst_count_start + dst_count_end,
+        cancel_rebill_pairs_reconciled=cancel_rebill_pairs_total,
+        cancelled_without_rebill_dates=tuple(sorted(set(cancelled_without_rebill_dates))),
+        dst_spring_phantom_dates=tuple(sorted(spring_nonexistent_dates)),
+        tz_was_explicit=tz_was_explicit,
     )

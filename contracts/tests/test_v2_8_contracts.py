@@ -34,7 +34,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_8_and_backward_compatibility() -> None:
-    assert SCHEMA_VERSION == "2.8.0"
+    assert SCHEMA_VERSION == "2.8.1"
 
     tiers: tuple[WeatherSourceTier, ...] = (
         "ground_station",

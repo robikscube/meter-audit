@@ -1,0 +1,163 @@
+{
+  "$defs": {
+    "PdfPageTriageRecord": {
+      "additionalProperties": false,
+      "description": "Per-page deterministic PDF triage classification and OCR quality metrics.",
+      "properties": {
+        "cid_garbage_ratio": {
+          "ge": 0.0,
+          "le": 1.0,
+          "title": "Cid Garbage Ratio",
+          "type": "number"
+        },
+        "classification": {
+          "enum": [
+            "born_digital",
+            "scanned_image_only",
+            "garbled_text_layer",
+            "born_digital_no_rows_fallback"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "diacritic_integrity_ok": {
+          "title": "Diacritic Integrity Ok",
+          "type": "boolean"
+        },
+        "extraction_method": {
+          "minLength": 1,
+          "title": "Extraction Method",
+          "type": "string"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "mean_ocr_confidence": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Ocr Confidence"
+        },
+        "min_ocr_confidence": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Ocr Confidence"
+        },
+        "numeric_parse_rate": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numeric Parse Rate"
+        },
+        "page_number": {
+          "gt": 0,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "text_density_chars": {
+          "ge": 0,
+          "title": "Text Density Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page_number",
+        "classification",
+        "text_density_chars",
+        "cid_garbage_ratio",
+        "diacritic_integrity_ok",
+        "extraction_method"
+      ],
+      "title": "PdfPageTriageRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Aggregate per-document PDF triage and offline OCR execution metadata.",
+  "properties": {
+    "ocr_engine": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ocr Engine"
+    },
+    "ocr_model_bundle_sha256": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ocr Model Bundle Sha256"
+    },
+    "offline_verified": {
+      "default": true,
+      "title": "Offline Verified",
+      "type": "boolean"
+    },
+    "page_count": {
+      "gt": 0,
+      "title": "Page Count",
+      "type": "integer"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/PdfPageTriageRecord"
+      },
+      "title": "Pages",
+      "type": "array"
+    }
+  },
+  "required": [
+    "page_count",
+    "pages"
+  ],
+  "title": "PdfTriageSummary",
+  "type": "object"
+}

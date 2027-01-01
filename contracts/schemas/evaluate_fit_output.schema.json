@@ -219,7 +219,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -228,7 +228,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -702,7 +703,7 @@
       "default": null
     },
     "schema_version": {
-      "default": "2.8.0",
+      "default": "2.8.1",
       "enum": [
         "1.0.0",
         "2.0.0",
@@ -711,7 +712,8 @@
         "2.5.0",
         "2.6.0",
         "2.7.0",
-        "2.8.0"
+        "2.8.0",
+        "2.8.1"
       ],
       "title": "Schema Version",
       "type": "string"

@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "EnergyUnit": {
+      "description": "Supported energy consumption units.",
+      "enum": [
+        "kWh",
+        "Wh",
+        "MWh",
+        "therms",
+        "ccf",
+        "m3",
+        "GJ"
+      ],
+      "title": "EnergyUnit",
+      "type": "string"
+    },
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily",
+        "hourly"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Normalized cleaned CSV artifact metadata written under workspace `cleaned/`.",
+  "properties": {
+    "fuel_type": {
+      "$ref": "#/$defs/FuelType"
+    },
+    "granularity": {
+      "$ref": "#/$defs/Granularity"
+    },
+    "rel_path": {
+      "minLength": 1,
+      "title": "Rel Path",
+      "type": "string"
+    },
+    "row_count": {
+      "ge": 0,
+      "title": "Row Count",
+      "type": "integer"
+    },
+    "sha256": {
+      "minLength": 1,
+      "title": "Sha256",
+      "type": "string"
+    },
+    "source_timezone": {
+      "default": "UTC",
+      "minLength": 1,
+      "title": "Source Timezone",
+      "type": "string"
+    },
+    "unit": {
+      "$ref": "#/$defs/EnergyUnit"
+    }
+  },
+  "required": [
+    "rel_path",
+    "sha256",
+    "row_count",
+    "granularity",
+    "fuel_type",
+    "unit"
+  ],
+  "title": "IngestionCleanedArtifact",
+  "type": "object"
+}

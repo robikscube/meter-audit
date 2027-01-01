@@ -36,7 +36,7 @@ from contracts.mcp_app import (
     ExportArtifactFormat,
     PreAuditFlag,
 )
-from contracts.meter import MeterProfile, MeterSeries
+from contracts.meter import IngestionManifestEntry, MeterProfile, MeterSeries
 from contracts.mv import (
     MODEL_TYPE_GRANULARITY,
     BaselineModelArtifact,
@@ -912,4 +912,55 @@ class ExportReviewArtifactOutput(ContractModel):
             error_message=self.error_message,
             payload_field="output_path",
         )
+        return self
+
+
+class IngestRawDocumentInput(ContractModel):
+    """Input contract for V2.8.1 MCP tool `ingest_raw_document`."""
+
+    file_path: StrictNonEmptyStr
+    column_hints: dict[str, StrictNonEmptyStr] = Field(default_factory=dict)
+    fuel_type: FuelType | None = None
+    meter_scope: MeterScope = "whole_building"
+    source_timezone: StrictNonEmptyStr | None = None
+    country_code: StrictNonEmptyStr | None = None
+    region_code: StrictNonEmptyStr | None = None
+    weather_series: WeatherSeries | None = None
+    companion_value_columns: tuple[StrictNonEmptyStr, ...] = ()
+    force_reingest: StrictBool = False
+    min_required_days: PositiveInt = 365
+
+
+class IngestRawDocumentOutput(ContractModel):
+    """Output contract for V2.8.1 MCP tool `ingest_raw_document`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    status: ToolStatus
+    cache_hit: StrictBool = False
+    cleaned_file_path: StrictNonEmptyStr | None = None
+    opaque_handle: StrictNonEmptyStr | None = None
+    source_sha256: StrictNonEmptyStr | None = None
+    cleaned_sha256: StrictNonEmptyStr | None = None
+    manifest_rel_path: Literal["logs/ingestion_manifest.json"] | None = None
+    manifest_entry: IngestionManifestEntry | None = None
+    profile: MeterProfile | None = None
+    error_message: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_envelope(self) -> IngestRawDocumentOutput:
+        _validate_tool_output(
+            status=self.status,
+            has_payload=self.manifest_entry is not None,
+            error_message=self.error_message,
+            payload_field="manifest_entry",
+        )
+        if self.status == ToolStatus.OK:
+            if self.cleaned_file_path is None:
+                raise ValueError("cleaned_file_path is required when status is 'ok'.")
+            if self.opaque_handle is None:
+                raise ValueError("opaque_handle is required when status is 'ok'.")
+            if self.source_sha256 is None or self.cleaned_sha256 is None:
+                raise ValueError(
+                    "source_sha256 and cleaned_sha256 are required when status is 'ok'."
+                )
         return self

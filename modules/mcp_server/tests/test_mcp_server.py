@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+import pytest
 from mcp import Client
+from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib import colors  # type: ignore[import-untyped]
 from reportlab.lib.pagesizes import letter  # type: ignore[import-untyped]
+from reportlab.lib.utils import ImageReader  # type: ignore[import-untyped]
+from reportlab.pdfgen import canvas as pdf_canvas  # type: ignore[import-untyped]
 from reportlab.platypus import (  # type: ignore[import-untyped]
     SimpleDocTemplate,
     Table,
     TableStyle,
 )
 
+import modules.ingestion.pdf_extractor as pdf_extractor_mod
 from contracts import (
     CalculateSavingsOutput,
     DetectNreOutput,
@@ -27,6 +35,7 @@ from contracts import (
     FitBaselineOutput,
     FuelType,
     Granularity,
+    IngestRawDocumentOutput,
     MeterPoint,
     MeterSeries,
     ProfileMeterFileOutput,
@@ -37,9 +46,11 @@ from contracts import (
     WeatherSeries,
     WeatherStationMetadata,
 )
+from modules.ingestion.ocr_engine import get_default_offline_ocr_engine
 from modules.mcp_server import create_mcp_server
 
 EXPECTED_TOOLS = {
+    "ingest_raw_document",
     "profile_meter_file",
     "fetch_weather",
     "fetch_tmy_weather",
@@ -358,3 +369,173 @@ def test_build_exploratory_trend_via_mcp_fails_closed(tmp_path: Path) -> None:
     assert payload.export_certified_report_allowed is False
     for forbidden in ("avoided_kwh", "counterfactual_kwh", "savings_pct", "cost_saved"):
         assert forbidden not in payload.model_dump()
+
+
+def _write_scanned_bill_pdf(pdf_path: Path) -> Path:
+    """Create a real image-only scanned PDF with 12 monthly utility bill rows (0 embedded chars)."""
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (1700, 2200), "white")
+    draw = ImageDraw.Draw(img)
+    font_candidates = [
+        r"C:\Windows\Fonts\arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ]
+    font_file = next((p for p in font_candidates if Path(p).is_file()), None)
+    font_hdr = ImageFont.truetype(font_file, 34) if font_file else ImageFont.load_default()
+    font_body = ImageFont.truetype(font_file, 26) if font_file else ImageFont.load_default()
+
+    draw.text((80, 60), "Hydro-Quebec  |  Facture commerciale", fill="black", font=font_hdr)
+    draw.text(
+        (80, 120),
+        "Periode de facturation   |   Consommation (kWh)",
+        fill="black",
+        font=font_body,
+    )
+    y = 190
+    for month in range(1, 13):
+        next_y = 2025 if month == 12 else 2024
+        next_m = 1 if month == 12 else month + 1
+        line = f"2024-{month:02d}-01 to {next_y}-{next_m:02d}-01    {1200 + month * 25} kWh"
+        draw.text((80, y), line, fill="black", font=font_body)
+        y += 65
+
+    img_buf = io.BytesIO()
+    img.save(img_buf, format="PNG")
+    img_buf.seek(0)
+
+    c = pdf_canvas.Canvas(str(pdf_path), pagesize=letter)
+    w, h = letter
+    c.drawImage(ImageReader(img_buf), 0, 0, width=w, height=h)
+    c.showPage()
+    c.save()
+    return pdf_path
+
+
+def test_ingest_raw_document_happy_path_immutable_raw_and_cache_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    raw_pdf = _write_scanned_bill_pdf(
+        workspace / "raw" / "Acme_Corp_Acct987654321_scan.pdf"
+    )
+    raw_sha_before = hashlib.sha256(raw_pdf.read_bytes()).hexdigest()
+
+    real_engine = get_default_offline_ocr_engine()
+    ocr_calls = 0
+
+    class _CountingOcrSpy:
+        @property
+        def engine_name(self) -> str:
+            return real_engine.engine_name
+
+        @property
+        def model_bundle_sha256(self) -> str:
+            return real_engine.model_bundle_sha256
+
+        def ocr_image(self, image: Any) -> Any:
+            nonlocal ocr_calls
+            ocr_calls += 1
+            return real_engine.ocr_image(image)
+
+    spy = _CountingOcrSpy()
+    monkeypatch.setattr(pdf_extractor_mod, "get_default_offline_ocr_engine", lambda: spy)
+
+    server = create_mcp_server(workspace_dir=workspace)
+
+    async def _run() -> tuple[
+        IngestRawDocumentOutput,
+        ProfileMeterFileOutput,
+        IngestRawDocumentOutput,
+    ]:
+        async with Client(server) as client:
+            first_res = await client.call_tool(
+                "ingest_raw_document",
+                {"file_path": f"raw/{raw_pdf.name}"},
+            )
+            first_out = IngestRawDocumentOutput.model_validate(first_res.structured_content)
+
+            prof_res = await client.call_tool(
+                "profile_meter_file",
+                {"file_path": f"raw/{raw_pdf.name}"},
+            )
+            prof_out = ProfileMeterFileOutput.model_validate(prof_res.structured_content)
+
+            second_res = await client.call_tool(
+                "ingest_raw_document",
+                {"file_path": f"raw/{raw_pdf.name}"},
+            )
+            second_out = IngestRawDocumentOutput.model_validate(second_res.structured_content)
+            return first_out, prof_out, second_out
+
+    first_out, prof_out, second_out = asyncio.run(_run())
+
+    assert first_out.status == ToolStatus.OK, first_out.error_message
+    assert first_out.cache_hit is False
+    assert first_out.cleaned_file_path is not None
+    assert first_out.cleaned_file_path.startswith("cleaned/")
+    assert "Acme_Corp" not in first_out.cleaned_file_path
+    assert "987654321" not in first_out.cleaned_file_path
+    assert first_out.manifest_rel_path == "logs/ingestion_manifest.json"
+    assert first_out.source_sha256 == raw_sha_before
+    assert (workspace / first_out.cleaned_file_path).is_file()
+    assert (workspace / "logs" / "ingestion_manifest.json").is_file()
+
+    # /raw/ file remains strictly immutable (byte-identical SHA-256).
+    assert hashlib.sha256(raw_pdf.read_bytes()).hexdigest() == raw_sha_before
+
+    # Returned tool output uses scrubbed/workspace-relative paths (no raw PII leakage).
+    first_json = first_out.model_dump_json()
+    assert "Acme_Corp" not in first_json
+    assert "987654321" not in first_json
+
+    # Shared SHA-256 manifest cache: profile_meter_file + second ingest_raw_document
+    # reuse /cleaned/ without invoking CPU OCR a second time.
+    assert prof_out.status == ToolStatus.OK, prof_out.error_message
+    assert prof_out.profile is not None
+    assert prof_out.profile.ingestion_provenance is not None
+    assert prof_out.profile.ingestion_provenance.cache_hit is True
+    assert second_out.status == ToolStatus.OK, second_out.error_message
+    assert second_out.cache_hit is True
+    assert second_out.cleaned_file_path == first_out.cleaned_file_path
+    assert ocr_calls == 1
+
+
+def test_ingest_raw_document_security_containment_and_unset_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "raw").mkdir(parents=True)
+    outside = tmp_path / "outside.csv"
+    outside.write_text("date,kwh\n2024-01-01,100.0\n", encoding="utf-8")
+
+    # 1. Unset workspace_dir fails closed.
+    server_no_ws = create_mcp_server(artifact_dir=tmp_path / "models")
+
+    # 2. Configured workspace_dir blocks traversal & outside absolute paths.
+    server_ws = create_mcp_server(workspace_dir=workspace)
+
+    # 3. Remote mode blocks host file_path.
+    server_remote = create_mcp_server(workspace_dir=workspace, remote_mode=True)
+
+    async def _run() -> None:
+        async with Client(server_no_ws) as client:
+            res = await client.call_tool("ingest_raw_document", {"file_path": str(outside)})
+            out = IngestRawDocumentOutput.model_validate(res.structured_content)
+            assert out.status == ToolStatus.VALIDATION_ERROR
+            assert out.error_message is not None
+            assert "workspace_dir" in out.error_message
+
+        async with Client(server_ws) as client:
+            for bad_path in ("../outside.csv", str(outside), "raw/../../outside.csv"):
+                res = await client.call_tool("ingest_raw_document", {"file_path": bad_path})
+                out = IngestRawDocumentOutput.model_validate(res.structured_content)
+                assert out.status == ToolStatus.VALIDATION_ERROR
+                assert out.error_message is not None
+                assert out.cleaned_file_path is None
+
+        async with Client(server_remote) as client:
+            res = await client.call_tool("ingest_raw_document", {"file_path": "raw/any.csv"})
+            out = IngestRawDocumentOutput.model_validate(res.structured_content)
+            assert out.status == ToolStatus.VALIDATION_ERROR
+            assert out.error_message is not None
+
+    asyncio.run(_run())

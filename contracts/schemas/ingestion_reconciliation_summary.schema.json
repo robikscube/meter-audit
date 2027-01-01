@@ -1,0 +1,107 @@
+{
+  "$defs": {
+    "InvoiceChecksumSummary": {
+      "additionalProperties": false,
+      "description": "Deterministic invoice line-item and meter-read subtotal reconciliation counts.",
+      "properties": {
+        "checked_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Checked Count",
+          "type": "integer"
+        },
+        "failed_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Failed Count",
+          "type": "integer"
+        },
+        "needs_human_review": {
+          "default": false,
+          "title": "Needs Human Review",
+          "type": "boolean"
+        },
+        "passed_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Passed Count",
+          "type": "integer"
+        },
+        "tolerance_pct": {
+          "default": 0.5,
+          "ge": 0.0,
+          "title": "Tolerance Pct",
+          "type": "number"
+        }
+      },
+      "title": "InvoiceChecksumSummary",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Deterministic forensic pre-flight reconciliation counters for an ingested file.",
+  "properties": {
+    "cancel_rebill_pairs_reconciled": {
+      "default": 0,
+      "ge": 0,
+      "title": "Cancel Rebill Pairs Reconciled",
+      "type": "integer"
+    },
+    "ct_or_meter_swap_flags": {
+      "default": 0,
+      "ge": 0,
+      "title": "Ct Or Meter Swap Flags",
+      "type": "integer"
+    },
+    "dst_anomalies": {
+      "default": 0,
+      "ge": 0,
+      "title": "Dst Anomalies",
+      "type": "integer"
+    },
+    "estimated_chains_merged": {
+      "default": 0,
+      "ge": 0,
+      "title": "Estimated Chains Merged",
+      "type": "integer"
+    },
+    "excessive_span_bills_gt_70d": {
+      "default": 0,
+      "ge": 0,
+      "title": "Excessive Span Bills Gt 70D",
+      "type": "integer"
+    },
+    "extended_monthly_bills": {
+      "default": 0,
+      "ge": 0,
+      "title": "Extended Monthly Bills",
+      "type": "integer"
+    },
+    "invoice_checksum": {
+      "$ref": "#/$defs/InvoiceChecksumSummary"
+    },
+    "monotonic_drift_flagged": {
+      "default": false,
+      "title": "Monotonic Drift Flagged",
+      "type": "boolean"
+    },
+    "needs_human_review": {
+      "default": false,
+      "title": "Needs Human Review",
+      "type": "boolean"
+    },
+    "off_cycle_short_bills": {
+      "default": 0,
+      "ge": 0,
+      "title": "Off Cycle Short Bills",
+      "type": "integer"
+    },
+    "solar_net_export_flagged": {
+      "default": false,
+      "title": "Solar Net Export Flagged",
+      "type": "boolean"
+    }
+  },
+  "title": "IngestionReconciliationSummary",
+  "type": "object"
+}

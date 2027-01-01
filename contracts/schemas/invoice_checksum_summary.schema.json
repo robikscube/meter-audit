@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic invoice line-item and meter-read subtotal reconciliation counts.",
+  "properties": {
+    "checked_count": {
+      "default": 0,
+      "ge": 0,
+      "title": "Checked Count",
+      "type": "integer"
+    },
+    "failed_count": {
+      "default": 0,
+      "ge": 0,
+      "title": "Failed Count",
+      "type": "integer"
+    },
+    "needs_human_review": {
+      "default": false,
+      "title": "Needs Human Review",
+      "type": "boolean"
+    },
+    "passed_count": {
+      "default": 0,
+      "ge": 0,
+      "title": "Passed Count",
+      "type": "integer"
+    },
+    "tolerance_pct": {
+      "default": 0.5,
+      "ge": 0.0,
+      "title": "Tolerance Pct",
+      "type": "number"
+    }
+  },
+  "title": "InvoiceChecksumSummary",
+  "type": "object"
+}

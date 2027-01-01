@@ -49,7 +49,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_7_and_backward_compatibility() -> None:
-    assert SCHEMA_VERSION == "2.8.0"
+    assert SCHEMA_VERSION == "2.8.1"
 
     profiles: tuple[ProgramProfileId, ...] = (
         "ashrae_14_2023",

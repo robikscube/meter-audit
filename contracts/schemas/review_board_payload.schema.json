@@ -153,7 +153,7 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -162,7 +162,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -803,7 +804,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -812,7 +813,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1016,7 +1018,7 @@
           "$ref": "#/$defs/SavingsResult"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1025,7 +1027,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1294,7 +1297,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1303,7 +1306,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1473,6 +1477,91 @@
       "title": "FilteredNreSummary",
       "type": "object"
     },
+    "ForensicWarning": {
+      "additionalProperties": false,
+      "description": "Deterministic pre-flight forensic warning emitted during raw ingestion.",
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "period_end": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Period End"
+        },
+        "period_start": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Period Start"
+        },
+        "row_indices": {
+          "default": [],
+          "items": {
+            "ge": 0,
+            "type": "integer"
+          },
+          "title": "Row Indices",
+          "type": "array"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "title": "ForensicWarning",
+      "type": "object"
+    },
     "FuelType": {
       "description": "Supported utility meter fuel types in V1.",
       "enum": [
@@ -1575,7 +1664,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1584,7 +1673,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1661,7 +1751,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -1670,7 +1760,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1743,6 +1834,281 @@
         "verified"
       ],
       "title": "GroundedMetricClaim",
+      "type": "object"
+    },
+    "IngestionCleanedArtifact": {
+      "additionalProperties": false,
+      "description": "Normalized cleaned CSV artifact metadata written under workspace `cleaned/`.",
+      "properties": {
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "rel_path": {
+          "minLength": 1,
+          "title": "Rel Path",
+          "type": "string"
+        },
+        "row_count": {
+          "ge": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "sha256": {
+          "minLength": 1,
+          "title": "Sha256",
+          "type": "string"
+        },
+        "source_timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Source Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/EnergyUnit"
+        }
+      },
+      "required": [
+        "rel_path",
+        "sha256",
+        "row_count",
+        "granularity",
+        "fuel_type",
+        "unit"
+      ],
+      "title": "IngestionCleanedArtifact",
+      "type": "object"
+    },
+    "IngestionManifestEntry": {
+      "additionalProperties": false,
+      "description": "Local chain-of-custody manifest entry linking immutable `/raw/` to `/cleaned/`.",
+      "properties": {
+        "cache_hit": {
+          "default": false,
+          "title": "Cache Hit",
+          "type": "boolean"
+        },
+        "cleaned": {
+          "$ref": "#/$defs/IngestionCleanedArtifact"
+        },
+        "forensic_warnings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ForensicWarning"
+          },
+          "title": "Forensic Warnings",
+          "type": "array"
+        },
+        "ingested_at_utc": {
+          "format": "date-time",
+          "title": "Ingested At Utc",
+          "type": "string"
+        },
+        "ingestion_id": {
+          "minLength": 1,
+          "title": "Ingestion Id",
+          "type": "string"
+        },
+        "opaque_handle": {
+          "minLength": 1,
+          "title": "Opaque Handle",
+          "type": "string"
+        },
+        "pdf_triage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfTriageSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reconciliation": {
+          "$ref": "#/$defs/IngestionReconciliationSummary"
+        },
+        "schema_version": {
+          "default": "2.8.1",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0",
+            "2.5.0",
+            "2.6.0",
+            "2.7.0",
+            "2.8.0",
+            "2.8.1"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/IngestionSourceProvenance"
+        }
+      },
+      "required": [
+        "ingestion_id",
+        "ingested_at_utc",
+        "opaque_handle",
+        "source",
+        "cleaned",
+        "reconciliation"
+      ],
+      "title": "IngestionManifestEntry",
+      "type": "object"
+    },
+    "IngestionReconciliationSummary": {
+      "additionalProperties": false,
+      "description": "Deterministic forensic pre-flight reconciliation counters for an ingested file.",
+      "properties": {
+        "cancel_rebill_pairs_reconciled": {
+          "default": 0,
+          "ge": 0,
+          "title": "Cancel Rebill Pairs Reconciled",
+          "type": "integer"
+        },
+        "ct_or_meter_swap_flags": {
+          "default": 0,
+          "ge": 0,
+          "title": "Ct Or Meter Swap Flags",
+          "type": "integer"
+        },
+        "dst_anomalies": {
+          "default": 0,
+          "ge": 0,
+          "title": "Dst Anomalies",
+          "type": "integer"
+        },
+        "estimated_chains_merged": {
+          "default": 0,
+          "ge": 0,
+          "title": "Estimated Chains Merged",
+          "type": "integer"
+        },
+        "excessive_span_bills_gt_70d": {
+          "default": 0,
+          "ge": 0,
+          "title": "Excessive Span Bills Gt 70D",
+          "type": "integer"
+        },
+        "extended_monthly_bills": {
+          "default": 0,
+          "ge": 0,
+          "title": "Extended Monthly Bills",
+          "type": "integer"
+        },
+        "invoice_checksum": {
+          "$ref": "#/$defs/InvoiceChecksumSummary"
+        },
+        "monotonic_drift_flagged": {
+          "default": false,
+          "title": "Monotonic Drift Flagged",
+          "type": "boolean"
+        },
+        "needs_human_review": {
+          "default": false,
+          "title": "Needs Human Review",
+          "type": "boolean"
+        },
+        "off_cycle_short_bills": {
+          "default": 0,
+          "ge": 0,
+          "title": "Off Cycle Short Bills",
+          "type": "integer"
+        },
+        "solar_net_export_flagged": {
+          "default": false,
+          "title": "Solar Net Export Flagged",
+          "type": "boolean"
+        }
+      },
+      "title": "IngestionReconciliationSummary",
+      "type": "object"
+    },
+    "IngestionSourceProvenance": {
+      "additionalProperties": false,
+      "description": "Immutable source file custody metadata under workspace `raw/`.",
+      "properties": {
+        "format": {
+          "enum": [
+            "csv",
+            "excel",
+            "pdf",
+            "espi_xml"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "immutable_verified": {
+          "default": true,
+          "title": "Immutable Verified",
+          "type": "boolean"
+        },
+        "rel_path": {
+          "minLength": 1,
+          "title": "Rel Path",
+          "type": "string"
+        },
+        "sha256": {
+          "minLength": 1,
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "ge": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rel_path",
+        "sha256",
+        "size_bytes",
+        "format"
+      ],
+      "title": "IngestionSourceProvenance",
+      "type": "object"
+    },
+    "InvoiceChecksumSummary": {
+      "additionalProperties": false,
+      "description": "Deterministic invoice line-item and meter-read subtotal reconciliation counts.",
+      "properties": {
+        "checked_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Checked Count",
+          "type": "integer"
+        },
+        "failed_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Failed Count",
+          "type": "integer"
+        },
+        "needs_human_review": {
+          "default": false,
+          "title": "Needs Human Review",
+          "type": "boolean"
+        },
+        "passed_count": {
+          "default": 0,
+          "ge": 0,
+          "title": "Passed Count",
+          "type": "integer"
+        },
+        "tolerance_pct": {
+          "default": 0.5,
+          "ge": 0.0,
+          "title": "Tolerance Pct",
+          "type": "number"
+        }
+      },
+      "title": "InvoiceChecksumSummary",
       "type": "object"
     },
     "ManualNraEntry": {
@@ -2211,8 +2577,27 @@
           "title": "File Path",
           "type": "string"
         },
+        "forensic_warnings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ForensicWarning"
+          },
+          "title": "Forensic Warnings",
+          "type": "array"
+        },
         "granularity": {
           "$ref": "#/$defs/Granularity"
+        },
+        "ingestion_provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IngestionManifestEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "mapped_timestamp_column": {
           "minLength": 1,
@@ -2258,6 +2643,17 @@
           "title": "Outlier Timestamps",
           "type": "array"
         },
+        "pdf_triage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfTriageSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "peak_kva_column": {
           "anyOf": [
             {
@@ -2296,7 +2692,7 @@
           "default": null
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2305,7 +2701,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2405,7 +2802,7 @@
           "type": "array"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2414,7 +2811,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2646,7 +3044,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2655,7 +3053,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2671,6 +3070,167 @@
         "diagnostic_summary"
       ],
       "title": "NreDetectionResult",
+      "type": "object"
+    },
+    "PdfPageTriageRecord": {
+      "additionalProperties": false,
+      "description": "Per-page deterministic PDF triage classification and OCR quality metrics.",
+      "properties": {
+        "cid_garbage_ratio": {
+          "ge": 0.0,
+          "le": 1.0,
+          "title": "Cid Garbage Ratio",
+          "type": "number"
+        },
+        "classification": {
+          "enum": [
+            "born_digital",
+            "scanned_image_only",
+            "garbled_text_layer",
+            "born_digital_no_rows_fallback"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "diacritic_integrity_ok": {
+          "title": "Diacritic Integrity Ok",
+          "type": "boolean"
+        },
+        "extraction_method": {
+          "minLength": 1,
+          "title": "Extraction Method",
+          "type": "string"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "mean_ocr_confidence": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Ocr Confidence"
+        },
+        "min_ocr_confidence": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Ocr Confidence"
+        },
+        "numeric_parse_rate": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numeric Parse Rate"
+        },
+        "page_number": {
+          "gt": 0,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "text_density_chars": {
+          "ge": 0,
+          "title": "Text Density Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page_number",
+        "classification",
+        "text_density_chars",
+        "cid_garbage_ratio",
+        "diacritic_integrity_ok",
+        "extraction_method"
+      ],
+      "title": "PdfPageTriageRecord",
+      "type": "object"
+    },
+    "PdfTriageSummary": {
+      "additionalProperties": false,
+      "description": "Aggregate per-document PDF triage and offline OCR execution metadata.",
+      "properties": {
+        "ocr_engine": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ocr Engine"
+        },
+        "ocr_model_bundle_sha256": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ocr Model Bundle Sha256"
+        },
+        "offline_verified": {
+          "default": true,
+          "title": "Offline Verified",
+          "type": "boolean"
+        },
+        "page_count": {
+          "gt": 0,
+          "title": "Page Count",
+          "type": "integer"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/PdfPageTriageRecord"
+          },
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_count",
+        "pages"
+      ],
+      "title": "PdfTriageSummary",
       "type": "object"
     },
     "PeriodWeatherSummary": {
@@ -2873,7 +3433,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -2882,7 +3442,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -3279,7 +3840,7 @@
           "type": "number"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -3288,7 +3849,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -3470,7 +4032,7 @@
           "type": "string"
         },
         "schema_version": {
-          "default": "2.8.0",
+          "default": "2.8.1",
           "enum": [
             "1.0.0",
             "2.0.0",
@@ -3479,7 +4041,8 @@
             "2.5.0",
             "2.6.0",
             "2.7.0",
-            "2.8.0"
+            "2.8.0",
+            "2.8.1"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -4003,7 +4566,7 @@
       "type": "string"
     },
     "schema_version": {
-      "default": "2.8.0",
+      "default": "2.8.1",
       "enum": [
         "1.0.0",
         "2.0.0",
@@ -4012,7 +4575,8 @@
         "2.5.0",
         "2.6.0",
         "2.7.0",
-        "2.8.0"
+        "2.8.0",
+        "2.8.1"
       ],
       "title": "Schema Version",
       "type": "string"

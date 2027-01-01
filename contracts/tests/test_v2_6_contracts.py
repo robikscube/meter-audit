@@ -44,7 +44,7 @@ from contracts.tests.factories import (
 
 
 def test_schema_version_2_6_and_backward_compatibility() -> None:
-    assert SCHEMA_VERSION == "2.8.0"
+    assert SCHEMA_VERSION == "2.8.1"
     assert MCP_APP_RESOURCE_URI == "ui://meter-audit/review-board"
     assert MCP_APP_MIME_TYPE == "text/html;profile=mcp-app"
     assert NOT_AUDIT_READY_BANNER == "NOT AUDIT-READY — INSUFFICIENT BASELINE DATA"

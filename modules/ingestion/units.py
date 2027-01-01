@@ -164,8 +164,60 @@ _MISSING_SENTINELS: Final[frozenset[str]] = frozenset(
     {"", "n/a", "na", "null", "none", "nan", "-", "--", "---", "#n/a", "#value!", "missing"}
 )
 _INLINE_VALUE_UNIT_RE = re.compile(
-    r"^\s*([+-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)\s*([A-Za-zµμ][A-Za-zµμ³\^0-9]*)?\s*$"
+    r"^\s*([+-]?(?:\d{1,3}(?:[\s\u00a0\u202f\u2007]\d{3})+(?:[.,]\d+)?"
+    r"|\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+    r"|\d{1,3}(?:\.\d{3})+,\d+"
+    r"|\d+(?:[.,]\d+)?))\s*([A-Za-zµμ][A-Za-zµμ³\^0-9]*)?\s*$"
 )
+_SPACE_GROUPED_RE = re.compile(
+    r"^[+-]?\d{1,3}(?:[\s\u00a0\u202f\u2007]\d{3})+(?:[.,]\d+)?$"
+)
+_DOT_THOUSANDS_COMMA_DEC_RE = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+,\d+$")
+_COMMA_THOUSANDS_DOT_DEC_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
+_PLAIN_COMMA_DEC_RE = re.compile(r"^[+-]?\d+,\d+$")
+
+
+def parse_bilingual_number(raw: str, *, prefer_french: bool = False) -> float | None:
+    """Parse English or French-Canadian/SI formatted numeric strings deterministically.
+
+    Supports:
+    - Space / NBSP / thin-space thousands with comma or dot decimals (``1 399,50``, ``75 000``)
+    - Comma decimals (``125,5``, ``1399,50``)
+    - English comma thousands with optional dot decimals (``1,234.56``, ``1,234``)
+    - European dot thousands with comma decimals (``1.234,56``)
+    - Scientific notation and plain floats.
+    """
+    cleaned = (
+        raw.replace("\ufeff", "")
+        .replace("\u00a0", " ")
+        .replace("\u202f", " ")
+        .replace("\u2007", " ")
+    )
+    cleaned = cleaned.replace("$", "").strip()
+    if not cleaned:
+        return None
+
+    candidate: str
+    if _SPACE_GROUPED_RE.match(cleaned):
+        candidate = cleaned.replace(" ", "").replace(",", ".")
+    elif _DOT_THOUSANDS_COMMA_DEC_RE.match(cleaned):
+        candidate = cleaned.replace(".", "").replace(",", ".")
+    elif _COMMA_THOUSANDS_DOT_DEC_RE.match(cleaned):
+        # Single comma followed by 3 digits (e.g. "12,345"): French decimal if prefer_french
+        if prefer_french and "." not in cleaned and cleaned.count(",") == 1:
+            candidate = cleaned.replace(",", ".")
+        else:
+            candidate = cleaned.replace(",", "")
+    elif _PLAIN_COMMA_DEC_RE.match(cleaned):
+        candidate = cleaned.replace(",", ".")
+    else:
+        candidate = cleaned.replace(" ", "").replace(",", "")
+
+    try:
+        num = float(candidate)
+    except ValueError:
+        return None
+    return num if math.isfinite(num) else None
 
 
 @dataclass(frozen=True)
@@ -392,23 +444,15 @@ def _parse_single_value_cell(raw: Any) -> tuple[float | None, str | None, str]:
     # Strip trailing parenthetical qualifiers like "(est)" after unit parsing would fail.
     match = _INLINE_VALUE_UNIT_RE.match(text)
     if match:
-        num_str = match.group(1).replace(",", "")
+        num = parse_bilingual_number(match.group(1))
         inline_unit = match.group(2)
-        try:
-            num = float(num_str)
-        except ValueError:
-            return None, None, "unparseable"
-        if not math.isfinite(num):
+        if num is None:
             return None, None, "unparseable"
         return num, inline_unit, "ok"
 
     # Plain float parse fallback (e.g. scientific notation "1.2e3").
-    cleaned = text.replace(",", "")
-    try:
-        num = float(cleaned)
-    except ValueError:
-        return None, None, "unparseable"
-    if not math.isfinite(num):
+    num = parse_bilingual_number(text)
+    if num is None:
         return None, None, "unparseable"
     return num, None, "ok"
 

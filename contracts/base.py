@@ -13,8 +13,10 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-SCHEMA_VERSION: Final[Literal["2.8.0"]] = "2.8.0"
-SchemaVersion = Literal["1.0.0", "2.0.0", "2.1.0", "2.2.0", "2.5.0", "2.6.0", "2.7.0", "2.8.0"]
+SCHEMA_VERSION: Final[Literal["2.8.1"]] = "2.8.1"
+SchemaVersion = Literal[
+    "1.0.0", "2.0.0", "2.1.0", "2.2.0", "2.5.0", "2.6.0", "2.7.0", "2.8.0", "2.8.1"
+]
 
 
 def _validate_finite_float(value: object) -> float:

@@ -1,0 +1,44 @@
+{
+  "additionalProperties": false,
+  "description": "Immutable source file custody metadata under workspace `raw/`.",
+  "properties": {
+    "format": {
+      "enum": [
+        "csv",
+        "excel",
+        "pdf",
+        "espi_xml"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "immutable_verified": {
+      "default": true,
+      "title": "Immutable Verified",
+      "type": "boolean"
+    },
+    "rel_path": {
+      "minLength": 1,
+      "title": "Rel Path",
+      "type": "string"
+    },
+    "sha256": {
+      "minLength": 1,
+      "title": "Sha256",
+      "type": "string"
+    },
+    "size_bytes": {
+      "ge": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "rel_path",
+    "sha256",
+    "size_bytes",
+    "format"
+  ],
+  "title": "IngestionSourceProvenance",
+  "type": "object"
+}

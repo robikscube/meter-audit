@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -23,6 +24,11 @@ _START_DATE_ALIASES = (
     "start",
     "start_time",
     "start_timestamp",
+    "timestamp_start",
+    "date_debut",
+    "periode_debut",
+    "debut_periode",
+    "debut",
 )
 _END_DATE_ALIASES = (
     "end_date",
@@ -37,6 +43,11 @@ _END_DATE_ALIASES = (
     "end",
     "end_time",
     "end_timestamp",
+    "timestamp_end",
+    "date_fin",
+    "periode_fin",
+    "fin_periode",
+    "fin",
 )
 _TIMESTAMP_ALIASES = (
     "timestamp",
@@ -51,6 +62,10 @@ _TIMESTAMP_ALIASES = (
     "month",
     "billing_period",
     "period",
+    "periode",
+    "periode_de_facturation",
+    "date_facture",
+    "mois",
     "service_date",
     "time",
 )
@@ -60,13 +75,18 @@ _VALUE_ALIASES = (
     "total_usage",
     "billed_usage",
     "consumption",
+    "consommation",
     "usage",
     "energy",
+    "energie",
     "electricity",
+    "electricite",
     "electric_usage",
     "gas_usage",
     "gas_consumption",
     "natural_gas",
+    "gaz_naturel",
+    "gaz",
     "kwh",
     "wh",
     "mwh",
@@ -83,24 +103,48 @@ _VALUE_ALIASES = (
     "electric",
     "volume",
     "quantity",
+    "quantite",
     "reading",
     "value",
     "meter_value",
 )
-_UNIT_ALIASES = ("unit", "units", "uom", "energy_unit", "unit_of_measure", "measurement_unit")
+_UNIT_ALIASES = (
+    "unit",
+    "units",
+    "uom",
+    "unite",
+    "unites",
+    "energy_unit",
+    "unit_of_measure",
+    "measurement_unit",
+)
 _QUALITY_ALIASES = (
     "read_type",
     "reading_type",
+    "type_releve",
     "quality_flag",
     "quality",
     "is_estimated",
     "estimated",
+    "estime",
     "estimate_flag",
     "read_status",
     "status",
+    "statut",
     "flag",
 )
-_METER_ID_ALIASES = ("meter_id", "meter", "account_id", "service_id", "sp_id", "pod_id")
+_METER_ID_ALIASES = (
+    "meter_id",
+    "meter",
+    "meter_serial",
+    "compteur",
+    "no_compteur",
+    "numero_compteur",
+    "account_id",
+    "service_id",
+    "sp_id",
+    "pod_id",
+)
 _PEAK_KW_ALIASES = (
     "peak_kw",
     "max_kw",
@@ -109,6 +153,9 @@ _PEAK_KW_ALIASES = (
     "peak_demand_kw",
     "demand_kw",
     "max_demand_kw",
+    "puissance_kw",
+    "appel_puissance_kw",
+    "demande_kw",
     "kw_peak",
     "kw_demand",
     "kw",
@@ -121,6 +168,8 @@ _PEAK_KVA_ALIASES = (
     "peak_demand_kva",
     "demand_kva",
     "max_demand_kva",
+    "puissance_kva",
+    "demande_kva",
     "kva_peak",
     "kva_demand",
     "kva",
@@ -128,17 +177,23 @@ _PEAK_KVA_ALIASES = (
 
 _VALUE_EXCLUSION_TOKENS = (
     "cost",
+    "cout",
     "dollar",
     "price",
+    "prix",
     "rate",
+    "tarif",
     "charge",
     "bill_amount",
     "amount",
+    "montant",
     "usd",
     "cad",
     "tax",
     "fee",
     "demand",
+    "demande",
+    "puissance",
     "kw_peak",
     "peak_kw",
     "kva",
@@ -148,7 +203,19 @@ _VALUE_EXCLUSION_TOKENS = (
     "cdd",
     "hdd",
     "days",
+    "jours",
     "duration",
+    "subtotal",
+    "invoice_subtotal",
+    "line_item",
+    "prev_index",
+    "curr_index",
+    "previous_read",
+    "current_read",
+    "multiplier",
+    "confidence",
+    "checksum",
+    "forensic",
 )
 
 # Capture embedded unit inside parentheses/brackets or after underscore/space at header end.
@@ -179,7 +246,10 @@ class ColumnMapping:
 
 def _norm_header(header: str) -> str:
     cleaned = header.replace("\ufeff", "").replace("³", "3").replace("^", "")
-    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", cleaned.strip().lower())
+    # Fold Latin diacritics (e.g., "Période" -> "periode", "Énergie" -> "energie")
+    decomposed = unicodedata.normalize("NFKD", cleaned)
+    ascii_folded = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", ascii_folded.strip().lower())
     return cleaned.strip("_")
 
 
@@ -391,7 +461,12 @@ def map_columns(
         )
     else:
         quality_col = _pick_optional(
-            _rank_candidates(columns, _QUALITY_ALIASES, exclude_cols=used)
+            _rank_candidates(
+                columns,
+                _QUALITY_ALIASES,
+                exclude_cols=used,
+                penalize_tokens=("checksum", "forensic"),
+            )
         )
     if quality_col is not None:
         used.add(quality_col)

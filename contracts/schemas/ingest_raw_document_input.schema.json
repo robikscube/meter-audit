@@ -1,0 +1,534 @@
+{
+  "$defs": {
+    "FuelType": {
+      "description": "Supported utility meter fuel types in V1.",
+      "enum": [
+        "electricity",
+        "natural_gas"
+      ],
+      "title": "FuelType",
+      "type": "string"
+    },
+    "Granularity": {
+      "description": "Supported meter and weather interval granularities.",
+      "enum": [
+        "monthly",
+        "daily",
+        "hourly"
+      ],
+      "title": "Granularity",
+      "type": "string"
+    },
+    "WeatherPoint": {
+      "additionalProperties": false,
+      "description": "Single outdoor air temperature observation in degrees Celsius.\n\nTemperature bounds [-90, 70] \u00b0C automatically reject fill sentinels such as NASA POWER -999.",
+      "properties": {
+        "temperature_c": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 70.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Temperature C"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "temperature_c"
+      ],
+      "title": "WeatherPoint",
+      "type": "object"
+    },
+    "WeatherSeries": {
+      "additionalProperties": false,
+      "description": "Aligned historical outdoor air temperature series in degrees Celsius.",
+      "properties": {
+        "backup_station_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Backup Station Ids",
+          "type": "array"
+        },
+        "compliance_warning": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compliance Warning"
+        },
+        "coverage_pct": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "le": 100.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Pct"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
+        "end_date": {
+          "format": "date",
+          "title": "End Date",
+          "type": "string"
+        },
+        "expected_interval_count": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Interval Count"
+        },
+        "granularity": {
+          "$ref": "#/$defs/Granularity"
+        },
+        "is_tmy": {
+          "default": false,
+          "title": "Is Tmy",
+          "type": "boolean"
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "ge": -90.0,
+              "le": 90.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latitude"
+        },
+        "longitude": {
+          "anyOf": [
+            {
+              "ge": -180.0,
+              "le": 180.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Longitude"
+        },
+        "missing_temperature_count": {
+          "ge": 0,
+          "title": "Missing Temperature Count",
+          "type": "integer"
+        },
+        "missing_temperature_pct": {
+          "ge": 0.0,
+          "le": 100.0,
+          "title": "Missing Temperature Pct",
+          "type": "number"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/WeatherPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "2.8.1",
+          "enum": [
+            "1.0.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0",
+            "2.5.0",
+            "2.6.0",
+            "2.7.0",
+            "2.8.0",
+            "2.8.1"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "ground_station",
+                "ground_station_gap_filled",
+                "satellite_fallback",
+                "tmy_local",
+                "tmy_satellite"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tier"
+        },
+        "start_date": {
+          "format": "date",
+          "title": "Start Date",
+          "type": "string"
+        },
+        "station": {
+          "$ref": "#/$defs/WeatherStationMetadata"
+        },
+        "station_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Id"
+        },
+        "station_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Name"
+        },
+        "timezone": {
+          "default": "UTC",
+          "minLength": 1,
+          "title": "Timezone",
+          "type": "string"
+        },
+        "unit": {
+          "const": "degC",
+          "default": "degC",
+          "title": "Unit",
+          "type": "string"
+        },
+        "weather_series_id": {
+          "minLength": 1,
+          "title": "Weather Series Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "weather_series_id",
+        "granularity",
+        "station",
+        "start_date",
+        "end_date",
+        "points",
+        "missing_temperature_count",
+        "missing_temperature_pct"
+      ],
+      "title": "WeatherSeries",
+      "type": "object"
+    },
+    "WeatherStationMetadata": {
+      "additionalProperties": false,
+      "description": "Provenance metadata for the weather data provider or station.",
+      "properties": {
+        "attribution": {
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "backup_station_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Backup Station Ids",
+          "type": "array"
+        },
+        "compliance_warning": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compliance Warning"
+        },
+        "distance_km": {
+          "anyOf": [
+            {
+              "ge": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distance Km"
+        },
+        "elevation_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elevation M"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "latitude": {
+          "ge": -90.0,
+          "le": 90.0,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "ge": -180.0,
+          "le": 180.0,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "provider": {
+          "enum": [
+            "nasa_power",
+            "eeweather_noaa",
+            "noaa_ncei",
+            "noaa_ghcnh",
+            "eccc_geomet",
+            "meteostat",
+            "pvgis_tmy",
+            "tmy3_local"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "source_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "ground_station",
+                "ground_station_gap_filled",
+                "satellite_fallback",
+                "tmy_local",
+                "tmy_satellite"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tier"
+        },
+        "station_id": {
+          "minLength": 1,
+          "title": "Station Id",
+          "type": "string"
+        },
+        "station_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Name"
+        }
+      },
+      "required": [
+        "provider",
+        "station_id",
+        "latitude",
+        "longitude",
+        "attribution"
+      ],
+      "title": "WeatherStationMetadata",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Input contract for V2.8.1 MCP tool `ingest_raw_document`.",
+  "properties": {
+    "column_hints": {
+      "additionalProperties": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Column Hints",
+      "type": "object"
+    },
+    "companion_value_columns": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Companion Value Columns",
+      "type": "array"
+    },
+    "country_code": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Country Code"
+    },
+    "file_path": {
+      "minLength": 1,
+      "title": "File Path",
+      "type": "string"
+    },
+    "force_reingest": {
+      "default": false,
+      "title": "Force Reingest",
+      "type": "boolean"
+    },
+    "fuel_type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FuelType"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "meter_scope": {
+      "default": "whole_building",
+      "enum": [
+        "whole_building",
+        "submeter"
+      ],
+      "title": "Meter Scope",
+      "type": "string"
+    },
+    "min_required_days": {
+      "default": 365,
+      "gt": 0,
+      "title": "Min Required Days",
+      "type": "integer"
+    },
+    "region_code": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Region Code"
+    },
+    "source_timezone": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Timezone"
+    },
+    "weather_series": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeatherSeries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "file_path"
+  ],
+  "title": "IngestRawDocumentInput",
+  "type": "object"
+}

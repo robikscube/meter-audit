@@ -18,6 +18,7 @@ from evals.contracts_adapter import (
     load_live_pipeline_adapter,
 )
 from evals.datasets.manifest import CACHE_ROOT, OUTPUTS_ROOT, RAW_ROOT
+from evals.eval_14_v2_8_1_raw_ingestion import run_eval14_raw_ingestion
 from evals.grounding import GroundingAuditResult, audit_report_grounding
 from evals.metrics import (
     BDG2EvalRun,
@@ -589,9 +590,10 @@ def run_eval_suite(
     include_v2_6: bool | None = None,
     include_v2_7: bool | None = None,
     include_v2_8: bool | None = None,
+    include_v2_8_1: bool | None = None,
     reference_fn: Callable[[Path, Path], tuple[GoodnessOfFitData, SavingsData]] | None = None,
 ) -> SuiteReport:
-    """Execute selected Evals 1–13 against ``adapter`` and return a structured report."""
+    """Execute selected Evals 1–14 against ``adapter`` and return a structured report."""
     active_adapter = adapter if adapter is not None else load_live_pipeline_adapter()
     run_v2_1 = (adapter is None) if include_v2_1 is None else include_v2_1
     run_v2_2 = (adapter is None) if include_v2_2 is None else include_v2_2
@@ -599,6 +601,7 @@ def run_eval_suite(
     run_v2_6 = (adapter is None) if include_v2_6 is None else include_v2_6
     run_v2_7 = (adapter is None) if include_v2_7 is None else include_v2_7
     run_v2_8 = (adapter is None) if include_v2_8 is None else include_v2_8
+    run_v2_8_1 = (adapter is None) if include_v2_8_1 is None else include_v2_8_1
     results: list[EvalCaseResult] = []
     report_queue: list[_ReportEntry] = []
 
@@ -648,6 +651,10 @@ def run_eval_suite(
             results.append(
                 run_eval13_weather_privacy_sep1865(cache_dir=cache_dir, raw_dir=raw_dir)
             )
+        if selected in ("14", "v2_8_1_raw_ingestion"):
+            results.append(
+                run_eval14_raw_ingestion(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
 
     audits: tuple[GroundingAuditResult, ...] = ()
     if selected in ("all", "grounding"):
@@ -676,6 +683,10 @@ def run_eval_suite(
             results.append(
                 run_eval13_weather_privacy_sep1865(cache_dir=cache_dir, raw_dir=raw_dir)
             )
+        if run_v2_8_1:
+            results.append(
+                run_eval14_raw_ingestion(cache_dir=cache_dir, raw_dir=raw_dir)
+            )
 
     passed = bool(results) and all(r.passed for r in results)
     return SuiteReport(passed=passed, results=tuple(results), grounding_audits=audits)
@@ -683,7 +694,7 @@ def run_eval_suite(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run V1–V2.8 real-data eval suite (Evals 1–13)."
+        description="Run V1–V2.8.1 real-data eval suite (Evals 1–14)."
     )
     parser.add_argument(
         "--eval",
@@ -707,6 +718,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "v2_7_compliance_triage",
             "13",
             "v2_8_weather_privacy_sep1865",
+            "14",
+            "v2_8_1_raw_ingestion",
         ),
         default="all",
     )

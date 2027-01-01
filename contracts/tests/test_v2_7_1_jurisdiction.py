@@ -26,7 +26,7 @@ from contracts.tests.factories import (
 
 
 def test_jurisdiction_profile_hint_valid_regions_and_defaults() -> None:
-    assert SCHEMA_VERSION == "2.8.0"
+    assert SCHEMA_VERSION == "2.8.1"
 
     default_hint = JurisdictionProfileHint()
     assert default_hint.country == "UNKNOWN"

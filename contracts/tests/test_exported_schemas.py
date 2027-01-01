@@ -35,6 +35,8 @@ from contracts import (
     FitBaselineInput,
     FitBaselineOutput,
     Granularity,
+    IngestRawDocumentInput,
+    IngestRawDocumentOutput,
     ListPreAuditFlagsInput,
     ListPreAuditFlagsOutput,
     ModelType,
@@ -65,9 +67,15 @@ from contracts.tests.factories import (
     make_exploratory_trend_payload,
     make_export_artifact_status,
     make_filtered_nre_summary,
+    make_forensic_warning,
     make_goodness_of_fit,
     make_grid_emission_factor,
+    make_ingestion_cleaned_artifact,
+    make_ingestion_manifest_entry,
+    make_ingestion_reconciliation_summary,
+    make_ingestion_source_provenance,
     make_insufficient_sufficiency,
+    make_invoice_checksum_summary,
     make_jurisdiction_profile_hint,
     make_location_query,
     make_manual_nra_entry,
@@ -76,6 +84,8 @@ from contracts.tests.factories import (
     make_meter_profile,
     make_meter_series,
     make_nre_detection_result,
+    make_pdf_page_triage_record,
+    make_pdf_triage_summary,
     make_period_weather_summary,
     make_pii_redaction_summary,
     make_pre_audit_flag,
@@ -324,6 +334,31 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
         sha256="a" * 64,
         size_bytes=4096,
     ),
+    "pdf_page_triage_record": make_pdf_page_triage_record(),
+    "pdf_triage_summary": make_pdf_triage_summary(),
+    "invoice_checksum_summary": make_invoice_checksum_summary(),
+    "forensic_warning": make_forensic_warning(),
+    "ingestion_source_provenance": make_ingestion_source_provenance(),
+    "ingestion_cleaned_artifact": make_ingestion_cleaned_artifact(),
+    "ingestion_reconciliation_summary": make_ingestion_reconciliation_summary(),
+    "ingestion_manifest_entry": make_ingestion_manifest_entry(),
+    "ingest_raw_document_input": IngestRawDocumentInput(
+        file_path="raw/HydroQC_Facture_2025.pdf",
+        source_timezone="America/Montreal",
+        country_code="CA",
+        region_code="CA-QC",
+    ),
+    "ingest_raw_document_output": IngestRawDocumentOutput(
+        status=ToolStatus.OK,
+        cache_hit=False,
+        cleaned_file_path="cleaned/elec_src_99999999_20261230T183000Z.csv",
+        opaque_handle="elec_src_99999999",
+        source_sha256="9" * 64,
+        cleaned_sha256="4" * 64,
+        manifest_rel_path="logs/ingestion_manifest.json",
+        manifest_entry=make_ingestion_manifest_entry(),
+        profile=make_meter_profile(),
+    ),
 }
 
 
@@ -331,7 +366,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 75
+    assert len(SCHEMA_MODELS) == 85
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

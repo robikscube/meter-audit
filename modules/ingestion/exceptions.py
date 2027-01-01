@@ -11,6 +11,10 @@ class FileLoadError(IngestionError):
     """Raised when a meter file cannot be located, read, decoded, or parsed."""
 
 
+class OfflineOcrModelError(FileLoadError):
+    """Raised when offline OCR model assets are missing, corrupt, or fail SHA-256 verification."""
+
+
 class PdfExtractionError(FileLoadError):
     """Raised when a PDF utility bill cannot be parsed offline or needs human review."""
 

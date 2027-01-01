@@ -23,7 +23,7 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
     TableStyle,
 )
 
-from contracts import PiiRedactionSummary, ProfileMeterFileInput, ToolStatus
+from contracts import SCHEMA_VERSION, PiiRedactionSummary, ProfileMeterFileInput, ToolStatus
 from modules.ingestion import (
     PII_TOKEN_MAP_REL_PATH,
     FileLoadError,
@@ -85,7 +85,7 @@ def test_tokenizer_deterministic_monotonic_and_idempotent() -> None:
         "meter_serial": 1,
     }
     token_map = tok.to_token_map_dict()
-    assert token_map["schema_version"] == "2.8.0"
+    assert token_map["schema_version"] == SCHEMA_VERSION
     assert "updated_at" in token_map
     assert token_map["mappings"]["CUST_001"] == {
         "category": "customer_name",
@@ -189,7 +189,7 @@ def test_atomic_persistence_and_cross_file_stability(tmp_path: Path) -> None:
 
     assert map_path.exists()
     raw_json = json.loads(map_path.read_text(encoding="utf-8"))
-    assert raw_json["schema_version"] == "2.8.0"
+    assert raw_json["schema_version"] == SCHEMA_VERSION
     assert raw_json["mappings"][t_cust]["raw_value"] == _CUST_EN
     assert raw_json["mappings"][t_acct]["raw_value"] == _ACCT_RAW
 

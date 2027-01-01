@@ -1,0 +1,59 @@
+{
+  "schema_version": "2.8.1",
+  "mode": "wheel_builtin",
+  "engine": "rapidocr_onnxruntime",
+  "model_package": "rapidocr",
+  "rapidocr_version": "3.10.1",
+  "onnxruntime_version": "1.32.0",
+  "license": "Apache-2.0",
+  "embedded_rec_dictionary": true,
+  "offline_verified": true,
+  "bundle_sha256_algorithm": "sha256(utf8(join(sorted_ascii('{relative_path}:{sha256}\\n'))))",
+  "bundle_sha256": "6426dc2df0196627b83593a1b2b24c0a5baa9a2a2f439c980bdb0a8c067a9ed0",
+  "total_size_bytes": 31749509,
+  "models": {
+    "det": {
+      "filename": "PP-OCRv6_det_small.onnx",
+      "relative_path": "models/PP-OCRv6_det_small.onnx",
+      "ocr_version": "PP-OCRv6",
+      "size_bytes": 9929594,
+      "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+    },
+    "cls": {
+      "filename": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+      "relative_path": "models/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+      "ocr_version": "PP-OCRv4",
+      "size_bytes": 585532,
+      "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+    },
+    "rec": {
+      "filename": "PP-OCRv6_rec_small.onnx",
+      "relative_path": "models/PP-OCRv6_rec_small.onnx",
+      "ocr_version": "PP-OCRv6",
+      "size_bytes": 21234383,
+      "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+      "embedded_dictionary_chars": 18708
+    }
+  },
+  "verification": {
+    "offline_sockets_blocked": true,
+    "french_diacritic_targets_passed": 9,
+    "french_diacritic_targets_total": 9,
+    "french_diacritic_accuracy": 1.0,
+    "formatting_checks_passed": 6,
+    "formatting_checks_total": 6,
+    "synthetic_png_min_confidence": 0.957,
+    "synthetic_pdf_250dpi_min_confidence": 0.9593,
+    "verified_targets": [
+      "Hydro-Québec",
+      "Énergir",
+      "Période",
+      "févr.",
+      "août",
+      "déc.",
+      "Coût",
+      "Numéro",
+      "Montréal"
+    ]
+  }
+}

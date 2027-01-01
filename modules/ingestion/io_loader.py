@@ -16,14 +16,16 @@ import openpyxl  # type: ignore[import-untyped]
 import pandas as pd  # type: ignore[import-untyped]
 from charset_normalizer import from_bytes
 
-from contracts import FuelType
+from contracts import FuelType, PdfTriageSummary
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import FileLoadError
 from modules.ingestion.green_button import (
     green_button_result_to_dataframe,
     parse_green_button_xml,
 )
+from modules.ingestion.ocr_engine import OcrPageEngine
 from modules.ingestion.pdf_extractor import (
+    PdfExtractionResult,
     VlmPageExtractor,
     extract_utility_bill_pdf,
     pdf_result_to_dataframe,
@@ -43,16 +45,28 @@ _HEADER_DATE_TOKENS = (
     "timestamp",
     "datetime",
     "month",
+    "mois",
     "period",
+    "période",
+    "periode",
     "start",
+    "début",
+    "debut",
     "end",
+    "fin",
     "bill",
+    "facture",
     "read",
+    "relevé",
+    "releve",
 )
 _HEADER_VALUE_TOKENS = (
     "usage",
     "consumption",
+    "consommation",
     "energy",
+    "énergie",
+    "energie",
     "kwh",
     "wh",
     "mwh",
@@ -67,27 +81,40 @@ _HEADER_VALUE_TOKENS = (
     "mmbtu",
     "btu",
     "gas",
+    "gaz",
     "electric",
     "electricity",
+    "électricité",
+    "electricite",
     "volume",
     "value",
     "reading",
     "quantity",
+    "quantité",
+    "quantite",
 )
 _FOOTER_TOKENS = (
     "total",
     "subtotal",
+    "sous-total",
+    "sous total",
     "grand total",
     "average",
     "avg",
+    "moyenne",
     "sum",
+    "somme",
     "summary",
+    "sommaire",
     "notes",
     "note",
+    "remarque",
     "disclaimer",
     "end of report",
 )
-_EU_DECIMAL_PATTERN = re.compile(r"^-?\d{1,3}(?:\.\d{3})*,\d+$|^-?\d+,\d+$")
+_EU_DECIMAL_PATTERN = re.compile(
+    r"^-?\d{1,3}(?:[\s\u00a0\u202f]\d{3})+,\d+$|^-?\d{1,3}(?:\.\d{3})*,\d+$|^-?\d+,\d+$"
+)
 _DATE_LIKE_PATTERN = re.compile(
     r"^\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|"
     r"^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|"
@@ -97,7 +124,7 @@ _DATE_LIKE_PATTERN = re.compile(
 
 @dataclass(frozen=True)
 class RawTable:
-    """Intermediate raw table loaded from a CSV/TSV or Excel file."""
+    """Intermediate raw table loaded from a CSV/TSV, Excel, PDF, or ESPI XML file."""
 
     df: pd.DataFrame
     file_path: str
@@ -109,6 +136,8 @@ class RawTable:
     skipped_preamble_rows: int
     skipped_footer_rows: int
     inferred_fuel_type: FuelType | None = None
+    pdf_triage: PdfTriageSummary | None = None
+    pdf_extraction_result: PdfExtractionResult | None = None
 
 
 def _normalize_cell_text(cell: Any) -> str:
@@ -372,9 +401,7 @@ def _normalize_european_decimals(
     delimiter: str | None,
     audit: AuditTrailBuilder,
 ) -> pd.DataFrame:
-    if delimiter != ";":
-        return df
-
+    # Support European `;` CSVs and French-Canadian space/comma numbers in CSV/Excel.
     converted_cells = 0
     converted_cols: list[str] = []
     result = df.copy()
@@ -383,9 +410,14 @@ def _normalize_european_decimals(
         new_vals: list[Any] = []
         for val in result[col].tolist():
             if isinstance(val, str):
-                stripped = val.strip()
-                if _EU_DECIMAL_PATTERN.match(stripped):
-                    normalized = stripped.replace(".", "").replace(",", ".")
+                stripped = val.replace("\u00a0", " ").replace("\u202f", " ").strip()
+                if delimiter == ";" and _EU_DECIMAL_PATTERN.match(stripped):
+                    normalized = stripped.replace(" ", "").replace(".", "").replace(",", ".")
+                    new_vals.append(normalized)
+                    col_changed += 1
+                    continue
+                if re.match(r"^-?\d{1,3}(?: \d{3})+,\d+$", stripped):
+                    normalized = stripped.replace(" ", "").replace(",", ".")
                     new_vals.append(normalized)
                     col_changed += 1
                     continue
@@ -399,7 +431,7 @@ def _normalize_european_decimals(
         audit.record(
             "decimal_normalization",
             (
-                f"Converted European decimal commas to dots in semicolon-delimited CSV "
+                f"Converted European/French-Canadian decimal commas to dots "
                 f"(columns: {', '.join(converted_cols)})."
             ),
             source_field=", ".join(converted_cols),
@@ -666,10 +698,12 @@ def _load_pdf(
     path: Path,
     audit: AuditTrailBuilder,
     vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
 ) -> RawTable:
     result = extract_utility_bill_pdf(
         path,
         vlm_extractor=vlm_extractor,
+        ocr_engine=ocr_engine,
         audit=audit,
         pii_tokenizer=audit.pii_tokenizer,
     )
@@ -684,6 +718,8 @@ def _load_pdf(
         excel_epoch=None,
         skipped_preamble_rows=0,
         skipped_footer_rows=0,
+        pdf_triage=result.triage_summary,
+        pdf_extraction_result=result,
     )
 
 
@@ -719,6 +755,7 @@ def load_raw_table(
     sheet_name: str | None = None,
     fuel_type: FuelType | str | None = None,
     vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
     audit: AuditTrailBuilder | None = None,
     pii_tokenizer: PiiTokenizer | None = None,
 ) -> RawTable:
@@ -741,7 +778,7 @@ def load_raw_table(
     if ext in _CALAMINE_EXTENSIONS:
         return _load_calamine(path, sheet_name, local_audit)
     if ext in _PDF_EXTENSIONS:
-        return _load_pdf(path, local_audit, vlm_extractor=vlm_extractor)
+        return _load_pdf(path, local_audit, vlm_extractor=vlm_extractor, ocr_engine=ocr_engine)
     if ext in _XML_EXTENSIONS:
         return _load_green_button(path, local_audit, fuel_type=fuel_type)
 

@@ -28,11 +28,17 @@ from contracts import (
     ExploratoryTrendPayload,
     ExportArtifactStatus,
     FilteredNreSummary,
+    ForensicWarning,
     FuelType,
     GoodnessOfFitResult,
     Granularity,
     GridEmissionFactor,
     GroundedMetricClaim,
+    IngestionCleanedArtifact,
+    IngestionManifestEntry,
+    IngestionReconciliationSummary,
+    IngestionSourceProvenance,
+    InvoiceChecksumSummary,
     JurisdictionProfileHint,
     LocationQuery,
     ManualNraEntry,
@@ -45,6 +51,8 @@ from contracts import (
     MonthlyComparisonRow,
     NreChangePoint,
     NreDetectionResult,
+    PdfPageTriageRecord,
+    PdfTriageSummary,
     PeriodWeatherSummary,
     PiiRedactionSummary,
     PreAuditFlag,
@@ -1019,3 +1027,120 @@ def make_pii_redaction_summary(*, applied: bool = True) -> PiiRedactionSummary:
         token_map_rel_path="logs/pii_token_map.json",
     )
 
+
+def make_pdf_page_triage_record(
+    *,
+    page_number: int = 1,
+    classification: str = "garbled_text_layer",
+) -> PdfPageTriageRecord:
+    if classification == "born_digital":
+        return PdfPageTriageRecord(
+            page_number=page_number,
+            classification="born_digital",
+            text_density_chars=1240,
+            numeric_parse_rate=0.99,
+            cid_garbage_ratio=0.0,
+            diacritic_integrity_ok=True,
+            extraction_method="pdfplumber",
+        )
+    return PdfPageTriageRecord(
+        page_number=page_number,
+        classification="garbled_text_layer",
+        text_density_chars=412,
+        numeric_parse_rate=0.78,
+        cid_garbage_ratio=0.06,
+        diacritic_integrity_ok=False,
+        extraction_method="rapidocr_onnx_ppocrv5_latin",
+        mean_ocr_confidence=0.942,
+        min_ocr_confidence=0.871,
+        fallback_reason="cid_and_mojibake_threshold_exceeded",
+    )
+
+
+def make_pdf_triage_summary() -> PdfTriageSummary:
+    return PdfTriageSummary(
+        page_count=2,
+        pages=(
+            make_pdf_page_triage_record(page_number=1, classification="born_digital"),
+            make_pdf_page_triage_record(page_number=2, classification="garbled_text_layer"),
+        ),
+        ocr_engine="rapidocr_onnxruntime",
+        ocr_model_bundle_sha256="c" * 64,
+        offline_verified=True,
+    )
+
+
+def make_invoice_checksum_summary(*, failed_count: int = 0) -> InvoiceChecksumSummary:
+    checked = 12
+    passed = checked - failed_count
+    return InvoiceChecksumSummary(
+        checked_count=checked,
+        passed_count=passed,
+        failed_count=failed_count,
+        tolerance_pct=0.5,
+        needs_human_review=failed_count > 0,
+    )
+
+
+def make_forensic_warning() -> ForensicWarning:
+    return ForensicWarning(
+        code="EXTENDED_MONTHLY_BILL",
+        severity="warning",
+        message="Billing span of 60 days exceeds 35-day monthly norm (within 70-day ceiling).",
+        row_indices=(4,),
+        period_start=date(2025, 4, 15),
+        period_end=date(2025, 6, 14),
+        metrics={"billing_days": 60, "within_caltrack_ceiling": True, "unit": "days"},
+    )
+
+
+def make_ingestion_source_provenance() -> IngestionSourceProvenance:
+    return IngestionSourceProvenance(
+        rel_path="raw/HydroQC_Facture_2025.pdf",
+        sha256="9" * 64,
+        size_bytes=248192,
+        format="pdf",
+        immutable_verified=True,
+    )
+
+
+def make_ingestion_cleaned_artifact() -> IngestionCleanedArtifact:
+    return IngestionCleanedArtifact(
+        rel_path="cleaned/elec_src_99999999_20261230T183000Z.csv",
+        sha256="4" * 64,
+        row_count=12,
+        granularity=Granularity.MONTHLY,
+        fuel_type=FuelType.ELECTRICITY,
+        unit=EnergyUnit.KWH,
+        source_timezone="America/Montreal",
+    )
+
+
+def make_ingestion_reconciliation_summary() -> IngestionReconciliationSummary:
+    return IngestionReconciliationSummary(
+        invoice_checksum=make_invoice_checksum_summary(failed_count=0),
+        cancel_rebill_pairs_reconciled=1,
+        estimated_chains_merged=1,
+        off_cycle_short_bills=0,
+        extended_monthly_bills=1,
+        excessive_span_bills_gt_70d=0,
+        dst_anomalies=0,
+        ct_or_meter_swap_flags=0,
+        solar_net_export_flagged=False,
+        monotonic_drift_flagged=False,
+        needs_human_review=False,
+    )
+
+
+def make_ingestion_manifest_entry(*, cache_hit: bool = False) -> IngestionManifestEntry:
+    return IngestionManifestEntry(
+        ingestion_id="ing_20261230T183000Z_99999999",
+        ingested_at_utc=datetime(2026, 12, 30, 18, 30, tzinfo=UTC),
+        opaque_handle="elec_src_99999999",
+        cache_hit=cache_hit,
+        source=make_ingestion_source_provenance(),
+        cleaned=make_ingestion_cleaned_artifact(),
+        pdf_triage=make_pdf_triage_summary(),
+        reconciliation=make_ingestion_reconciliation_summary(),
+        forensic_warnings=(make_forensic_warning(),),
+    )

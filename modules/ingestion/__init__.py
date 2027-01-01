@@ -1,13 +1,19 @@
-"""Meter data ingestion module: profiling, Green Button XML, PDF extraction, and audit trail."""
+"""Meter data ingestion: profiling, offline OCR, forensic pre-flight, raw->cleaned pipeline."""
 
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import (
     FileLoadError,
     IngestionError,
+    OfflineOcrModelError,
     PdfExtractionError,
     SchemaMappingError,
     TimestampNormalizationError,
     UnsupportedUnitError,
+)
+from modules.ingestion.forensics import (
+    ForensicAssessmentResult,
+    run_forensic_preflight,
+    zero_dropout_spans_to_warnings,
 )
 from modules.ingestion.green_button import (
     MAX_GREEN_BUTTON_XML_BYTES,
@@ -17,6 +23,24 @@ from modules.ingestion.green_button import (
     parse_green_button_xml,
 )
 from modules.ingestion.io_loader import RawTable, load_raw_table
+from modules.ingestion.ocr_engine import (
+    DEFAULT_OCR_MANIFEST_PATH,
+    DEFAULT_OCR_RENDER_DPI,
+    OCR_MODEL_DIR_ENV_VAR,
+    OCR_REVIEW_CONFIDENCE_THRESHOLD,
+    OcrPageEngine,
+    OcrPageOutput,
+    OcrTextBox,
+    OfflineRapidOcrEngine,
+    ReconstructedOcrRow,
+    VerifiedOcrModelBundle,
+    compute_file_sha256,
+    get_default_offline_ocr_engine,
+    reconstruct_spatial_rows,
+    reconstruct_spatial_table,
+    render_pdf_pages_for_ocr,
+    verify_ocr_model_bundle,
+)
 from modules.ingestion.pdf_extractor import (
     DEFAULT_RENDER_DPI,
     ExtractedBillRow,
@@ -27,6 +51,7 @@ from modules.ingestion.pdf_extractor import (
     redact_account_numbers,
     render_pdf_pages,
 )
+from modules.ingestion.pdf_triage import triage_pdf_page, triage_pdf_page_text
 from modules.ingestion.pii_scrubber import (
     PII_TOKEN_MAP_REL_PATH,
     PiiCategory,
@@ -41,10 +66,18 @@ from modules.ingestion.profiler import (
     profile_meter_file_tool,
 )
 from modules.ingestion.quality import QualityAssessment, assess_quality_and_sufficiency
+from modules.ingestion.raw_pipeline import (
+    CLEANED_CSV_COLUMNS,
+    INGESTION_MANIFEST_REL_PATH,
+    ingest_raw_document,
+    ingest_raw_document_tool,
+)
 from modules.ingestion.schema_mapper import ColumnMapping, extract_unit_from_header, map_columns
 from modules.ingestion.timestamps import (
     AlignedRow,
     NormalizedTimeSeriesData,
+    RowForensicMetadata,
+    normalize_french_date_text,
     normalize_timestamps_and_deduplicate,
 )
 from modules.ingestion.units import (
@@ -57,14 +90,21 @@ from modules.ingestion.units import (
     get_regional_hhv_kwh_per_m3,
     normalize_unit_token,
     parse_and_normalize_values,
+    parse_bilingual_number,
     resolve_hhv_region,
 )
 
 __all__ = [
+    "CLEANED_CSV_COLUMNS",
     "DEFAULT_EIA_THERM_FACTOR_PER_CCF",
     "DEFAULT_NRCAN_HHV_KWH_PER_M3",
+    "DEFAULT_OCR_MANIFEST_PATH",
+    "DEFAULT_OCR_RENDER_DPI",
     "DEFAULT_RENDER_DPI",
+    "INGESTION_MANIFEST_REL_PATH",
     "MAX_GREEN_BUTTON_XML_BYTES",
+    "OCR_MODEL_DIR_ENV_VAR",
+    "OCR_REVIEW_CONFIDENCE_THRESHOLD",
     "PII_TOKEN_MAP_REL_PATH",
     "PROVINCIAL_GAS_HHV_MJ_PER_M3",
     "REGION_GAS_HHV_KWH_PER_M3",
@@ -73,41 +113,64 @@ __all__ = [
     "ColumnMapping",
     "ExtractedBillRow",
     "FileLoadError",
+    "ForensicAssessmentResult",
     "GreenButtonParseResult",
     "GreenButtonReading",
     "IngestionError",
     "NormalizedTimeSeriesData",
     "NormalizedValuesResult",
+    "OcrPageEngine",
+    "OcrPageOutput",
+    "OcrTextBox",
+    "OfflineOcrModelError",
+    "OfflineRapidOcrEngine",
     "PdfExtractionError",
     "PdfExtractionResult",
     "PiiCategory",
     "PiiTokenizer",
     "QualityAssessment",
     "RawTable",
+    "ReconstructedOcrRow",
+    "RowForensicMetadata",
     "SchemaMappingError",
     "TimestampNormalizationError",
     "UnsupportedUnitError",
+    "VerifiedOcrModelBundle",
     "VlmPageExtractor",
     "assess_quality_and_sufficiency",
     "build_pii_redaction_summary",
     "clean_meter_file",
+    "compute_file_sha256",
     "convert_energy_value",
     "extract_unit_from_header",
     "extract_utility_bill_pdf",
+    "get_default_offline_ocr_engine",
     "get_regional_hhv_kwh_per_m3",
     "green_button_result_to_dataframe",
+    "ingest_raw_document",
+    "ingest_raw_document_tool",
     "load_or_create_tokenizer",
     "load_raw_table",
     "map_columns",
+    "normalize_french_date_text",
     "normalize_timestamps_and_deduplicate",
     "normalize_unit_token",
     "parse_and_normalize_values",
+    "parse_bilingual_number",
     "parse_green_button_xml",
     "pdf_result_to_dataframe",
     "persist_pii_token_map",
     "profile_meter_file",
     "profile_meter_file_tool",
+    "reconstruct_spatial_rows",
+    "reconstruct_spatial_table",
     "redact_account_numbers",
     "render_pdf_pages",
+    "render_pdf_pages_for_ocr",
     "resolve_hhv_region",
+    "run_forensic_preflight",
+    "triage_pdf_page",
+    "triage_pdf_page_text",
+    "verify_ocr_model_bundle",
+    "zero_dropout_spans_to_warnings",
 ]

@@ -161,7 +161,8 @@ def test_lockstep_four_way_tool_registry_parity(tmp_path: Path) -> None:
     manifest = validate_mcpb_manifest(MANIFEST_PATH)
     manifest_tools = {t["name"] for t in manifest["tools"]}
 
-    assert len(server_tools) == 21
+    assert len(server_tools) == 22
+    assert "ingest_raw_document" in server_tools
     assert "record_static_factor_checklist" in server_tools
     assert "export_review_artifact" in server_tools
     assert server_tools == EXPECTED_TOOLS

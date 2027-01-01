@@ -20,7 +20,19 @@ from contracts.mcp_app import (
     TempScatterPoint,
     TimeSeriesPlotPoint,
 )
-from contracts.meter import MeterProfile, MeterSeries, PiiRedactionSummary
+from contracts.meter import (
+    ForensicWarning,
+    IngestionCleanedArtifact,
+    IngestionManifestEntry,
+    IngestionReconciliationSummary,
+    IngestionSourceProvenance,
+    InvoiceChecksumSummary,
+    MeterProfile,
+    MeterSeries,
+    PdfPageTriageRecord,
+    PdfTriageSummary,
+    PiiRedactionSummary,
+)
 from contracts.mv import (
     BaselineModelArtifact,
     ComplianceGateResult,
@@ -72,6 +84,8 @@ from contracts.tools import (
     FetchWeatherOutput,
     FitBaselineInput,
     FitBaselineOutput,
+    IngestRawDocumentInput,
+    IngestRawDocumentOutput,
     ListPreAuditFlagsInput,
     ListPreAuditFlagsOutput,
     PaginateMeterRowsInput,
@@ -165,6 +179,16 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "pii_redaction_summary": PiiRedactionSummary,
     "export_review_artifact_input": ExportReviewArtifactInput,
     "export_review_artifact_output": ExportReviewArtifactOutput,
+    "pdf_page_triage_record": PdfPageTriageRecord,
+    "pdf_triage_summary": PdfTriageSummary,
+    "invoice_checksum_summary": InvoiceChecksumSummary,
+    "forensic_warning": ForensicWarning,
+    "ingestion_source_provenance": IngestionSourceProvenance,
+    "ingestion_cleaned_artifact": IngestionCleanedArtifact,
+    "ingestion_reconciliation_summary": IngestionReconciliationSummary,
+    "ingestion_manifest_entry": IngestionManifestEntry,
+    "ingest_raw_document_input": IngestRawDocumentInput,
+    "ingest_raw_document_output": IngestRawDocumentOutput,
 }
 
 

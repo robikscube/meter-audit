@@ -53,3 +53,10 @@ All file reads and writes are strictly confined to this workspace directory:
 - If this project folder lives inside OneDrive, Google Drive, or Dropbox, enable **"Always keep on this device"** / offline availability so online-only placeholder stubs are readable locally and inside Docker.
 - Leave cloud-sync metadata files (e.g., `desktop.ini`, `.dropbox`, `.tmp.driveupload`, `.DS_Store`) untouched.
 - Verify finished evidence bundles offline using `verify_audit_bundle` before sending deliverables to auditors or clients.
+
+---
+
+## 6. Windows Offline OCR Prerequisite (`onnxruntime`)
+
+- Local scanned-PDF OCR (`ingest_raw_document` / `profile_meter_file` via offline `rapidocr` + `onnxruntime`) requires the **Microsoft Visual C++ 2019–2022 Redistributable (x64)** (`vc_redist.x64.exe`) on Windows workstations.
+- **Troubleshooting:** If Windows raises `ImportError: DLL load failed while importing onnxruntime_pybind11_state`, install the official `vc_redist.x64.exe` package from Microsoft, restart Claude Desktop, and retry. No external OCR binaries (such as Tesseract) or internet downloads are required.

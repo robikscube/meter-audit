@@ -8,6 +8,7 @@ import math
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +16,14 @@ from pydantic import ValidationError
 
 from contracts import (
     EnergyUnit,
+    ForensicWarning,
     FuelType,
+    IngestionReconciliationSummary,
+    InvoiceChecksumStatus,
     MeterProfile,
     MeterScope,
     MeterSeries,
+    PdfTriageSummary,
     ProfileMeterFileInput,
     ProfileMeterFileOutput,
     ToolStatus,
@@ -31,7 +36,12 @@ from modules.ingestion.exceptions import (
     TimestampNormalizationError,
     UnsupportedUnitError,
 )
-from modules.ingestion.io_loader import load_raw_table
+from modules.ingestion.forensics import (
+    run_forensic_preflight,
+    zero_dropout_spans_to_warnings,
+)
+from modules.ingestion.io_loader import RawTable, load_raw_table
+from modules.ingestion.ocr_engine import OcrPageEngine
 from modules.ingestion.pdf_extractor import VlmPageExtractor
 from modules.ingestion.pii_scrubber import (
     PiiTokenizer,
@@ -43,15 +53,31 @@ from modules.ingestion.quality import assess_quality_and_sufficiency
 from modules.ingestion.schema_mapper import map_columns
 from modules.ingestion.timestamps import (
     DuplicateConflictPolicy,
+    RowForensicMetadata,
     normalize_timestamps_and_deduplicate,
 )
-from modules.ingestion.units import parse_and_normalize_values
+from modules.ingestion.units import parse_and_normalize_values, parse_bilingual_number
 
-_ESTIMATED_TOKENS = frozenset({"est", "estimated", "e", "true", "yes", "1", "estimate"})
+_ESTIMATED_TOKENS = frozenset(
+    {"est", "estimated", "estime", "estimé", "estimée", "e", "true", "yes", "1", "estimate"}
+)
 _MAX_INLINE_BYTES = 50 * 1024 * 1024  # 50 MiB decoded cap
 _MISSING_DEMAND_SENTINELS = frozenset(
     {"", "n/a", "na", "null", "none", "nan", "-", "--", "---", "#n/a", "missing"}
 )
+
+
+@dataclass(frozen=True)
+class CoreProfileBundle:
+    """Internal profiling output shared between `profile_meter_file` and `raw_pipeline`."""
+
+    profile: MeterProfile
+    reconciliation: IngestionReconciliationSummary
+    row_flags: tuple[tuple[str, ...], ...]
+    row_checksum_statuses: tuple[InvoiceChecksumStatus, ...]
+    read_statuses: tuple[str | None, ...]
+    invoice_subtotals: tuple[float | None, ...]
+    pdf_triage: PdfTriageSummary | None
 
 
 def _slugify(value: str) -> str:
@@ -121,6 +147,20 @@ def _extract_estimated_flags(values: Sequence[Any]) -> list[bool]:
     return flags
 
 
+def _extract_optional_str_series(values: Sequence[Any]) -> list[str | None]:
+    out: list[str | None] = []
+    for raw in values:
+        if raw is None:
+            out.append(None)
+            continue
+        if isinstance(raw, float) and math.isnan(raw):
+            out.append(None)
+            continue
+        text = str(raw).strip()
+        out.append(text if text and text.lower() not in _MISSING_DEMAND_SENTINELS else None)
+    return out
+
+
 def _parse_optional_numeric_series(values: Sequence[Any]) -> list[float | None]:
     parsed: list[float | None] = []
     for raw in values:
@@ -131,18 +171,14 @@ def _parse_optional_numeric_series(values: Sequence[Any]) -> list[float | None]:
             fv = float(raw)
             parsed.append(fv if math.isfinite(fv) and fv >= 0.0 else None)
             continue
-        text = str(raw).replace(",", "").strip()
+        text = str(raw).strip()
         if not text or text.lower() in _MISSING_DEMAND_SENTINELS:
             parsed.append(None)
             continue
         # Strip trailing unit label like "24.5 kW" or "30 kVA"
         cleaned = re.sub(r"\s*(?:kva|kw)\s*$", "", text, flags=re.IGNORECASE).strip()
-        try:
-            fv = float(cleaned)
-        except ValueError:
-            parsed.append(None)
-            continue
-        parsed.append(fv if math.isfinite(fv) and fv >= 0.0 else None)
+        fv_opt = parse_bilingual_number(cleaned)
+        parsed.append(fv_opt if fv_opt is not None and fv_opt >= 0.0 else None)
     return parsed
 
 
@@ -189,7 +225,82 @@ def _extract_companion_rows(
     ]
 
 
-def profile_meter_file(
+def _extract_row_forensic_metadata(
+    raw_table: RawTable,
+    meter_id_vals: Sequence[str | None] | None,
+) -> tuple[list[RowForensicMetadata | None], float | None]:
+    """Build per-row forensic checksum & OCR confidence metadata from PDF or tabular columns."""
+    row_count = len(raw_table.df)
+    pdf_res = raw_table.pdf_extraction_result
+    if pdf_res is not None and len(pdf_res.rows) == row_count:
+        meta_list: list[RowForensicMetadata | None] = []
+        for idx, pdf_row in enumerate(pdf_res.rows):
+            mid = (
+                meter_id_vals[idx]
+                if meter_id_vals is not None and idx < len(meter_id_vals)
+                else None
+            )
+            meta_list.append(
+                RowForensicMetadata(
+                    line_item_values=pdf_row.line_item_values,
+                    previous_read=pdf_row.previous_read,
+                    current_read=pdf_row.current_read,
+                    meter_multiplier=pdf_row.meter_multiplier,
+                    invoice_subtotal_value=pdf_row.invoice_subtotal_value,
+                    min_ocr_confidence=pdf_row.min_ocr_confidence,
+                    mean_ocr_confidence=pdf_row.mean_ocr_confidence,
+                    meter_id=mid,
+                )
+            )
+        return meta_list, pdf_res.document_table_subtotal
+
+    # Optional tabular checksum columns (CSV / Excel)
+    col_lookup = {str(c).strip().lower(): str(c) for c in raw_table.detected_columns}
+    prev_col = col_lookup.get("previous_read") or col_lookup.get("prev_read")
+    curr_col = col_lookup.get("current_read") or col_lookup.get("curr_read")
+    mult_col = col_lookup.get("meter_multiplier") or col_lookup.get("multiplier")
+    sub_col = col_lookup.get("invoice_subtotal_value") or col_lookup.get("billed_subtotal")
+
+    if not any((prev_col, curr_col, mult_col, sub_col)):
+        return [None] * row_count, None
+
+    prev_vals = (
+        _parse_optional_numeric_series(raw_table.df[prev_col].tolist())
+        if prev_col
+        else [None] * row_count
+    )
+    curr_vals = (
+        _parse_optional_numeric_series(raw_table.df[curr_col].tolist())
+        if curr_col
+        else [None] * row_count
+    )
+    mult_vals = (
+        _parse_optional_numeric_series(raw_table.df[mult_col].tolist())
+        if mult_col
+        else [None] * row_count
+    )
+    sub_vals = (
+        _parse_optional_numeric_series(raw_table.df[sub_col].tolist())
+        if sub_col
+        else [None] * row_count
+    )
+
+    out_meta: list[RowForensicMetadata | None] = []
+    for idx in range(row_count):
+        mid = meter_id_vals[idx] if meter_id_vals is not None and idx < len(meter_id_vals) else None
+        out_meta.append(
+            RowForensicMetadata(
+                previous_read=prev_vals[idx],
+                current_read=curr_vals[idx],
+                meter_multiplier=mult_vals[idx],
+                invoice_subtotal_value=sub_vals[idx],
+                meter_id=mid,
+            )
+        )
+    return out_meta, None
+
+
+def _profile_meter_file_core(
     file_path: str | Path,
     column_hints: Mapping[str, str] | None = None,
     *,
@@ -206,11 +317,12 @@ def profile_meter_file(
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
     display_file_path: str | None = None,
     pii_tokenizer: PiiTokenizer | None = None,
     token_map_path: Path | None = None,
-) -> MeterProfile:
-    """Profile, clean, and normalize a raw CSV/Excel/PDF/Green Button XML meter file."""
+) -> CoreProfileBundle:
+    """Execute full stateless ingestion + forensic pre-flight without workspace caching."""
     hints = column_hints or {}
     path = Path(file_path)
     tokenizer = (
@@ -224,17 +336,18 @@ def profile_meter_file(
         fuel_type if fuel_type is not None else hints.get("fuel_type")
     )
 
-    # 1. Load raw CSV/Excel/PDF/ESPI XML table
+    # 1. Load raw CSV/Excel/PDF/ESPI XML table (with offline RapidOCR fallback for PDFs)
     raw_table = load_raw_table(
         path,
         sheet_name=hints.get("sheet_name"),
         fuel_type=resolved_fuel_hint,
         vlm_extractor=vlm_extractor,
+        ocr_engine=ocr_engine,
         audit=audit,
         pii_tokenizer=tokenizer,
     )
 
-    # 2. Map headers to canonical roles (including optional peak_kw / peak_kva)
+    # 2. Map headers to canonical roles (including optional peak_kw / peak_kva / meter_id)
     mapping = map_columns(
         raw_table.detected_columns,
         hints,
@@ -242,7 +355,7 @@ def profile_meter_file(
         pii_tokenizer=tokenizer,
     )
 
-    # 3. Parse & unit-normalize values (with mixed-unit & regional HHV support)
+    # 3. Parse & unit-normalize values (with bilingual EN/FR numbers & regional HHV support)
     unit_col_vals = raw_table.df[mapping.unit_col].tolist() if mapping.unit_col else None
     resolved_target = _parse_target_unit_hint(target_unit, hints.get("target_unit"))
     hhv_override = _parse_optional_float_hint(hints.get("hhv_kwh_per_m3"), "hhv_kwh_per_m3")
@@ -268,7 +381,7 @@ def profile_meter_file(
         audit=audit,
     )
 
-    # 3b. Extract optional billed peak demand (kW / kVA) and companion channels
+    # 3b. Extract optional peak demand, companion channels, meter IDs, read status & checksum meta
     peak_kw_vals = (
         _parse_optional_numeric_series(raw_table.df[mapping.peak_kw_col].tolist())
         if mapping.peak_kw_col is not None
@@ -285,8 +398,25 @@ def profile_meter_file(
         companion_value_columns,
         pii_tokenizer=tokenizer,
     )
+    meter_id_vals = (
+        _extract_optional_str_series(raw_table.df[mapping.meter_id_col].tolist())
+        if mapping.meter_id_col is not None
+        else None
+    )
+    read_status_vals = (
+        _extract_optional_str_series(raw_table.df[mapping.quality_flag_col].tolist())
+        if mapping.quality_flag_col is not None
+        else None
+    )
+    row_meta_vals, doc_table_subtotal = _extract_row_forensic_metadata(raw_table, meter_id_vals)
 
-    # 4. Parse timestamps, normalize timezone/DST to UTC, deduplicate, detect granularity
+    # Only check document_table_subtotal when source units match target units (e.g. uniform kWh)
+    distinct_src_units = {u for u in values_result.raw_source_units if u is not None}
+    target_unit_lower = values_result.target_unit.value.lower()
+    if len(distinct_src_units) != 1 or next(iter(distinct_src_units)) != target_unit_lower:
+        doc_table_subtotal = None
+
+    # 4. Parse timestamps (EN/FR), normalize timezone/DST to UTC, reconcile cancel-rebill, dedup
     resolved_tz = source_timezone or hints.get("timezone")
     dayfirst_hint = _parse_optional_bool_hint(hints.get("dayfirst"))
     raw_ends = (
@@ -308,6 +438,9 @@ def profile_meter_file(
         peak_kw_values=peak_kw_vals,
         peak_kva_values=peak_kva_vals,
         companion_row_values=companion_rows,
+        meter_id_values=meter_id_vals,
+        read_status_values=read_status_vals,
+        row_metadata_values=row_meta_vals,
         timestamp_field=mapping.timestamp_col,
         end_timestamp_field=mapping.end_timestamp_col or "end_timestamp",
         source_timezone=resolved_tz,
@@ -318,9 +451,27 @@ def profile_meter_file(
         audit=audit,
     )
 
-    # 5. Flag gaps, zero-dropouts, negatives, outliers, flatlines & evaluate sufficiency
-    quality = assess_quality_and_sufficiency(
+    # 4b. Run 8-rule deterministic forensic pre-flight checks (Rules a, c, d, e, f, g, h)
+    forensic = run_forensic_preflight(
         ts_result.rows,
+        ts_result.granularity,
+        fuel_type=values_result.fuel_type,
+        source_timezone=ts_result.source_timezone,
+        tz_was_explicit=ts_result.tz_was_explicit,
+        cancel_rebill_pairs_reconciled=ts_result.cancel_rebill_pairs_reconciled,
+        cancelled_without_rebill_dates=ts_result.cancelled_without_rebill_dates,
+        conflict_timestamps=ts_result.conflict_timestamps,
+        dst_spring_phantom_dates=ts_result.dst_spring_phantom_dates,
+        document_table_subtotal=doc_table_subtotal,
+        country_code=country_code or hints.get("country_code"),
+        region_code=region_code or hints.get("region_code"),
+        audit=audit,
+        pii_tokenizer=tokenizer,
+    )
+
+    # 5. Flag gaps, zero-dropouts (Rule b), negatives, outliers, flatlines & evaluate sufficiency
+    quality = assess_quality_and_sufficiency(
+        forensic.rows,
         ts_result.granularity,
         fuel_type=values_result.fuel_type,
         meter_scope=meter_scope,
@@ -329,6 +480,17 @@ def profile_meter_file(
         used_default_hhv_assumption=values_result.used_default_hhv_assumption,
         min_required_days=min_required_days,
         audit=audit,
+    )
+
+    # Merge Rule (b) fuel-aware zero-dropout forensic warnings
+    zero_warnings = zero_dropout_spans_to_warnings(
+        quality.zero_dropout_spans,
+        fuel_type=values_result.fuel_type,
+        meter_scope=meter_scope,
+    )
+    all_forensic_warnings: tuple[ForensicWarning, ...] = tuple(
+        w.model_copy(update={"message": tokenizer.scrub_text(w.message)})
+        for w in (*forensic.warnings, *zero_warnings)
     )
 
     # 6. Summarize detected peak demand (explicit billed maxima only — never estimated)
@@ -426,7 +588,7 @@ def profile_meter_file(
         audit_trail=audit_trail,
     )
 
-    return MeterProfile(
+    profile = MeterProfile(
         file_path=scrubbed_display_path,
         detected_columns=scrubbed_detected_columns,
         mapped_timestamp_column=scrubbed_ts_col,
@@ -448,7 +610,121 @@ def profile_meter_file(
         audit_trail=audit_trail,
         normalized_series=normalized_series,
         pii_redaction=pii_summary,
+        pdf_triage=raw_table.pdf_triage,
+        forensic_warnings=all_forensic_warnings,
     )
+
+    read_statuses = tuple(r.read_status for r in forensic.rows)
+    invoice_subtotals = tuple(
+        r.row_meta.invoice_subtotal_value if r.row_meta is not None else None
+        for r in forensic.rows
+    )
+
+    return CoreProfileBundle(
+        profile=profile,
+        reconciliation=forensic.reconciliation,
+        row_flags=forensic.row_flags,
+        row_checksum_statuses=forensic.row_checksum_statuses,
+        read_statuses=read_statuses,
+        invoice_subtotals=invoice_subtotals,
+        pdf_triage=raw_table.pdf_triage,
+    )
+
+
+def profile_meter_file(
+    file_path: str | Path,
+    column_hints: Mapping[str, str] | None = None,
+    *,
+    site_id: str | None = None,
+    series_id: str | None = None,
+    source_timezone: str | None = None,
+    target_unit: EnergyUnit | None = None,
+    fuel_type: FuelType | str | None = None,
+    meter_scope: MeterScope = "whole_building",
+    country_code: str | None = None,
+    region_code: str | None = None,
+    weather_series: WeatherSeries | None = None,
+    companion_value_columns: Sequence[str] | None = None,
+    min_required_days: int = 365,
+    duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
+    vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
+    display_file_path: str | None = None,
+    pii_tokenizer: PiiTokenizer | None = None,
+    token_map_path: Path | None = None,
+    workspace_dir: Path | None = None,
+    force_reingest: bool = False,
+) -> MeterProfile:
+    """Profile, clean, and normalize a raw CSV/Excel/PDF/Green Button XML meter file.
+
+    When ``workspace_dir`` is provided and ``file_path`` is not already an artifact inside
+    ``workspace_dir/cleaned/``, routes through the shared SHA-256-cached
+    ``ingest_raw_document`` pipeline so scanned PDFs are never OCR'd twice.
+    """
+    if workspace_dir is not None:
+        ws_root = Path(workspace_dir).resolve()
+        candidate_path = Path(file_path)
+        if not candidate_path.is_absolute() and (ws_root / candidate_path).exists():
+            resolved_input = (ws_root / candidate_path).resolve()
+        else:
+            resolved_input = candidate_path.resolve()
+        cleaned_dir = (ws_root / "cleaned").resolve()
+        is_already_cleaned = False
+        try:
+            resolved_input.relative_to(cleaned_dir)
+            is_already_cleaned = True
+        except ValueError:
+            is_already_cleaned = False
+
+        if not is_already_cleaned:
+            from modules.ingestion.raw_pipeline import ingest_raw_document
+
+            _, cached_or_fresh_profile = ingest_raw_document(
+                resolved_input,
+                workspace_dir=ws_root,
+                column_hints=column_hints,
+                site_id=site_id,
+                series_id=series_id,
+                source_timezone=source_timezone,
+                target_unit=target_unit,
+                fuel_type=fuel_type,
+                meter_scope=meter_scope,
+                country_code=country_code,
+                region_code=region_code,
+                weather_series=weather_series,
+                companion_value_columns=companion_value_columns,
+                min_required_days=min_required_days,
+                duplicate_conflict_policy=duplicate_conflict_policy,
+                force_reingest=force_reingest,
+                ocr_engine=ocr_engine,
+                vlm_extractor=vlm_extractor,
+                pii_tokenizer=pii_tokenizer,
+                token_map_path=token_map_path,
+            )
+            return cached_or_fresh_profile
+
+    bundle = _profile_meter_file_core(
+        file_path,
+        column_hints=column_hints,
+        site_id=site_id,
+        series_id=series_id,
+        source_timezone=source_timezone,
+        target_unit=target_unit,
+        fuel_type=fuel_type,
+        meter_scope=meter_scope,
+        country_code=country_code,
+        region_code=region_code,
+        weather_series=weather_series,
+        companion_value_columns=companion_value_columns,
+        min_required_days=min_required_days,
+        duplicate_conflict_policy=duplicate_conflict_policy,
+        vlm_extractor=vlm_extractor,
+        ocr_engine=ocr_engine,
+        display_file_path=display_file_path,
+        pii_tokenizer=pii_tokenizer,
+        token_map_path=token_map_path,
+    )
+    return bundle.profile
 
 
 def clean_meter_file(
@@ -468,8 +744,10 @@ def clean_meter_file(
     min_required_days: int = 365,
     duplicate_conflict_policy: DuplicateConflictPolicy = "flag",
     vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
     pii_tokenizer: PiiTokenizer | None = None,
     token_map_path: Path | None = None,
+    workspace_dir: Path | None = None,
 ) -> MeterSeries:
     """Clean and normalize a raw meter file directly into a frozen MeterSeries."""
     profile = profile_meter_file(
@@ -488,8 +766,10 @@ def clean_meter_file(
         min_required_days=min_required_days,
         duplicate_conflict_policy=duplicate_conflict_policy,
         vlm_extractor=vlm_extractor,
+        ocr_engine=ocr_engine,
         pii_tokenizer=pii_tokenizer,
         token_map_path=token_map_path,
+        workspace_dir=workspace_dir,
     )
     assert profile.normalized_series is not None
     return profile.normalized_series
@@ -517,10 +797,12 @@ def profile_meter_file_tool(
     request: ProfileMeterFileInput,
     *,
     vlm_extractor: VlmPageExtractor | None = None,
+    ocr_engine: OcrPageEngine | None = None,
     pii_tokenizer: PiiTokenizer | None = None,
     token_map_path: Path | None = None,
+    workspace_dir: Path | None = None,
 ) -> ProfileMeterFileOutput:
-    """Execute `profile_meter_file` conforming to the v2.1 MCP tool contract envelope."""
+    """Execute `profile_meter_file` conforming to the MCP tool contract envelope."""
     tokenizer = (
         pii_tokenizer
         if pii_tokenizer is not None
@@ -538,8 +820,10 @@ def profile_meter_file_tool(
                 weather_series=request.weather_series,
                 companion_value_columns=request.companion_value_columns,
                 vlm_extractor=vlm_extractor,
+                ocr_engine=ocr_engine,
                 pii_tokenizer=tokenizer,
                 token_map_path=token_map_path,
+                workspace_dir=workspace_dir,
             )
         else:
             assert request.inline_content_base64 is not None
@@ -560,6 +844,7 @@ def profile_meter_file_tool(
                     weather_series=request.weather_series,
                     companion_value_columns=request.companion_value_columns,
                     vlm_extractor=vlm_extractor,
+                    ocr_engine=ocr_engine,
                     display_file_path=safe_name,
                     pii_tokenizer=tokenizer,
                     token_map_path=token_map_path,

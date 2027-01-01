@@ -24,6 +24,7 @@ from contracts.base import (
     SchemaVersion,
     StrictDate,
     StrictNonEmptyStr,
+    UnitIntervalFloat,
     YearMonthStr,
     validate_strictly_increasing_timestamps,
 )
@@ -39,6 +40,156 @@ DateGapReason = Literal[
     "meter_dropout_zero_filled",
     "suspected_meter_dropout",
 ]
+PdfPageTriageClassification = Literal[
+    "born_digital",
+    "scanned_image_only",
+    "garbled_text_layer",
+    "born_digital_no_rows_fallback",
+]
+InvoiceChecksumStatus = Literal["passed", "failed", "not_applicable"]
+ForensicWarningSeverity = Literal["info", "warning", "error"]
+
+
+class PdfPageTriageRecord(ContractModel):
+    """Per-page deterministic PDF triage classification and OCR quality metrics."""
+
+    page_number: PositiveInt
+    classification: PdfPageTriageClassification
+    text_density_chars: NonNegativeInt
+    numeric_parse_rate: UnitIntervalFloat | None = None
+    cid_garbage_ratio: UnitIntervalFloat
+    diacritic_integrity_ok: StrictBool
+    extraction_method: StrictNonEmptyStr
+    mean_ocr_confidence: UnitIntervalFloat | None = None
+    min_ocr_confidence: UnitIntervalFloat | None = None
+    fallback_reason: StrictNonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _validate_ocr_confidences(self) -> PdfPageTriageRecord:
+        if (
+            self.min_ocr_confidence is not None
+            and self.mean_ocr_confidence is not None
+            and self.min_ocr_confidence > self.mean_ocr_confidence + 1e-9
+        ):
+            raise ValueError(
+                f"min_ocr_confidence ({self.min_ocr_confidence}) cannot exceed "
+                f"mean_ocr_confidence ({self.mean_ocr_confidence})."
+            )
+        return self
+
+
+class PdfTriageSummary(ContractModel):
+    """Aggregate per-document PDF triage and offline OCR execution metadata."""
+
+    page_count: PositiveInt
+    pages: tuple[PdfPageTriageRecord, ...]
+    ocr_engine: StrictNonEmptyStr | None = None
+    ocr_model_bundle_sha256: StrictNonEmptyStr | None = None
+    offline_verified: StrictBool = True
+
+    @model_validator(mode="after")
+    def _validate_page_numbers(self) -> PdfTriageSummary:
+        for page in self.pages:
+            if page.page_number > self.page_count:
+                raise ValueError(
+                    f"Page record page_number ({page.page_number}) exceeds "
+                    f"page_count ({self.page_count})."
+                )
+        return self
+
+
+class InvoiceChecksumSummary(ContractModel):
+    """Deterministic invoice line-item and meter-read subtotal reconciliation counts."""
+
+    checked_count: NonNegativeInt = 0
+    passed_count: NonNegativeInt = 0
+    failed_count: NonNegativeInt = 0
+    tolerance_pct: NonNegativeFloat = 0.5
+    needs_human_review: StrictBool = False
+
+    @model_validator(mode="after")
+    def _validate_counts(self) -> InvoiceChecksumSummary:
+        if self.passed_count + self.failed_count > self.checked_count:
+            raise ValueError(
+                f"passed_count ({self.passed_count}) + failed_count ({self.failed_count}) "
+                f"cannot exceed checked_count ({self.checked_count})."
+            )
+        return self
+
+
+class ForensicWarning(ContractModel):
+    """Deterministic pre-flight forensic warning emitted during raw ingestion."""
+
+    code: StrictNonEmptyStr
+    severity: ForensicWarningSeverity
+    message: StrictNonEmptyStr
+    row_indices: tuple[NonNegativeInt, ...] = ()
+    period_start: StrictDate | None = None
+    period_end: StrictDate | None = None
+    metrics: dict[str, FiniteFloat | StrictNonEmptyStr | StrictBool] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_period(self) -> ForensicWarning:
+        if (
+            self.period_start is not None
+            and self.period_end is not None
+            and self.period_end < self.period_start
+        ):
+            raise ValueError("period_end must be greater than or equal to period_start.")
+        return self
+
+
+class IngestionSourceProvenance(ContractModel):
+    """Immutable source file custody metadata under workspace `raw/`."""
+
+    rel_path: StrictNonEmptyStr
+    sha256: StrictNonEmptyStr
+    size_bytes: NonNegativeInt
+    format: Literal["csv", "excel", "pdf", "espi_xml"]
+    immutable_verified: StrictBool = True
+
+
+class IngestionCleanedArtifact(ContractModel):
+    """Normalized cleaned CSV artifact metadata written under workspace `cleaned/`."""
+
+    rel_path: StrictNonEmptyStr
+    sha256: StrictNonEmptyStr
+    row_count: NonNegativeInt
+    granularity: Granularity
+    fuel_type: FuelType
+    unit: EnergyUnit
+    source_timezone: StrictNonEmptyStr = "UTC"
+
+
+class IngestionReconciliationSummary(ContractModel):
+    """Deterministic forensic pre-flight reconciliation counters for an ingested file."""
+
+    invoice_checksum: InvoiceChecksumSummary = Field(default_factory=InvoiceChecksumSummary)
+    cancel_rebill_pairs_reconciled: NonNegativeInt = 0
+    estimated_chains_merged: NonNegativeInt = 0
+    off_cycle_short_bills: NonNegativeInt = 0
+    extended_monthly_bills: NonNegativeInt = 0
+    excessive_span_bills_gt_70d: NonNegativeInt = 0
+    dst_anomalies: NonNegativeInt = 0
+    ct_or_meter_swap_flags: NonNegativeInt = 0
+    solar_net_export_flagged: StrictBool = False
+    monotonic_drift_flagged: StrictBool = False
+    needs_human_review: StrictBool = False
+
+
+class IngestionManifestEntry(ContractModel):
+    """Local chain-of-custody manifest entry linking immutable `/raw/` to `/cleaned/`."""
+
+    schema_version: SchemaVersion = SCHEMA_VERSION
+    ingestion_id: StrictNonEmptyStr
+    ingested_at_utc: AwareDatetime
+    opaque_handle: StrictNonEmptyStr
+    cache_hit: StrictBool = False
+    source: IngestionSourceProvenance
+    cleaned: IngestionCleanedArtifact
+    pdf_triage: PdfTriageSummary | None = None
+    reconciliation: IngestionReconciliationSummary
+    forensic_warnings: tuple[ForensicWarning, ...] = ()
 
 
 class PiiRedactionSummary(ContractModel):
@@ -230,6 +381,9 @@ class MeterProfile(ContractModel):
     audit_trail: tuple[TransformationRecord, ...] = ()
     normalized_series: MeterSeries | None = None
     pii_redaction: PiiRedactionSummary | None = None
+    pdf_triage: PdfTriageSummary | None = None
+    forensic_warnings: tuple[ForensicWarning, ...] = ()
+    ingestion_provenance: IngestionManifestEntry | None = None
 
     @model_validator(mode="after")
     def _validate_profile(self) -> MeterProfile:

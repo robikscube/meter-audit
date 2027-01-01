@@ -29,6 +29,7 @@ CONTRACTOR_HARNESS_PATH: Final[Path] = (
 )
 CONTRACTOR_HARNESS_ARCNAME: Final[str] = "contractor_harness/AGENTS.md"
 PRIVACY_BRIEF_ARCNAME: Final[str] = "docs/privacy_deployment_brief.md"
+OCR_MANIFEST_ARCNAME: Final[str] = "modules/ingestion/ocr_models/manifest.json"
 _DEFAULT_REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
 _FIXED_ZIP_DATE_TIME: Final[tuple[int, int, int, int, int, int]] = (2020, 1, 1, 0, 0, 0)
@@ -40,6 +41,7 @@ _SYMLINK_MODE: Final[int] = 0o120000
 
 EXPECTED_TOOL_NAMES: Final[frozenset[str]] = frozenset(
     {
+        "ingest_raw_document",
         "profile_meter_file",
         "fetch_weather",
         "fetch_tmy_weather",
@@ -72,6 +74,7 @@ _REQUIRED_ARCHIVE_FILES: Final[tuple[str, ...]] = (
     "modules/mcp_server/server.py",
     "modules/mcp_app/__init__.py",
     "contracts/__init__.py",
+    OCR_MANIFEST_ARCNAME,
     CONTRACTOR_HARNESS_ARCNAME,
     PRIVACY_BRIEF_ARCNAME,
 )

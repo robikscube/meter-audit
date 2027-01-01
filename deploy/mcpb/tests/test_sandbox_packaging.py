@@ -42,6 +42,7 @@ def test_scaffold_workspace_creates_layout_idempotently(tmp_path: Path) -> None:
     assert "/logs/" in harness_text
     assert "/exports/" in harness_text
     assert "NOT AUDIT-READY" in harness_text
+    assert "vc_redist.x64.exe" in harness_text
 
     # Second scaffold is idempotent and does not overwrite existing AGENTS.md.
     layout.contractor_harness_path.write_text("# Custom user harness\n", encoding="utf-8")
@@ -175,6 +176,8 @@ def test_dockerfile_sandbox_hardening_invariants() -> None:
     assert "HOME=/tmp" in text
     assert "TMPDIR=/tmp" in text
     assert "MPLCONFIGDIR=/tmp/matplotlib" in text
+    assert "OMP_NUM_THREADS=2" in text
+    assert "ORT_NUM_THREADS=2" in text
     assert "COPY contracts /app/contracts" in text
     assert "COPY modules /app/modules" in text
     assert "COPY deploy/mcpb/contractor_harness/AGENTS.md /app/contractor_harness/AGENTS.md" in text
