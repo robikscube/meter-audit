@@ -246,8 +246,8 @@ def _make_verified_report(
 
 def test_manifest_version_is_2_8_0_and_app_only_export_registered(tmp_path: Path) -> None:
     manifest = validate_mcpb_manifest(MANIFEST_PATH)
-    assert manifest["version"] == "2.8.1"
-    assert len(manifest["tools"]) == 22
+    assert manifest["version"] == "2.8.2"
+    assert len(manifest["tools"]) == 23
 
     server = create_mcp_server(workspace_dir=tmp_path)
 

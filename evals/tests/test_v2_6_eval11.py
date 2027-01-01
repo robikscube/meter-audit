@@ -150,10 +150,15 @@ def test_evaluate_tool_ui_metadata_checks_linked_and_app_only() -> None:
     assert metrics["app_only_tools_ok"] == len(APP_ONLY_TOOLS)
 
     bad_tools = [
-        SimpleNamespace(name="compare_retrofit_periods", meta={}),
+        SimpleNamespace(name="open_review_board", meta={}),
+        SimpleNamespace(
+            name="compare_retrofit_periods",
+            meta={"ui": {"resourceUri": MCP_APP_RESOURCE_URI}},
+        ),
         SimpleNamespace(name="paginate_meter_rows", meta={"ui": {"visibility": ["model"]}}),
     ]
     bad_errs, _ = evaluate_tool_ui_metadata(bad_tools)
+    assert any("open_review_board" in e for e in bad_errs)
     assert any("compare_retrofit_periods" in e for e in bad_errs)
     assert any("paginate_meter_rows" in e for e in bad_errs)
     assert any("list_pre_audit_flags" in e for e in bad_errs)
@@ -379,7 +384,7 @@ def test_eval11_real_data_if_cached_and_siblings_ready() -> None:
     assert res.passed is True, res.failures
     assert res.metrics["resource_contract_ok"] is True
     assert res.metrics["resource_html_csp_ok"] is True
-    assert int(res.metrics["ui_linked_tools_ok"]) == 3
+    assert int(res.metrics["ui_linked_tools_ok"]) == 1
     assert int(res.metrics["app_only_tools_ok"]) == 3
     assert res.metrics["raw_hashes_immutable"] is True
     assert int(res.metrics["persisted_flag_count"]) >= 2

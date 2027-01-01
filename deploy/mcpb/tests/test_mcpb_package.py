@@ -1,4 +1,4 @@
-"""Unit and negative tests for meter-audit's MCPB v0.4 (2.8.1) manifest and archive builder."""
+"""Unit and negative tests for meter-audit's MCPB v0.4 (2.8.2) manifest and archive builder."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def test_manifest_is_valid_mcpb_v04_with_20_tools() -> None:
 
     assert manifest["manifest_version"] == "0.4"
     assert manifest["name"] == "meter-audit"
-    assert manifest["version"] == "2.8.1"
+    assert manifest["version"] == "2.8.2"
     assert manifest["server"]["type"] == "uv"
     assert manifest["server"]["entry_point"] == "modules/mcp_server/__main__.py"
     assert manifest["server"]["mcp_config"]["command"] == "uv"
@@ -131,9 +131,10 @@ def test_manifest_is_valid_mcpb_v04_with_20_tools() -> None:
     assert manifest["compatibility"]["runtimes"]["python"] == ">=3.11,<3.14"
 
     tools_by_name = {t["name"]: t["description"] for t in manifest["tools"]}
-    assert len(tools_by_name) == 22
+    assert len(tools_by_name) == 23
     assert set(tools_by_name) == EXPECTED_TOOL_NAMES
     assert "ingest_raw_document" in tools_by_name
+    assert "open_review_board" in tools_by_name
     assert "export_audit_bundle" in tools_by_name
     assert "verify_audit_bundle" in tools_by_name
     assert "record_static_factor_checklist" in tools_by_name
@@ -156,8 +157,8 @@ def test_build_excludes_forbidden_files_from_synthetic_repo(tmp_path: Path) -> N
 
     assert _sha256(built_a) == _sha256(built_b)
     summary = validate_mcpb_archive(built_a)
-    assert summary["version"] == "2.8.1"
-    assert summary["tool_count"] == 22
+    assert summary["version"] == "2.8.2"
+    assert summary["tool_count"] == 23
 
     with zipfile.ZipFile(built_a, "r") as zf:
         infos = zf.infolist()
@@ -201,9 +202,9 @@ def test_build_mcpb_archive_is_deterministic_and_valid(tmp_path: Path) -> None:
     summary = validate_mcpb_archive(archive_a)
     assert summary["sha256"] == sha_a
     assert summary["manifest_version"] == "0.4"
-    assert summary["version"] == "2.8.1"
+    assert summary["version"] == "2.8.2"
     assert summary["server_type"] == "uv"
-    assert summary["tool_count"] == 22
+    assert summary["tool_count"] == 23
     assert summary["workspace_dir_required"] is True
 
     with zipfile.ZipFile(archive_a, "r") as zf:
@@ -380,8 +381,8 @@ def test_cli_validate_and_build(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert cli_main(["--validate-only"]) == 0
     manifest_out = json.loads(capsys.readouterr().out)
     assert manifest_out["manifest_version"] == "0.4"
-    assert manifest_out["version"] == "2.8.1"
-    assert manifest_out["tool_count"] == 22
+    assert manifest_out["version"] == "2.8.2"
+    assert manifest_out["tool_count"] == 23
 
     repo = _build_synthetic_repo(tmp_path)
     target = tmp_path / "cli.mcpb"

@@ -81,7 +81,8 @@ APP_ONLY_TOOLS: Final[tuple[str, ...]] = (
     "save_pre_audit_flag",
     "list_pre_audit_flags",
 )
-UI_LINKED_TOOLS: Final[tuple[str, ...]] = (
+UI_LINKED_TOOLS: Final[tuple[str, ...]] = ("open_review_board",)
+NON_UI_DOMAIN_TOOLS: Final[tuple[str, ...]] = (
     "compare_retrofit_periods",
     "build_exploratory_trend",
     "calculate_savings",
@@ -247,6 +248,17 @@ def evaluate_tool_ui_metadata(
         else:
             errors.append(
                 f"Tool {name!r} expected meta.ui.visibility==['app'], got {visibility!r}."
+            )
+
+    for name in NON_UI_DOMAIN_TOOLS:
+        tool = by_name.get(name)
+        if tool is None:
+            continue
+        meta = getattr(tool, "meta", None)
+        ui = meta.get("ui") if isinstance(meta, Mapping) else None
+        if isinstance(ui, Mapping) and "resourceUri" in ui:
+            errors.append(
+                f"Non-payload domain tool {name!r} must not carry meta.ui.resourceUri."
             )
 
     return errors, {"ui_linked_tools_ok": linked_ok, "app_only_tools_ok": app_only_ok}
@@ -908,6 +920,16 @@ def run_eval11_mcp_app_and_sandbox(
             )
             list_res = await client.call_tool("list_pre_audit_flags", {})
 
+            # V2.8.2 live-wire: invoke open_review_board for BDG2 audit-ready & Syracuse exploratory
+            board_bdg2_res = await client.call_tool(
+                "open_review_board",
+                {"comparison_output": cmp_raw},
+            )
+            board_syr_res = await client.call_tool(
+                "open_review_board",
+                {"exploratory_trend": exp_raw},
+            )
+
             # Criterion 4: multi-page pagination (> 100 rows) on BDG2 2016 (366 rows).
             page_1_res = await client.call_tool(
                 "paginate_meter_rows",
@@ -943,6 +965,8 @@ def run_eval11_mcp_app_and_sandbox(
                 "sav_out": sav_out,
                 "exp_raw": exp_raw,
                 "exp_out": exp_out,
+                "board_bdg2_res": board_bdg2_res,
+                "board_syr_res": board_syr_res,
                 "flags": (flag_1, flag_2),
                 "save_1": SavePreAuditFlagOutput.model_validate(
                     dict(save_1_res.structured_content or {})
@@ -1047,6 +1071,57 @@ def run_eval11_mcp_app_and_sandbox(
 
         if exp_out is None or not exp_out.raw_points:
             failures.append("Criterion 1: Syracuse build_exploratory_trend returned no points.")
+
+        # V2.8.2 Live-Wire check: open_review_board returns valid < 98 KB ReviewBoardPayloads
+        board_bdg2_res = mcp_data["board_bdg2_res"]
+        board_syr_res = mcp_data["board_syr_res"]
+        if getattr(board_bdg2_res, "is_error", False) or not getattr(
+            board_bdg2_res, "structured_content", None
+        ):
+            failures.append("Criterion 1 (live-wire): BDG2 open_review_board failed.")
+        else:
+            bdg2_live_payload = ReviewBoardPayload.model_validate(
+                board_bdg2_res.structured_content
+            )
+            bdg2_live_bytes = measure_utf8_json_bytes(board_bdg2_res.structured_content)
+            metrics["open_review_board_bdg2_bytes"] = bdg2_live_bytes
+            if bdg2_live_payload.mode != "audit_ready" or not bdg2_live_payload.audit_ready:
+                failures.append("Criterion 1 (live-wire): BDG2 board payload not audit_ready.")
+            if bdg2_live_bytes >= 98_000:
+                failures.append(
+                    f"Criterion 4 (live-wire): BDG2 board payload {bdg2_live_bytes} B >= 98,000 B."
+                )
+            if [f.flag_id for f in bdg2_live_payload.flags] != ["eval11-flag-002"]:
+                failures.append(
+                    "Criterion 2 (live-wire): BDG2 open_review_board did not preload "
+                    "site-filtered saved flag."
+                )
+        if getattr(board_syr_res, "is_error", False) or not getattr(
+            board_syr_res, "structured_content", None
+        ):
+            failures.append("Criterion 1 (live-wire): Syracuse open_review_board failed.")
+        else:
+            syr_live_payload = ReviewBoardPayload.model_validate(
+                board_syr_res.structured_content
+            )
+            syr_live_bytes = measure_utf8_json_bytes(board_syr_res.structured_content)
+            metrics["open_review_board_syr_bytes"] = syr_live_bytes
+            if (
+                syr_live_payload.mode != "exploratory"
+                or syr_live_payload.audit_ready
+                or syr_live_payload.warning_banner != NOT_AUDIT_READY_BANNER
+            ):
+                failures.append("Criterion 4 (live-wire): Syracuse board payload not fail-closed.")
+            if [f.flag_id for f in syr_live_payload.flags] != ["eval11-flag-001"]:
+                failures.append(
+                    "Criterion 2 (live-wire): Syracuse open_review_board did not preload "
+                    "site-filtered saved flag."
+                )
+            if syr_live_bytes >= 98_000:
+                failures.append(
+                    "Criterion 4 (live-wire): Syracuse board payload "
+                    f"{syr_live_bytes} B >= 98,000 B."
+                )
 
         # Criterion 2: Flag persistence & /raw/ SHA-256 immutability
         flags_tuple: tuple[PreAuditFlag, PreAuditFlag] = mcp_data["flags"]

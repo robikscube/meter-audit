@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from contracts import (
     MCP_APP_MIME_TYPE,
     MCP_APP_RESOURCE_URI,
+    BaselineModelArtifact,
     BillTableRow,
     BillTableRowStatus,
     DeletePreAuditFlagOutput,
@@ -202,6 +203,10 @@ _STATUS_MAP: Final[dict[str, BillTableRowStatus]] = {
 }
 
 _NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[^a-z0-9]+")
+_PII_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:CUST|ACCT|METER|ADDR|EMAIL|PHONE)_\d{3}"
+)
+_SAFE_PAGINATION_SUBDIRS: Final[tuple[str, ...]] = ("cleaned", "raw")
 
 
 def get_review_board_resource_uri() -> str:
@@ -602,6 +607,105 @@ def _build_budgeted_output(
     return best
 
 
+def _resolve_paginated_meter_path(
+    raw_file_path: str,
+    *,
+    workspace_dir: Path,
+    extra_allowed_roots: tuple[Path, ...],
+    tokenizer: PiiTokenizer,
+) -> Path:
+    """Resolve ``raw_file_path`` strictly inside ``workspace_dir`` (with sanitized-path fallback).
+
+    First validates containment via ``resolve_workspace_path(..., allow_missing=True)`` so
+    any traversal, symlink escape, or out-of-root path fails closed immediately. If the
+    validated relative path does not exist verbatim (for example when ``meter_profile.file_path``
+    was stripped to a bare filename or PII-tokenized by ``scrub_path``), safely searches
+    direct tabular files under ``workspace_dir/cleaned`` and ``workspace_dir/raw`` only.
+    """
+    validated = resolve_workspace_path(
+        raw_file_path,
+        workspace_dir=workspace_dir,
+        allow_missing=True,
+        extra_allowed_roots=extra_allowed_roots,
+    )
+    if validated.exists():
+        return validated
+
+    if not Path(raw_file_path).is_absolute():
+        parts = [p for p in re.split(r"[\\/]", raw_file_path.strip()) if p]
+        if parts and all(p not in (".", "..") for p in parts) and len(parts) <= 2:
+            if len(parts) == 1:
+                search_subdirs = _SAFE_PAGINATION_SUBDIRS
+                target_name = parts[0]
+            elif parts[0].lower() in _SAFE_PAGINATION_SUBDIRS:
+                search_subdirs = (parts[0].lower(),)
+                target_name = parts[1]
+            else:
+                search_subdirs = ()
+                target_name = ""
+
+            if len(parts) == 1 and target_name:
+                for subdir in search_subdirs:
+                    try:
+                        cand = resolve_workspace_path(
+                            f"{subdir}/{target_name}",
+                            workspace_dir=workspace_dir,
+                            allow_missing=False,
+                            extra_allowed_roots=(),
+                        )
+                    except SecurityValidationError:
+                        continue
+                    if cand.is_file():
+                        return cand
+
+            if target_name and _PII_TOKEN_RE.search(target_name):
+                want_rel = (
+                    f"{parts[0].lower()}/{target_name}" if len(parts) == 2 else target_name
+                )
+                matches: list[Path] = []
+                for subdir in search_subdirs:
+                    try:
+                        sub_path = resolve_workspace_path(
+                            subdir,
+                            workspace_dir=workspace_dir,
+                            allow_missing=True,
+                            extra_allowed_roots=(),
+                        )
+                    except SecurityValidationError:
+                        continue
+                    if not sub_path.is_dir():
+                        continue
+                    for entry in sorted(sub_path.iterdir()):
+                        if entry.is_symlink() or not entry.is_file():
+                            continue
+                        if entry.suffix.lower() not in TABULAR_EXTENSIONS:
+                            continue
+                        probe = PiiTokenizer()
+                        probe.load_token_map_dict(tokenizer.to_token_map_dict())
+                        scrubbed_rel = probe.scrub_path(
+                            f"{subdir}/{entry.name}", keep_safe_rel_dir=True
+                        )
+                        scrubbed_base = probe.scrub_path(entry.name, keep_safe_rel_dir=False)
+                        if want_rel in (scrubbed_rel, scrubbed_base):
+                            matches.append(
+                                resolve_workspace_path(
+                                    f"{subdir}/{entry.name}",
+                                    workspace_dir=workspace_dir,
+                                    allow_missing=False,
+                                    extra_allowed_roots=(),
+                                )
+                            )
+                if len(matches) == 1:
+                    return matches[0]
+
+    return resolve_workspace_path(
+        raw_file_path,
+        workspace_dir=workspace_dir,
+        allow_missing=False,
+        extra_allowed_roots=extra_allowed_roots,
+    )
+
+
 def paginate_meter_rows_impl(
     request: PaginateMeterRowsInput,
     *,
@@ -624,17 +728,34 @@ def paginate_meter_rows_impl(
         )
 
     try:
-        resolved = resolve_workspace_path(
-            request.file_path,
-            workspace_dir=workspace_dir,
-            allow_missing=False,
-            extra_allowed_roots=extra_allowed_roots,
-        )
         token_map_path = resolve_workspace_path(
             PII_TOKEN_MAP_REL,
             workspace_dir=workspace_dir,
             allow_missing=True,
             extra_allowed_roots=(),
+        )
+    except SecurityValidationError as exc:
+        return PaginateMeterRowsOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            rows=(),
+            total_rows=0,
+            offset=request.offset,
+            limit=request.limit,
+            has_more=False,
+            error_message=str(exc),
+        )
+
+    try:
+        tokenizer = load_or_create_tokenizer(token_map_path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        tokenizer = PiiTokenizer()
+
+    try:
+        resolved = _resolve_paginated_meter_path(
+            request.file_path,
+            workspace_dir=workspace_dir,
+            extra_allowed_roots=extra_allowed_roots,
+            tokenizer=tokenizer,
         )
     except SecurityValidationError as exc:
         return PaginateMeterRowsOutput(
@@ -658,10 +779,6 @@ def paginate_meter_rows_impl(
             error_message="Expected a CSV/Excel file, got a directory.",
         )
 
-    try:
-        tokenizer = load_or_create_tokenizer(token_map_path)
-    except (OSError, ValueError, json.JSONDecodeError):
-        tokenizer = PiiTokenizer()
     before_count = sum(tokenizer.token_counts().values())
 
     try:
@@ -1154,8 +1271,8 @@ def delete_pre_audit_flag_impl(
         status=ToolStatus.OK,
         deleted_flag=target,
         total_flags=len(ordered_flags),
-        flags_json_path=str(flags_path),
-        checklist_md_path=str(checklist_path),
+        flags_json_path=FLAGS_JSON_REL,
+        checklist_md_path=CHECKLIST_MD_REL,
     )
 
 
@@ -1235,11 +1352,54 @@ def _resolve_workspace_rel(target: Path, workspace_dir: Path | None) -> str:
         return target.name
 
 
+def _resolve_persisted_baseline_model(
+    *,
+    baseline_model_id: str | None,
+    workspace_dir: Path,
+    artifact_dir: Path | None,
+) -> BaselineModelArtifact | None:
+    """Safely load a persisted ``BaselineModelArtifact`` from ``artifact_dir`` or workspace logs."""
+    if not baseline_model_id:
+        return None
+    try:
+        safe_id = validate_safe_identifier(baseline_model_id, field_name="baseline_model_id")
+    except SecurityValidationError:
+        return None
+
+    candidates: list[Path] = []
+    if artifact_dir is not None:
+        base_art = artifact_dir.resolve(strict=False)
+        art_target = (base_art / f"{safe_id}.json").resolve(strict=False)
+        if art_target.is_relative_to(base_art):
+            candidates.append(art_target)
+    try:
+        ws_target = resolve_workspace_path(
+            f"{LOGS_DIR_REL}/baseline_models/{safe_id}.json",
+            workspace_dir=workspace_dir,
+            allow_missing=True,
+            extra_allowed_roots=(),
+        )
+        candidates.append(ws_target)
+    except SecurityValidationError:
+        pass
+
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                return BaselineModelArtifact.model_validate_json(
+                    candidate.read_text(encoding="utf-8")
+                )
+            except (OSError, ValidationError, ValueError):
+                continue
+    return None
+
+
 def export_review_artifact_impl(
     request: ExportReviewArtifactInput,
     *,
     workspace_dir: Path | None,
     extra_allowed_roots: tuple[Path, ...] = (),
+    artifact_dir: Path | None = None,
 ) -> ExportReviewArtifactOutput:
     """Write a verified PDF/XLSX/CSV/ZIP artifact strictly to ``workspace_dir/exports/``.
 
@@ -1346,36 +1506,50 @@ def export_review_artifact_impl(
             weather_payloads["post_weather_series.json"] = (
                 request.post_weather_series.model_dump_json().encode("utf-8")
             )
+        resolved_gof = (
+            request.goodness_of_fit
+            or (
+                request.audit_comparison.goodness_of_fit
+                if request.audit_comparison is not None
+                else (
+                    request.report_payload.goodness_of_fit
+                    if request.report_payload is not None
+                    else None
+                )
+            )
+        )
+        resolved_savings = (
+            request.savings
+            or (
+                request.audit_comparison.savings
+                if request.audit_comparison is not None
+                else (
+                    request.report_payload.savings
+                    if request.report_payload is not None
+                    else None
+                )
+            )
+        )
+        resolved_baseline = request.baseline_model
+        if resolved_baseline is None:
+            model_id = (
+                resolved_gof.baseline_model_id
+                if resolved_gof is not None
+                else (resolved_savings.baseline_model_id if resolved_savings is not None else None)
+            )
+            resolved_baseline = _resolve_persisted_baseline_model(
+                baseline_model_id=model_id,
+                workspace_dir=workspace_dir,
+                artifact_dir=artifact_dir,
+            )
         try:
             bundle_res = export_bundle_fn(
                 output_dir=exports_dir,
                 bundle_id=f"{safe_site}_{safe_id}",
                 site_id=safe_site,
-                baseline_artifact=request.baseline_model,
-                goodness_of_fit=(
-                    request.goodness_of_fit
-                    or (
-                        request.audit_comparison.goodness_of_fit
-                        if request.audit_comparison is not None
-                        else (
-                            request.report_payload.goodness_of_fit
-                            if request.report_payload is not None
-                            else None
-                        )
-                    )
-                ),
-                savings=(
-                    request.savings
-                    or (
-                        request.audit_comparison.savings
-                        if request.audit_comparison is not None
-                        else (
-                            request.report_payload.savings
-                            if request.report_payload is not None
-                            else None
-                        )
-                    )
-                ),
+                baseline_artifact=resolved_baseline,
+                goodness_of_fit=resolved_gof,
+                savings=resolved_savings,
                 meter_profile=profile,
                 post_meter_profile=(
                     request.post_meter_profile

@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 22 V2.8.1 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 23 V2.8.2 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 from datetime import date
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
 from contracts import (
@@ -83,6 +85,7 @@ from contracts import (
     ProgramProfileId,
     RecordStaticFactorChecklistInput,
     RecordStaticFactorChecklistOutput,
+    ReviewBoardPayload,
     SavePreAuditFlagInput,
     SavePreAuditFlagOutput,
     SavingsResult,
@@ -104,8 +107,11 @@ from modules.ingestion.pii_scrubber import PiiTokenizer, load_or_create_tokenize
 from modules.mcp_app import (
     HARD_SEP1865_LIMIT_BYTES,
     MAX_INITIAL_PAYLOAD_BYTES,
+    build_review_board_payload,
+    format_review_board_text_summary,
     sanitize_audit_comparison_for_view,
     sanitize_exploratory_trend_for_view,
+    serialize_review_board_payload,
 )
 from modules.mcp_server.app_tools import (
     PII_TOKEN_MAP_REL,
@@ -648,7 +654,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 22 V2.8.1 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 23 V2.8.2 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -1002,7 +1008,7 @@ def create_mcp_server(
         )
         return output.model_copy(update={"jurisdiction_hint": hint})
 
-    @server.tool(meta=tool_resource_meta)
+    @server.tool()
     def calculate_savings(
         baseline_model_id: str,
         post_meter_series: MeterSeries,
@@ -1136,7 +1142,7 @@ def create_mcp_server(
             )
         return mv_detect_nre(request)
 
-    @server.tool(meta=tool_resource_meta)
+    @server.tool()
     def build_exploratory_trend(
         payload_id: str,
         site_id: str,
@@ -1164,7 +1170,7 @@ def create_mcp_server(
         )
         return _enforce_view_payload_budget_exploratory(payload)
 
-    @server.tool(meta=tool_resource_meta)
+    @server.tool()
     def compare_retrofit_periods(
         pre_profile_input: ProfileMeterFileInput | None = None,
         post_profile_input: ProfileMeterFileInput | None = None,
@@ -1659,6 +1665,20 @@ def create_mcp_server(
             )
             if safe_model_path is not None:
                 save_baseline_artifact(model_artifact, safe_model_path)
+        elif cfg.workspace_dir is not None and not effective_remote:
+            try:
+                safe_id = validate_safe_identifier(
+                    model_artifact.baseline_model_id, field_name="baseline_model_id"
+                )
+                ws_model_path = resolve_workspace_path(
+                    f"logs/baseline_models/{safe_id}.json",
+                    workspace_dir=cfg.workspace_dir,
+                    allow_missing=True,
+                    extra_allowed_roots=(),
+                )
+                save_baseline_artifact(model_artifact, ws_model_path)
+            except (OSError, SecurityValidationError):
+                pass
 
         return _enforce_compare_output_budget(
             CompareRetrofitPeriodsOutput(
@@ -2098,6 +2118,135 @@ def create_mcp_server(
             verification=cast(AuditBundleVerificationResult, result),
         )
 
+    @server.tool(meta=tool_resource_meta)
+    def open_review_board(
+        comparison_output: CompareRetrofitPeriodsOutput | None = None,
+        audit_comparison: AuditComparisonPayload | None = None,
+        executive_report: ExecutiveReportPayload | None = None,
+        exploratory_trend: ExploratoryTrendPayload | None = None,
+        nre_result: NreDetectionResult | None = None,
+        site_id: str | None = None,
+        locale: LocaleCode = "en",
+        include_persisted_flags: bool = True,
+    ) -> CallToolResult:
+        """Build and return a strictly < 98 KB SEP-1865 ReviewBoardPayload for the UI."""
+        tokenizer, _token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
+
+        def _error_result(message: str) -> CallToolResult:
+            safe_msg = _scrub_error_text(
+                message,
+                tokenizer=tokenizer,
+                workspace_dir=cfg.workspace_dir,
+            )
+            return CallToolResult(
+                isError=True,
+                content=[TextContent(type="text", text=safe_msg)],
+            )
+
+        resolved_cmp = audit_comparison
+        resolved_exec = executive_report
+        resolved_exp = exploratory_trend
+
+        if comparison_output is not None:
+            if any(x is not None for x in (resolved_cmp, resolved_exec, resolved_exp)):
+                return _error_result(
+                    "Provide either comparison_output OR direct audit_comparison / "
+                    "executive_report / exploratory_trend inputs, not both."
+                )
+            if comparison_output.audit_comparison is not None:
+                resolved_cmp = comparison_output.audit_comparison
+            elif comparison_output.exploratory_trend is not None:
+                resolved_exp = comparison_output.exploratory_trend
+            else:
+                detail = (
+                    comparison_output.error_message
+                    or f"comparison_output has status '{comparison_output.status}' "
+                    "without an audit_comparison or exploratory_trend payload."
+                )
+                return _error_result(f"Cannot open review board: {detail}")
+
+        if resolved_exp is not None and (resolved_cmp is not None or resolved_exec is not None):
+            return _error_result(
+                "Cannot mix exploratory_trend with audit_comparison or executive_report."
+            )
+        if resolved_exp is None and resolved_cmp is None and resolved_exec is None:
+            return _error_result(
+                "open_review_board requires one of comparison_output, audit_comparison, "
+                "executive_report, or exploratory_trend."
+            )
+
+        resolved_site_id = (
+            site_id
+            or (resolved_cmp.site_id if resolved_cmp is not None else None)
+            or (resolved_exec.site_id if resolved_exec is not None else None)
+            or (resolved_exp.site_id if resolved_exp is not None else None)
+        )
+
+        persisted_flags: tuple[PreAuditFlag, ...] = ()
+        if include_persisted_flags and not effective_remote and cfg.workspace_dir is not None:
+            flags_out = list_pre_audit_flags_impl(
+                site_id=resolved_site_id,
+                workspace_dir=cfg.workspace_dir,
+            )
+            if flags_out.status == ToolStatus.OK:
+                persisted_flags = flags_out.flags
+
+        budget_bytes = MAX_INITIAL_PAYLOAD_BYTES - 2_048
+        try:
+            payload = build_review_board_payload(
+                site_id=resolved_site_id,
+                locale=locale,
+                executive_report=resolved_exec,
+                audit_comparison=resolved_cmp,
+                exploratory_trend=resolved_exp,
+                nre_result=nre_result,
+                flags=persisted_flags,
+                max_payload_bytes=budget_bytes,
+            )
+        except (ValidationError, ValueError) as exc:
+            return _error_result(f"Failed to build ReviewBoardPayload: {exc}")
+
+        compact_json = serialize_review_board_payload(payload)
+        structured = json.loads(compact_json)
+        summary_text = format_review_board_text_summary(payload)
+        result = CallToolResult(
+            isError=False,
+            content=[TextContent(type="text", text=summary_text)],
+            structuredContent=structured,
+        )
+        wire_bytes = len(result.model_dump_json(by_alias=True, exclude_none=True).encode("utf-8"))
+        if wire_bytes >= MAX_INITIAL_PAYLOAD_BYTES:
+            tighter_budget = max(
+                16_384,
+                budget_bytes - (wire_bytes - MAX_INITIAL_PAYLOAD_BYTES) - 1_024,
+            )
+            try:
+                payload = build_review_board_payload(
+                    site_id=resolved_site_id,
+                    locale=locale,
+                    executive_report=resolved_exec,
+                    audit_comparison=resolved_cmp,
+                    exploratory_trend=resolved_exp,
+                    nre_result=nre_result,
+                    flags=persisted_flags,
+                    max_payload_bytes=tighter_budget,
+                )
+            except (ValidationError, ValueError) as exc:
+                return _error_result(f"ReviewBoardPayload exceeds strict view budget: {exc}")
+            compact_json = serialize_review_board_payload(payload)
+            structured = json.loads(compact_json)
+            summary_text = format_review_board_text_summary(payload)
+            result = CallToolResult(
+                isError=False,
+                content=[TextContent(type="text", text=summary_text)],
+                structuredContent=structured,
+            )
+        return result
+
+    open_rb_tool = server._tool_manager.get_tool("open_review_board")
+    if open_rb_tool is not None:
+        open_rb_tool.output_schema = ReviewBoardPayload.model_json_schema()
+
     @server.tool(meta=app_only_tool_meta)
     def paginate_meter_rows(
         file_path: str,
@@ -2312,6 +2461,7 @@ def create_mcp_server(
             request,
             workspace_dir=cfg.workspace_dir,
             extra_allowed_roots=cfg.extra_allowed_read_dirs,
+            artifact_dir=artifact_dir,
         )
 
     return server

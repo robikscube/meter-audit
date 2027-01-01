@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "meter-audit",
   "display_name": "meter-audit (Automated M&V 2.0)",
-  "version": "2.8.1",
+  "version": "2.8.2",
   "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server with SEP-1865 interactive review board, Bluebeam-style pre-audit markup, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
   "author": {
     "name": "robikscube",
@@ -110,6 +110,10 @@
     {
       "name": "verify_audit_bundle",
       "description": "Verify an audit evidence bundle offline via SHA-256 digests and number-grounding checks."
+    },
+    {
+      "name": "open_review_board",
+      "description": "Build and return a strictly < 98 KB SEP-1865 ReviewBoardPayload (audit_ready or fail-closed exploratory) linked to ui://meter-audit/review-board, with preloaded workspace pre-audit flags."
     },
     {
       "name": "paginate_meter_rows",

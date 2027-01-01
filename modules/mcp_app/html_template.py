@@ -17,8 +17,9 @@ _CSS_STRING_OR_COMMENT_RE = re.compile(
 _CSS_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
 _CSS_WHITESPACE_RE = re.compile(r"\s+")
 _CSS_COLON_SPACE_RE = re.compile(r":\s+")
-_CSS_PUNCT_SPACE_RE = re.compile(r"\s*([{};,])\s*")
+_CSS_PUNCT_SPACE_RE = re.compile(r"\s*([{};,>~])\s*")
 _CSS_TRAILING_SEMI_RE = re.compile(r";}")
+_CSS_ZERO_PX_RE = re.compile(r"(?<=[:\s,(])0px\b")
 _JS_WHITESPACE_RE = re.compile(r"\s+")
 _JS_PUNCT_SPACE_RE = re.compile(r"\s*([{}()\[\];,:?=+\-*/%<>!&|^~])\s*")
 _JS_GUARDED_PLUS_RE = re.compile(r"(\+)\s+(\+)")
@@ -1058,11 +1059,13 @@ _BOARD_JS = r"""
       allStatuses: "All statuses",
       prev: "Previous",
       next: "Next",
+      loadRows: "Load Raw Rows",
       flagRow: "Flag",
       noFlags: "No pre-audit flags saved yet.",
       noRows: "No rows match the active filter.",
-      noData: "Waiting for structured review payload from host...",
+      noData: "Waiting for structured review payload from host (call open_review_board)...",
       download: "Save to /exports/",
+      saving: "Saving...",
       savedToExports: "Saved to ",
       aggBadgePrefix: "Aggregated: ",
       aggDrilldownNote: " (hourly drill-down in Tab 2)",
@@ -1141,11 +1144,13 @@ _BOARD_JS = r"""
       allStatuses: "Tous les statuts",
       prev: "Précédent",
       next: "Suivant",
+      loadRows: "Charger intervalles",
       flagRow: "Marquer",
       noFlags: "Aucun marqueur pré-audit enregistré.",
       noRows: "Aucune ligne ne correspond au filtre.",
-      noData: "En attente des données structurées de l'hôte...",
+      noData: "En attente des données structurées de l'hôte (appelez open_review_board)...",
       download: "Enregistrer dans /exports/",
+      saving: "Enregistrement...",
       savedToExports: "Enregistré dans ",
       aggBadgePrefix: "Agrégé : ",
       aggDrilldownNote: " (détail horaire dans l'onglet 2)",
@@ -1198,7 +1203,7 @@ _BOARD_JS = r"""
     }
   };
 
-  var svgNsNode = document.getElementById("ma-svg-ns");
+  var svgNsNode = byId("ma-svg-ns");
   var SVG_NS = svgNsNode ? svgNsNode.namespaceURI : null;
 
   var HOST_THEME_PRESETS = {
@@ -1271,12 +1276,12 @@ _BOARD_JS = r"""
     railHeightPx: null,
     errorMessage: null,
     selection: null,
-    dragStartIdx: null,
-    dragCurrentIdx: null,
-    previewStartIdx: null,
-    previewEndIdx: null,
-    selectedStartIdx: null,
-    selectedEndIdx: null,
+    dragStart: null,
+    dragCur: null,
+    prevStart: null,
+    prevEnd: null,
+    selStart: null,
+    selEnd: null,
     tableRows: [],
     totalRowCount: 0,
     tableOffset: 0,
@@ -1291,6 +1296,8 @@ _BOARD_JS = r"""
     editingFlagId: null,
     lastSavedSummary: null,
     exportStatusById: {},
+    exportBusyById: {},
+    hostCapabilities: {},
     nextFlagSeq: 1,
     nextId: 1,
     pending: {},
@@ -1300,6 +1307,8 @@ _BOARD_JS = r"""
     explicitHostTheme: false
   };
 
+  function byId(id) { return document.getElementById(id); }
+
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
     if (attrs) {
@@ -1308,7 +1317,7 @@ _BOARD_JS = r"""
         if (v === null || v === undefined || v === false) return;
         if (k === "text") {
           node.textContent = String(v);
-        } else if (k === "className") {
+        } else if (k === "className" || k === "c") {
           node.className = String(v);
         } else if (k.indexOf("on") === 0 && typeof v === "function") {
           node.addEventListener(k.slice(2).toLowerCase(), v);
@@ -1348,7 +1357,7 @@ _BOARD_JS = r"""
   }
 
   function announce(msg) {
-    var live = document.getElementById("ma-live-region");
+    var live = byId("ma-live-region");
     if (live) live.textContent = msg;
   }
 
@@ -1506,7 +1515,11 @@ _BOARD_JS = r"""
     sendJsonRpcRequest("ui/message", {
       role: "user",
       content: [{ type: "text", text: promptText }]
-    }).then(function () {
+    }).then(function (res) {
+      if (res && res.isError) {
+        setError(extractCallResultError(res, "Host rejected chat message."));
+        return;
+      }
       announce("Sent scoped question to AI chat.");
     }).catch(function (err) {
       setError(err.message);
@@ -1587,10 +1600,10 @@ _BOARD_JS = r"""
       state.railOpen = true;
       state.lastSavedSummary = "Saved #" + state.flags.length + " (" + saved.target_label + ")";
       state.selection = null;
-      state.selectedStartIdx = null;
-      state.selectedEndIdx = null;
-      state.previewStartIdx = null;
-      state.previewEndIdx = null;
+      state.selStart = null;
+      state.selEnd = null;
+      state.prevStart = null;
+      state.prevEnd = null;
       announce("Saved pre-audit flag #" + state.flags.length + ".");
       render();
     }).catch(function (err) {
@@ -1693,6 +1706,7 @@ _BOARD_JS = r"""
 
   function invokeDownloadArtifact(artifact) {
     if (!state.payload || state.payload.mode === "exploratory" || !artifact.ready) return;
+    if (state.exportBusyById[artifact.id]) return;
     var p = state.payload;
     var sav = getActiveSavings();
     var gof = getActiveGof();
@@ -1714,29 +1728,69 @@ _BOARD_JS = r"""
     if (p.audit_comparison && p.audit_comparison.reporting_profile) {
       args.post_meter_profile = p.audit_comparison.reporting_profile;
     }
+    state.exportBusyById[artifact.id] = true;
+    renderReportTab();
     sendJsonRpcRequest("tools/call", {
       name: "export_review_artifact",
       arguments: args
     }).then(function (res) {
+      state.exportBusyById[artifact.id] = false;
       var data = extractToolResult(res);
-      if (data && data.offlinePreview) return;
+      if (data && data.offlinePreview) {
+        renderReportTab();
+        return;
+      }
       if (data && data.status === "ok" && data.output_path) {
         var shaNote = data.sha256 ? " (SHA-256: " + String(data.sha256).slice(0, 12) + "...)" : "";
         state.exportStatusById[artifact.id] = t("savedToExports") + data.output_path + shaNote;
         announce(state.exportStatusById[artifact.id]);
-        renderReportTab();
-      } else if (data && data.error_message) {
-        setError(data.error_message);
+      } else {
+        setError((data && data.error_message) || "Export failed to return an output_path.");
       }
+      renderReportTab();
     }).catch(function (err) {
+      state.exportBusyById[artifact.id] = false;
       setError(err.message);
+      renderReportTab();
     });
+  }
+
+  function extractCallResultError(res, fallback) {
+    if (res && typeof res === "object") {
+      if (res.structuredContent && typeof res.structuredContent.error_message === "string") {
+        return res.structuredContent.error_message;
+      }
+      if (Array.isArray(res.content)) {
+        for (var i = 0; i < res.content.length; i++) {
+          var b = res.content[i];
+          if (b && b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+            return b.text.trim();
+          }
+        }
+      }
+      if (typeof res.error_message === "string" && res.error_message.trim()) {
+        return res.error_message.trim();
+      }
+    }
+    return fallback || "Tool returned an error. Check workspace diagnostics and retry.";
   }
 
   function extractToolResult(res) {
     if (!res || typeof res !== "object") return res;
+    if (res.isError) return { status: "error", error_message: extractCallResultError(res) };
     if (res.structuredContent) return res.structuredContent;
     if (res.offlinePreview) return res;
+    if (Array.isArray(res.content)) {
+      for (var i = 0; i < res.content.length; i++) {
+        var b = res.content[i];
+        if (b && b.type === "text" && typeof b.text === "string") {
+          var s = b.text.trim();
+          if (s && s.charAt(0) === "{") {
+            try { return JSON.parse(s); } catch (e) {}
+          }
+        }
+      }
+    }
     return res;
   }
 
@@ -1816,13 +1870,14 @@ _BOARD_JS = r"""
     state.focusedDate = null;
     state.lastSavedSummary = null;
     state.exportStatusById = {};
+    state.exportBusyById = {};
     state.selection = null;
-    state.dragStartIdx = null;
-    state.dragCurrentIdx = null;
-    state.previewStartIdx = null;
-    state.previewEndIdx = null;
-    state.selectedStartIdx = null;
-    state.selectedEndIdx = null;
+    state.dragStart = null;
+    state.dragCur = null;
+    state.prevStart = null;
+    state.prevEnd = null;
+    state.selStart = null;
+    state.selEnd = null;
     state.errorMessage = null;
     render();
   }
@@ -1911,8 +1966,8 @@ _BOARD_JS = r"""
   }
 
   function renderError() {
-    var box = document.getElementById("ma-error-box");
-    var msg = document.getElementById("ma-error-msg");
+    var box = byId("ma-error-box");
+    var msg = byId("ma-error-msg");
     if (!box || !msg) return;
     if (!state.errorMessage) {
       box.hidden = true;
@@ -1936,7 +1991,7 @@ _BOARD_JS = r"""
     container.className = "ma-banner ma-banner-fail";
     container.setAttribute("role", "alert");
     container.appendChild(el("span", { text: "▲ " + NOT_AUDIT_READY_BANNER }));
-    container.appendChild(el("span", { className: "ma-pill ma-pill-fail", text: "FAIL-CLOSED" }));
+    container.appendChild(el("span", { c: "ma-pill ma-pill-fail", text: "FAIL-CLOSED" }));
   }
 
   function buildIslandBar() {
@@ -1958,7 +2013,7 @@ _BOARD_JS = r"""
     var badgeClass = isExp
       ? "ma-pill ma-pill-fail"
       : (pass ? "ma-pill ma-pill-pass" : "ma-pill ma-pill-nre");
-    var left = el("div", { className: "ma-topbar-group" }, [
+    var left = el("div", { c: "ma-topbar-group" }, [
       el("span", { className: "ma-site-title", text: p.site_id }),
       el("span", {
         className: badgeClass,
@@ -1974,7 +2029,7 @@ _BOARD_JS = r"""
       var badgeLabel = t("aggBadgePrefix") + aggText +
         (p.full_resolution_available ? t("aggDrilldownNote") : "");
       left.appendChild(el("span", {
-        className: "ma-pill ma-tabular",
+        c: "ma-pill ma-tabular",
         "data-aggregation-level": aggLevel,
         text: badgeLabel
       }));
@@ -1982,14 +2037,14 @@ _BOARD_JS = r"""
     var series = p.series || [];
     if (series.length) {
       left.appendChild(el("span", {
-        className: "ma-muted ma-tabular",
+        c: "ma-muted ma-tabular",
         text: series[0].date + " → " + series[series.length - 1].date
       }));
     }
-    var right = el("div", { className: "ma-topbar-group" }, [
+    var right = el("div", { c: "ma-topbar-group" }, [
       el("button", {
         type: "button",
-        className: "ma-btn",
+        c: "ma-btn",
         text: state.locale === "en" ? "FR" : "EN",
         "aria-label": "Toggle EN/FR locale",
         onClick: function () {
@@ -1999,7 +2054,7 @@ _BOARD_JS = r"""
       }),
       el("button", {
         type: "button",
-        className: "ma-btn",
+        c: "ma-btn",
         text: t("flags") + " (" + state.flags.length + ")",
         "aria-expanded": String(state.railOpen),
         onClick: function () {
@@ -2080,7 +2135,7 @@ _BOARD_JS = r"""
   }
 
   function renderKpiStrip() {
-    var wrap = document.getElementById("ma-kpi-strip-wrap");
+    var wrap = byId("ma-kpi-strip-wrap");
     if (!wrap) return;
     clearNode(wrap);
     if (!state.payload) return;
@@ -2104,19 +2159,19 @@ _BOARD_JS = r"""
   }
 
   function renderFullscreenChrome() {
-    var banner = document.getElementById("ma-fs-banner");
+    var banner = byId("ma-fs-banner");
     renderBanner(banner);
 
-    var topbar = document.getElementById("ma-topbar");
+    var topbar = byId("ma-topbar");
     clearNode(topbar);
     var p = state.payload;
     if (!p) return;
 
     topbar.appendChild(buildIslandBar());
 
-    var tabChart = document.getElementById("tab-chart");
-    var tabTable = document.getElementById("tab-table");
-    var tabReport = document.getElementById("tab-report");
+    var tabChart = byId("tab-chart");
+    var tabTable = byId("tab-table");
+    var tabReport = byId("tab-report");
     if (tabChart) tabChart.textContent = t("tabChart");
     if (tabTable) tabTable.textContent = t("tabTable");
     if (tabReport) tabReport.textContent = t("tabReport");
@@ -2126,8 +2181,8 @@ _BOARD_JS = r"""
   function updateTabVisibility() {
     var ids = ["chart", "table", "report"];
     ids.forEach(function (id) {
-      var btn = document.getElementById("tab-" + id);
-      var panel = document.getElementById("panel-" + id);
+      var btn = byId("tab-" + id);
+      var panel = byId("panel-" + id);
       var active = state.activeTab === id;
       if (btn) {
         btn.setAttribute("aria-selected", active ? "true" : "false");
@@ -2157,10 +2212,10 @@ _BOARD_JS = r"""
         " (" + (hi - lo + 1) + " points).",
       suggested_category: Boolean(sPt.is_gap) || Boolean(ePt.is_gap) ? "gap" : "general"
     };
-    state.selectedStartIdx = lo;
-    state.selectedEndIdx = hi;
-    state.previewStartIdx = lo;
-    state.previewEndIdx = hi;
+    state.selStart = lo;
+    state.selEnd = hi;
+    state.prevStart = lo;
+    state.prevEnd = hi;
     state.selection = selection;
     syncMarkupContext(selection);
     renderChartTab();
@@ -2169,12 +2224,12 @@ _BOARD_JS = r"""
 
   function clearChartSelection() {
     state.selection = null;
-    state.selectedStartIdx = null;
-    state.selectedEndIdx = null;
-    state.previewStartIdx = null;
-    state.previewEndIdx = null;
-    state.dragStartIdx = null;
-    state.dragCurrentIdx = null;
+    state.selStart = null;
+    state.selEnd = null;
+    state.prevStart = null;
+    state.prevEnd = null;
+    state.dragStart = null;
+    state.dragCur = null;
     renderChartTab();
   }
 
@@ -2343,7 +2398,7 @@ _BOARD_JS = r"""
     var headRight = el("div", { className: "ma-chart-card-head-right" });
     if (series.length) {
       headRight.appendChild(el("span", {
-        className: "ma-muted ma-tabular",
+        c: "ma-muted ma-tabular",
         text: series[0].date + " → " + series[series.length - 1].date +
           " (" + series.length + " pts)"
       }));
@@ -2599,7 +2654,7 @@ _BOARD_JS = r"""
     controls.appendChild(legend);
     var headRight = el("div", { className: "ma-chart-card-head-right" }, [
       el("span", {
-        className: "ma-muted ma-tabular",
+        c: "ma-muted ma-tabular",
         text: pts.length + " pts"
       }),
       buildLensToggle()
@@ -2742,7 +2797,7 @@ _BOARD_JS = r"""
     stage.appendChild(readout);
     card.appendChild(stage);
     card.appendChild(el("div", {
-      className: "ma-muted",
+      c: "ma-muted",
       style: "margin-top:6px;font-size:11px;",
       text: t("scatterHint")
     }));
@@ -2750,7 +2805,7 @@ _BOARD_JS = r"""
   }
 
   function renderChartTab() {
-    var panel = document.getElementById("panel-chart");
+    var panel = byId("panel-chart");
     clearNode(panel);
     var p = state.payload;
     if (!p) return;
@@ -2874,11 +2929,11 @@ _BOARD_JS = r"""
           "pointer-events": "none",
           hidden: "hidden"
         });
-        if (state.selectedStartIdx !== null && state.selectedEndIdx !== null && series.length) {
-          var actLo = Math.max(0, Math.min(state.selectedStartIdx, state.selectedEndIdx));
+        if (state.selStart !== null && state.selEnd !== null && series.length) {
+          var actLo = Math.max(0, Math.min(state.selStart, state.selEnd));
           var actHi = Math.min(
             series.length - 1,
-            Math.max(state.selectedStartIdx, state.selectedEndIdx)
+            Math.max(state.selStart, state.selEnd)
           );
           var sx = Math.min(xOf(actLo), xOf(actHi));
           var ex = Math.max(xOf(actLo), xOf(actHi));
@@ -2969,10 +3024,10 @@ _BOARD_JS = r"""
     stage.addEventListener("pointerdown", function (ev) {
       if (!series.length || ev.button !== 0) return;
       var idx = idxFromEvent(ev);
-      state.dragStartIdx = idx;
-      state.dragCurrentIdx = idx;
-      state.previewStartIdx = idx;
-      state.previewEndIdx = idx;
+      state.dragStart = idx;
+      state.dragCur = idx;
+      state.prevStart = idx;
+      state.prevEnd = idx;
       if (typeof stage.setPointerCapture === "function") {
         try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
       }
@@ -2987,13 +3042,13 @@ _BOARD_JS = r"""
       hoverLine.setAttribute("x1", String(hx));
       hoverLine.setAttribute("x2", String(hx));
       hoverLine.removeAttribute("hidden");
-      if (state.dragStartIdx !== null) {
-        state.dragCurrentIdx = idx;
-        state.previewStartIdx = state.dragStartIdx;
-        state.previewEndIdx = idx;
-        updateRangePreviewVisuals(state.dragStartIdx, idx, false);
-        var dLo = Math.min(state.dragStartIdx, idx);
-        var dHi = Math.max(state.dragStartIdx, idx);
+      if (state.dragStart !== null) {
+        state.dragCur = idx;
+        state.prevStart = state.dragStart;
+        state.prevEnd = idx;
+        updateRangePreviewVisuals(state.dragStart, idx, false);
+        var dLo = Math.min(state.dragStart, idx);
+        var dHi = Math.max(state.dragStart, idx);
         readout.textContent = "Selecting: " + series[dLo].date + " → " + series[dHi].date +
           " (" + (dHi - dLo + 1) + " pts)";
         readout.hidden = false;
@@ -3012,23 +3067,23 @@ _BOARD_JS = r"""
     });
     stage.addEventListener("pointerleave", function () {
       hoverLine.setAttribute("hidden", "hidden");
-      if (state.dragStartIdx === null) readout.hidden = true;
+      if (state.dragStart === null) readout.hidden = true;
     });
     stage.addEventListener("pointerup", function (ev) {
-      if (state.dragStartIdx === null || !series.length) return;
+      if (state.dragStart === null || !series.length) return;
       var endIdx = idxFromEvent(ev);
-      var startIdx = state.dragStartIdx;
-      state.dragStartIdx = null;
-      state.dragCurrentIdx = null;
+      var startIdx = state.dragStart;
+      state.dragStart = null;
+      state.dragCur = null;
       readout.hidden = true;
       selectRangeIndices(startIdx, endIdx, "chart_range");
     });
     stage.addEventListener("pointercancel", function () {
-      state.dragStartIdx = null;
-      state.dragCurrentIdx = null;
+      state.dragStart = null;
+      state.dragCur = null;
       readout.hidden = true;
       hoverLine.setAttribute("hidden", "hidden");
-      updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
+      updateRangePreviewVisuals(state.selStart, state.selEnd, true);
     });
 
     // Keyboard-accessible Bluebeam range selector with faint range-bar highlight preview
@@ -3039,18 +3094,18 @@ _BOARD_JS = r"""
         startSel.appendChild(el("option", { value: String(idx), text: pt.date }));
         endSel.appendChild(el("option", { value: String(idx), text: pt.date }));
       });
-      var initLo = state.previewStartIdx !== null
-        ? state.previewStartIdx
-        : (state.selectedStartIdx !== null ? state.selectedStartIdx : 0);
-      var initHi = state.previewEndIdx !== null
-        ? state.previewEndIdx
-        : (state.selectedEndIdx !== null ? state.selectedEndIdx : series.length - 1);
+      var initLo = state.prevStart !== null
+        ? state.prevStart
+        : (state.selStart !== null ? state.selStart : 0);
+      var initHi = state.prevEnd !== null
+        ? state.prevEnd
+        : (state.selEnd !== null ? state.selEnd : series.length - 1);
       startSel.value = String(initLo);
       endSel.value = String(initHi);
 
       rangeTrackHighlight = el("div", {
         className: "ma-range-track-highlight",
-        "data-mode": state.selectedStartIdx !== null ? "active" : "preview"
+        "data-mode": state.selStart !== null ? "active" : "preview"
       });
       var rangeTrackChildren = [];
       var trackDenom = Math.max(1, series.length - 1);
@@ -3086,15 +3141,15 @@ _BOARD_JS = r"""
         if (typeof rangeTrack.setPointerCapture === "function") {
           try { rangeTrack.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
         }
-        state.previewStartIdx = trackDragStart;
-        state.previewEndIdx = trackDragStart;
+        state.prevStart = trackDragStart;
+        state.prevEnd = trackDragStart;
         updateRangePreviewVisuals(trackDragStart, trackDragStart, false);
       });
       rangeTrack.addEventListener("pointermove", function (ev) {
         if (trackDragStart === null) return;
         var cur = idxFromTrackEvent(ev);
-        state.previewStartIdx = Math.min(trackDragStart, cur);
-        state.previewEndIdx = Math.max(trackDragStart, cur);
+        state.prevStart = Math.min(trackDragStart, cur);
+        state.prevEnd = Math.max(trackDragStart, cur);
         updateRangePreviewVisuals(trackDragStart, cur, false);
       });
       rangeTrack.addEventListener("pointerup", function (ev) {
@@ -3106,17 +3161,17 @@ _BOARD_JS = r"""
       });
       rangeTrack.addEventListener("pointercancel", function () {
         trackDragStart = null;
-        updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
+        updateRangePreviewVisuals(state.selStart, state.selEnd, true);
       });
-      rangeMetaBadge = el("span", { className: "ma-muted ma-tabular" });
+      rangeMetaBadge = el("span", { c: "ma-muted ma-tabular" });
 
       var onDropdownPreviewChange = function () {
         var a = Number(startSel.value);
         var b = Number(endSel.value);
         var lo = Math.min(a, b);
         var hi = Math.max(a, b);
-        state.previewStartIdx = lo;
-        state.previewEndIdx = hi;
+        state.prevStart = lo;
+        state.prevEnd = hi;
         updateRangePreviewVisuals(lo, hi, false);
       };
       startSel.addEventListener("change", onDropdownPreviewChange);
@@ -3126,7 +3181,7 @@ _BOARD_JS = r"""
         rangeMetaBadge,
         el("button", {
           type: "button",
-          className: "ma-btn ma-btn-accent",
+          c: "ma-btn ma-btn-accent",
           text: t("selectRange"),
           onClick: function () {
             selectRangeIndices(Number(startSel.value), Number(endSel.value), "chart_range");
@@ -3136,7 +3191,7 @@ _BOARD_JS = r"""
       if (state.selection) {
         rangeActions.appendChild(el("button", {
           type: "button",
-          className: "ma-btn",
+          c: "ma-btn",
           text: t("cancel"),
           onClick: function () { clearChartSelection(); }
         }));
@@ -3155,10 +3210,10 @@ _BOARD_JS = r"""
         ])
       ]));
 
-      if (state.selectedStartIdx !== null && state.selectedEndIdx !== null) {
-        updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
-      } else if (state.previewStartIdx !== null && state.previewEndIdx !== null) {
-        updateRangePreviewVisuals(state.previewStartIdx, state.previewEndIdx, false);
+      if (state.selStart !== null && state.selEnd !== null) {
+        updateRangePreviewVisuals(state.selStart, state.selEnd, true);
+      } else if (state.prevStart !== null && state.prevEnd !== null) {
+        updateRangePreviewVisuals(state.prevStart, state.prevEnd, false);
       } else {
         updateRangePreviewVisuals(null, null, false);
       }
@@ -3171,16 +3226,16 @@ _BOARD_JS = r"""
     // NRE & slope-break summary badges
     var sb = p.executive_report && p.executive_report.slope_break_diagnostic;
     if (nrePoints.length || (sb && sb.detected)) {
-      var nreCard = el("div", { className: "ma-card", style: "margin-top:10px" }, [
+      var nreCard = el("div", { c: "ma-card", style: "margin-top:10px" }, [
         el("h3", { text: t("nreTitle") })
       ]);
       nrePoints.forEach(function (cp) {
         nreCard.appendChild(el("div", { className: "ma-export-row" }, [
-          el("span", { className: "ma-pill ma-pill-nre", text: "◆ " + cp.change_date }),
+          el("span", { c: "ma-pill ma-pill-nre", text: "◆ " + cp.change_date }),
           el("span", { text: cp.explanation }),
           el("button", {
             type: "button",
-            className: "ma-btn",
+            c: "ma-btn",
             text: t("flagRow"),
             onClick: function () {
               state.selection = {
@@ -3200,7 +3255,7 @@ _BOARD_JS = r"""
       });
       if (sb && sb.detected) {
         nreCard.appendChild(el("div", { className: "ma-export-row" }, [
-          el("span", { className: "ma-pill ma-pill-nre", text: "▲ < -15°C" }),
+          el("span", { c: "ma-pill ma-pill-nre", text: "▲ < -15°C" }),
           el("span", { text: sb.diagnostic_note })
         ]));
       }
@@ -3212,7 +3267,7 @@ _BOARD_JS = r"""
 
   function renderMarkupPopover(hostKey) {
     var hostId = hostKey === "table" ? "ma-table-popover" : "ma-chart-popover";
-    var host = document.getElementById(hostId);
+    var host = byId(hostId);
     if (!host) return;
     clearNode(host);
     var sel = state.selection;
@@ -3235,9 +3290,9 @@ _BOARD_JS = r"""
       placeholder: t("notePlaceholder"),
       "aria-label": t("notePlaceholder")
     });
-    host.appendChild(el("div", { className: "ma-topbar-group" }, [
-      el("span", { className: "ma-pill ma-pill-flag", text: "■ " + sel.target_label }),
-      el("span", { className: "ma-muted", text: sel.summary })
+    host.appendChild(el("div", { c: "ma-topbar-group" }, [
+      el("span", { c: "ma-pill ma-pill-flag", text: "■ " + sel.target_label }),
+      el("span", { c: "ma-muted", text: sel.summary })
     ]));
     var matchingFlags = [];
     state.flags.forEach(function (f, idx) {
@@ -3248,14 +3303,14 @@ _BOARD_JS = r"""
     if (matchingFlags.length) {
       var existingBox = el("div", { className: "ma-popover-existing" }, [
         el("span", {
-          className: "ma-muted",
+          c: "ma-muted",
           text: t("existingFlags") + " (" + matchingFlags.length + "):"
         })
       ]);
       matchingFlags.forEach(function (item) {
         existingBox.appendChild(el("div", { className: "ma-popover-existing-item" }, [
           el("strong", {
-            className: "ma-tabular",
+            c: "ma-tabular",
             text: "#" + item.num + " [" + item.flag.category + "] "
           }),
           item.flag.note
@@ -3263,27 +3318,27 @@ _BOARD_JS = r"""
       });
       host.appendChild(existingBox);
     }
-    host.appendChild(el("div", { className: "ma-topbar-group" }, [
+    host.appendChild(el("div", { c: "ma-topbar-group" }, [
       el("label", { text: t("category") + ":" }),
       catSelect
     ]));
     host.appendChild(noteInput);
-    host.appendChild(el("div", { className: "ma-topbar-group" }, [
+    host.appendChild(el("div", { c: "ma-topbar-group" }, [
       el("button", {
         type: "button",
-        className: "ma-btn ma-btn-accent",
+        c: "ma-btn ma-btn-accent",
         text: t("saveFlag"),
         onClick: function () { invokeSaveFlag(sel, catSelect.value, noteInput.value); }
       }),
       el("button", {
         type: "button",
-        className: "ma-btn ma-btn-primary",
+        c: "ma-btn ma-btn-primary",
         text: t("askAi"),
         onClick: function () { sendAskAiMessage(sel, noteInput.value); }
       }),
       el("button", {
         type: "button",
-        className: "ma-btn",
+        c: "ma-btn",
         text: t("clearSelection"),
         onClick: function () { clearChartSelection(); }
       })
@@ -3297,7 +3352,7 @@ _BOARD_JS = r"""
   }
 
   function renderTableTab() {
-    var panel = document.getElementById("panel-table");
+    var panel = byId("panel-table");
     clearNode(panel);
     var p = state.payload;
     if (!p) return;
@@ -3329,7 +3384,16 @@ _BOARD_JS = r"""
     });
     toolbar.appendChild(search);
     toolbar.appendChild(statusSel);
-    toolbar.appendChild(el("span", { className: "ma-muted", text: t("readonlyNote") }));
+    if (resolvePaginationSourcePath()) {
+      toolbar.appendChild(el("button", {
+        type: "button",
+        c: "ma-btn",
+        "data-action": "load-workspace-rows",
+        text: t("loadRows"),
+        onClick: function () { invokePaginateRows(0); }
+      }));
+    }
+    toolbar.appendChild(el("span", { c: "ma-muted", text: t("readonlyNote") }));
     panel.appendChild(toolbar);
 
     var pop = el("div", { id: "ma-table-popover", className: "ma-popover", hidden: true });
@@ -3345,8 +3409,8 @@ _BOARD_JS = r"""
   }
 
   function renderTableRowsOnly() {
-    var wrap = document.getElementById("ma-table-host");
-    var pager = document.getElementById("ma-table-pager");
+    var wrap = byId("ma-table-host");
+    var pager = byId("ma-table-pager");
     if (!wrap || !pager) return;
     clearNode(wrap);
     clearNode(pager);
@@ -3416,31 +3480,31 @@ _BOARD_JS = r"""
     var flagged = getFlaggedTargetIds();
     if (!rows.length) {
       tbody.appendChild(el("tr", {}, [
-        el("td", { colspan: "8", className: "ma-muted", text: t("noRows") })
+        el("td", { colspan: "8", c: "ma-muted", text: t("noRows") })
       ]));
     } else {
       rows.forEach(function (r) {
         var tr = el("tr", { className: flagged[r.row_id] ? "ma-row-flagged" : "" });
-        tr.appendChild(el("td", { className: "ma-tabular", text: r.period_start }));
+        tr.appendChild(el("td", { c: "ma-tabular", text: r.period_start }));
         tr.appendChild(el("td", { text: r.fuel_type }));
         tr.appendChild(el("td", {
-          className: "ma-tabular",
+          c: "ma-tabular",
           text: r.consumption_value !== null && r.consumption_value !== undefined
             ? fmtNum(r.consumption_value, 2) + " " + r.unit
             : "—"
         }));
-        tr.appendChild(el("td", { className: "ma-tabular", text: fmtNum(r.peak_kw, 1) }));
-        tr.appendChild(el("td", { className: "ma-tabular", text: fmtNum(r.avg_temperature_c, 1) }));
+        tr.appendChild(el("td", { c: "ma-tabular", text: fmtNum(r.peak_kw, 1) }));
+        tr.appendChild(el("td", { c: "ma-tabular", text: fmtNum(r.avg_temperature_c, 1) }));
         var rowStatus = r.status || "ok";
         var statusClass = rowStatus === "missing" || rowStatus === "dropout"
           ? "ma-pill ma-pill-gap"
           : (rowStatus === "outlier" ? "ma-pill ma-pill-nre" : "ma-pill");
         tr.appendChild(el("td", {}, [el("span", { className: statusClass, text: rowStatus })]));
-        tr.appendChild(el("td", { className: "ma-muted", text: r.source_note || "" }));
+        tr.appendChild(el("td", { c: "ma-muted", text: r.source_note || "" }));
         tr.appendChild(el("td", {}, [
           el("button", {
             type: "button",
-            className: "ma-btn",
+            c: "ma-btn",
             text: t("flagRow"),
             onClick: function () {
               var isoDate = /^\d{4}-\d{2}-\d{2}$/;
@@ -3472,14 +3536,14 @@ _BOARD_JS = r"""
 
     var endRow = Math.min(state.totalRowCount, state.tableOffset + state.tableRows.length);
     pager.appendChild(el("span", {
-      className: "ma-tabular",
+      c: "ma-tabular",
       text: (state.totalRowCount ? state.tableOffset + 1 : 0) + "–" + endRow +
         " / " + state.totalRowCount
     }));
-    pager.appendChild(el("div", { className: "ma-topbar-group" }, [
+    pager.appendChild(el("div", { c: "ma-topbar-group" }, [
       el("button", {
         type: "button",
-        className: "ma-btn",
+        c: "ma-btn",
         text: t("prev"),
         disabled: state.tableOffset <= 0,
         onClick: function () {
@@ -3488,7 +3552,7 @@ _BOARD_JS = r"""
       }),
       el("button", {
         type: "button",
-        className: "ma-btn",
+        c: "ma-btn",
         text: t("next"),
         disabled: !state.tableHasMore,
         onClick: function () { invokePaginateRows(state.tableOffset + state.tableLimit); }
@@ -3497,7 +3561,7 @@ _BOARD_JS = r"""
   }
 
   function renderReportTab() {
-    var panel = document.getElementById("panel-report");
+    var panel = byId("panel-report");
     clearNode(panel);
     var p = state.payload;
     if (!p) return;
@@ -3506,30 +3570,30 @@ _BOARD_JS = r"""
     if (isExp) {
       panel.appendChild(el("div", { className: "ma-banner ma-banner-fail", role: "alert" }, [
         el("span", { text: "▲ " + NOT_AUDIT_READY_BANNER }),
-        el("span", { className: "ma-muted", text: t("exportLocked") })
+        el("span", { c: "ma-muted", text: t("exportLocked") })
       ]));
     }
 
     var grid = el("div", { className: "ma-grid-2", style: "margin-top:10px" });
-    var summaryCard = el("div", { className: "ma-card" }, [el("h3", { text: t("summaryTitle") })]);
+    var summaryCard = el("div", { c: "ma-card" }, [el("h3", { text: t("summaryTitle") })]);
     if (isExp && p.exploratory_trend) {
       summaryCard.appendChild(el("p", { text: p.exploratory_trend.remediation_summary }));
       var miss = p.exploratory_trend.missing_month_bands || [];
       if (miss.length) {
-        summaryCard.appendChild(el("div", { className: "ma-topbar-group" }, miss.map(function (m) {
-          return el("span", { className: "ma-pill ma-pill-gap ma-tabular", text: m });
+        summaryCard.appendChild(el("div", { c: "ma-topbar-group" }, miss.map(function (m) {
+          return el("span", { c: "ma-pill ma-pill-gap ma-tabular", text: m });
         })));
       }
     } else if (p.executive_report) {
       summaryCard.appendChild(el("pre", {
-        className: "ma-muted",
+        c: "ma-muted",
         style: "white-space:pre-wrap;margin:0;font-family:var(--ma-font-sans);",
         text: (p.executive_report.markdown_report || "").slice(0, 1200)
       }));
     } else if (p.audit_comparison && p.audit_comparison.savings) {
       var s = p.audit_comparison.savings;
       summaryCard.appendChild(el("p", {
-        className: "ma-tabular",
+        c: "ma-tabular",
         text: "Avoided: " + fmtNum(s.avoided_kwh, 2) + " " + s.unit +
           " (" + fmtNum(s.savings_pct, 2) + "% ± " + fmtNum(s.uncertainty_pct, 2) + "%)."
       }));
@@ -3544,7 +3608,7 @@ _BOARD_JS = r"""
         var assumpText = t("assumptionsTitle") + ": " +
           (costItem && costItem.sub ? costItem.sub : "—") + " · " +
           (co2Item && co2Item.sub ? co2Item.sub : "—");
-        assumpBar.appendChild(el("span", { className: "ma-muted", text: assumpText }));
+        assumpBar.appendChild(el("span", { c: "ma-muted", text: assumpText }));
         summaryCard.appendChild(assumpBar);
       }
     }
@@ -3558,7 +3622,7 @@ _BOARD_JS = r"""
         reportVerdict.profile_name + " (" + reportVerdict.vintage + ")"
       )
       : t("checklistTitle");
-    var checkCard = el("div", { className: "ma-card" }, [el("h3", { text: checkHeading })]);
+    var checkCard = el("div", { c: "ma-card" }, [el("h3", { text: checkHeading })]);
     if (reportVerdict && Array.isArray(reportVerdict.gates) && reportVerdict.gates.length) {
       reportVerdict.gates.forEach(function (g) {
         var pillCls = g.status === "fail"
@@ -3568,7 +3632,7 @@ _BOARD_JS = r"""
         checkCard.appendChild(el("div", { className: "ma-export-row" }, [
           el("div", {}, [
             el("div", { text: g.label }),
-            el("div", { className: "ma-muted ma-tabular", text: g.detail })
+            el("div", { c: "ma-muted ma-tabular", text: g.detail })
           ]),
           el("span", { className: pillCls, text: statusTxt })
         ]));
@@ -3576,7 +3640,7 @@ _BOARD_JS = r"""
       if (Array.isArray(reportVerdict.routing_guidance) && reportVerdict.routing_guidance.length) {
         reportVerdict.routing_guidance.forEach(function (guide) {
           checkCard.appendChild(el("p", {
-            className: "ma-muted",
+            c: "ma-muted",
             style: "margin:6px 0 0 0;font-size:11px;",
             text: "• " + guide
           }));
@@ -3588,7 +3652,7 @@ _BOARD_JS = r"""
         : [];
       if (!items.length) {
         checkCard.appendChild(el("p", {
-          className: "ma-muted",
+          c: "ma-muted",
           text: isExp ? NOT_AUDIT_READY_BANNER : "ASHRAE Guideline 14 / IPMVP Option C verified."
         }));
       } else {
@@ -3613,7 +3677,7 @@ _BOARD_JS = r"""
       ? p.nre_result.filtered_nre_summary
       : null;
     if (!isExp && (mds || nreFilter)) {
-      var triageCard = el("div", { className: "ma-card", style: "margin-top:10px" }, [
+      var triageCard = el("div", { c: "ma-card", style: "margin-top:10px" }, [
         el("h3", { text: t("mdsTitle") })
       ]);
       if (mds) {
@@ -3628,13 +3692,13 @@ _BOARD_JS = r"""
           mdsBits.push("Daily upgrade MDS: " + fmtNum(mds.upgrade_to_daily_mds_pct, 2) + "%");
         }
         triageCard.appendChild(el("div", {
-          className: "ma-tabular",
+          c: "ma-tabular",
           style: "font-size:12px;",
           text: mdsBits.join(" · ")
         }));
         if (mds.hourly_autocorr_caveat) {
           triageCard.appendChild(el("p", {
-            className: "ma-muted",
+            c: "ma-muted",
             style: "margin:6px 0 0 0;font-size:11px;",
             text: mds.hourly_autocorr_caveat
           }));
@@ -3642,7 +3706,7 @@ _BOARD_JS = r"""
       }
       if (nreFilter) {
         triageCard.appendChild(el("div", {
-          className: "ma-muted ma-tabular",
+          c: "ma-muted ma-tabular",
           style: "margin-top:6px;font-size:11px;",
           text: t("lbnlRule1Prefix") + " " + nreFilter.raw_pelt_break_count + " → " +
             nreFilter.filtered_break_count + " (" + nreFilter.suppressed_break_count +
@@ -3652,29 +3716,30 @@ _BOARD_JS = r"""
       panel.appendChild(triageCard);
     }
 
-    var expCard = el("div", { className: "ma-card", style: "margin-top:10px" }, [
+    var expCard = el("div", { c: "ma-card", style: "margin-top:10px" }, [
       el("h3", { text: t("exportsTitle") })
     ]);
     var exportsList = Array.isArray(p.exports) ? p.exports : [];
     exportsList.forEach(function (art) {
-      var disabled = isExp || !art.ready;
+      var busy = Boolean(state.exportBusyById[art.id]);
+      var disabled = isExp || !art.ready || busy;
       var lbl = state.locale === "fr" ? art.label_fr : art.label;
       var savedMsg = state.exportStatusById[art.id];
       var infoChildren = [
         el("div", { text: lbl }),
-        el("div", { className: "ma-muted ma-tabular", text: art.path })
+        el("div", { c: "ma-muted ma-tabular", text: art.path })
       ];
       if (savedMsg) {
-        infoChildren.push(el("div", { className: "ma-pill ma-tabular", text: savedMsg }));
+        infoChildren.push(el("div", { c: "ma-pill ma-tabular", text: savedMsg }));
       }
       expCard.appendChild(el("div", { className: "ma-export-row" }, [
         el("div", {}, infoChildren),
         el("button", {
           type: "button",
-          className: "ma-btn",
+          c: "ma-btn",
           disabled: disabled,
           "aria-disabled": disabled ? "true" : "false",
-          text: disabled ? "LOCKED" : t("download"),
+          text: (isExp || !art.ready) ? "LOCKED" : (busy ? t("saving") : t("download")),
           onClick: function () { invokeDownloadArtifact(art); }
         })
       ]));
@@ -3683,8 +3748,8 @@ _BOARD_JS = r"""
   }
 
   function applyRailHeight(px) {
-    var rail = document.getElementById("ma-flags-rail");
-    var resizer = document.getElementById("ma-rail-resizer");
+    var rail = byId("ma-flags-rail");
+    var resizer = byId("ma-rail-resizer");
     var minH = 110;
     var maxH = 480;
     if (px === null || px === undefined) {
@@ -3708,8 +3773,8 @@ _BOARD_JS = r"""
   }
 
   function bindRailResizer() {
-    var resizer = document.getElementById("ma-rail-resizer");
-    var rail = document.getElementById("ma-flags-rail");
+    var resizer = byId("ma-rail-resizer");
+    var rail = byId("ma-flags-rail");
     if (!resizer || !rail) return;
     var dragging = false;
     var startY = 0;
@@ -3761,23 +3826,23 @@ _BOARD_JS = r"""
   }
 
   function renderFlagsRail() {
-    var rail = document.getElementById("ma-flags-rail");
-    var resizer = document.getElementById("ma-rail-resizer");
+    var rail = byId("ma-flags-rail");
+    var resizer = byId("ma-rail-resizer");
     if (!rail) return;
     rail.hidden = !state.railOpen;
     if (resizer) resizer.hidden = !state.railOpen;
     if (state.railOpen) applyRailHeight(state.railHeightPx);
     clearNode(rail);
-    rail.appendChild(el("div", { className: "ma-topbar-group" }, [
+    rail.appendChild(el("div", { c: "ma-topbar-group" }, [
       el("strong", { text: t("flags") + " (" + state.flags.length + ")" })
     ]));
     if (state.lastSavedSummary) {
       rail.appendChild(
-        el("div", { className: "ma-muted ma-tabular", text: state.lastSavedSummary })
+        el("div", { c: "ma-muted ma-tabular", text: state.lastSavedSummary })
       );
     }
     if (!state.flags.length) {
-      rail.appendChild(el("p", { className: "ma-muted", text: t("noFlags") }));
+      rail.appendChild(el("p", { c: "ma-muted", text: t("noFlags") }));
       return;
     }
     var grid = el("div", { className: "ma-flags-grid" });
@@ -3807,16 +3872,16 @@ _BOARD_JS = r"""
           className: "ma-flag-edit",
           onClick: function (ev) { ev.stopPropagation(); }
         }, [
-          el("div", { className: "ma-topbar-group" }, [
+          el("div", { c: "ma-topbar-group" }, [
             el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
-            el("span", { className: "ma-tabular", text: f.target_label })
+            el("span", { c: "ma-tabular", text: f.target_label })
           ]),
           editCatSelect,
           editNote,
           el("div", { className: "ma-flag-edit-actions" }, [
             el("button", {
               type: "button",
-              className: "ma-btn ma-btn-accent ma-btn-xs",
+              c: "ma-btn ma-btn-accent ma-btn-xs",
               text: t("saveEdit"),
               "data-action": "save-edit-flag",
               onClick: function (ev) {
@@ -3826,7 +3891,7 @@ _BOARD_JS = r"""
             }),
             el("button", {
               type: "button",
-              className: "ma-btn ma-btn-xs",
+              c: "ma-btn ma-btn-xs",
               text: t("cancel"),
               onClick: function (ev) {
                 ev.stopPropagation();
@@ -3838,21 +3903,21 @@ _BOARD_JS = r"""
         ]));
       } else {
         cardChildren.push(
-          el("div", { className: "ma-topbar-group ma-flag-card-head" }, [
+          el("div", { c: "ma-topbar-group ma-flag-card-head" }, [
             el("span", { className: "ma-flag-num", text: "#" + (idx + 1) }),
-            el("span", { className: "ma-pill ma-pill-flag", text: f.category }),
-            el("span", { className: "ma-tabular", text: f.target_label })
+            el("span", { c: "ma-pill ma-pill-flag", text: f.category }),
+            el("span", { c: "ma-tabular", text: f.target_label })
           ]),
           el("div", { text: f.note }),
           el("div", { className: "ma-flag-actions" }, [
             el("span", {
-              className: "ma-muted ma-tabular",
+              c: "ma-muted ma-tabular",
               text: f.source_file || "logs/pre_audit_flags.json"
             }),
-            el("div", { className: "ma-topbar-group" }, [
+            el("div", { c: "ma-topbar-group" }, [
               el("button", {
                 type: "button",
-                className: "ma-btn ma-btn-xs",
+                c: "ma-btn ma-btn-xs",
                 text: t("editFlag"),
                 "data-action": "edit-flag",
                 onClick: function (ev) {
@@ -3891,16 +3956,16 @@ _BOARD_JS = r"""
   }
 
   function render() {
-    var shell = document.getElementById("ma-shell");
-    var skel = document.getElementById("ma-skeleton");
-    var fsView = document.getElementById("ma-fullscreen-view");
+    var shell = byId("ma-shell");
+    var skel = byId("ma-skeleton");
+    var fsView = byId("ma-fullscreen-view");
     shell.setAttribute("data-display-mode", state.displayMode);
     renderError();
 
     if (!state.payload) {
       skel.hidden = false;
       fsView.hidden = true;
-      var skelText = document.getElementById("ma-skeleton-text");
+      var skelText = byId("ma-skeleton-text");
       if (skelText) skelText.textContent = t("noData");
       return;
     }
@@ -3917,7 +3982,7 @@ _BOARD_JS = r"""
   function wireTabs() {
     var tabs = ["chart", "table", "report"];
     tabs.forEach(function (id, idx) {
-      var btn = document.getElementById("tab-" + id);
+      var btn = byId("tab-" + id);
       if (!btn) return;
       btn.addEventListener("click", function () {
         state.activeTab = id;
@@ -3931,7 +3996,7 @@ _BOARD_JS = r"""
         ev.preventDefault();
         state.activeTab = tabs[nextIdx];
         updateTabVisibility();
-        var nextBtn = document.getElementById("tab-" + state.activeTab);
+        var nextBtn = byId("tab-" + state.activeTab);
         if (nextBtn) nextBtn.focus();
       });
     });
@@ -3958,15 +4023,31 @@ _BOARD_JS = r"""
     } else if (msg.method === "ui/notifications/tool-result") {
       var params = msg.params || {};
       if (params.isError) {
-        setError("Tool returned an error. Check workspace diagnostics and retry.");
-      } else if (params.structuredContent) {
-        ingestPayload(params.structuredContent);
-        invokeListFlags();
+        setError(extractCallResultError(params));
+      } else {
+        var incoming = extractToolResult(params);
+        var validMode = incoming && typeof incoming === "object" &&
+          (incoming.mode === "audit_ready" || incoming.mode === "exploratory");
+        if (validMode) {
+          ingestPayload(incoming);
+          invokeListFlags();
+        } else if (incoming && typeof incoming === "object" && incoming.error_message) {
+          setError(incoming.error_message);
+        } else {
+          setError("Invalid ReviewBoardPayload mode received.");
+        }
+      }
+    } else if (msg.method === "ui/notifications/tool-cancelled") {
+      var reason = msg.params && msg.params.reason ? String(msg.params.reason) : "";
+      setError(reason ? "Tool execution cancelled: " + reason : "Tool execution was cancelled.");
+    } else if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
       }
     }
   });
 
-  var dismissBtn = document.getElementById("ma-error-dismiss");
+  var dismissBtn = byId("ma-error-dismiss");
   if (dismissBtn) {
     dismissBtn.addEventListener("click", function () { setError(null); });
   }
@@ -3993,7 +4074,7 @@ _BOARD_JS = r"""
   }
 
   bindRailResizer();
-  var payloadEl = document.getElementById("ma-initial-payload");
+  var payloadEl = byId("ma-initial-payload");
   if (payloadEl && payloadEl.textContent && payloadEl.textContent.trim() !== "null") {
     try {
       ingestPayload(JSON.parse(payloadEl.textContent));
@@ -4005,11 +4086,14 @@ _BOARD_JS = r"""
   }
 
   sendJsonRpcRequest("ui/initialize", {
-    protocolVersion: "2025-11-21",
-    appInfo: { name: "meter-audit-review-board", version: "2.8.0" },
-    appCapabilities: {}
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "meter-audit-review-board", version: "2.8.2" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }
   }).then(function (res) {
     sendJsonRpcNotification("ui/notifications/initialized", {});
+    if (res && res.hostCapabilities && typeof res.hostCapabilities === "object") {
+      state.hostCapabilities = res.hostCapabilities;
+    }
     if (res && (res.hostContext || res.hostInfo)) {
       applyHostContext(res.hostContext, res.hostInfo);
     }
@@ -4028,6 +4112,7 @@ def _compact_css(css: str) -> str:
         compacted = _CSS_WHITESPACE_RE.sub(" ", segment)
         compacted = _CSS_COLON_SPACE_RE.sub(":", compacted)
         compacted = _CSS_PUNCT_SPACE_RE.sub(r"\1", compacted)
+        compacted = _CSS_ZERO_PX_RE.sub("0", compacted)
         return _CSS_TRAILING_SEMI_RE.sub("}", compacted)
 
     no_comments = _CSS_STRING_OR_COMMENT_RE.sub(
@@ -4181,7 +4266,7 @@ def _compact_js(js: str) -> str:
     for idx, (line, unsafe_to_join) in enumerate(entries):
         chunks.append(line)
         if idx + 1 < len(entries):
-            if not unsafe_to_join and line[-1] in ",{([;":
+            if not unsafe_to_join and line[-1] in ",{([;?:&|=":
                 continue
             chunks.append("\n")
     return "".join(chunks)
@@ -4228,7 +4313,7 @@ def render_review_board_html(*, initial_payload: ReviewBoardPayload | None = Non
         '<div class="ma-skel-bar" style="width:45%"></div>\n'
         '<div class="ma-skel-bar" style="width:100%;height:38px"></div>\n'
         '<div id="ma-skeleton-text" class="ma-muted">'
-        "Waiting for structured review payload from host...</div>\n"
+        "Waiting for structured review payload from host (call open_review_board)...</div>\n"
         "</section>\n"
         '<section id="ma-fullscreen-view" hidden="hidden">\n'
         f'<div id="ma-fs-banner" data-fail-banner="{NOT_AUDIT_READY_BANNER}" '

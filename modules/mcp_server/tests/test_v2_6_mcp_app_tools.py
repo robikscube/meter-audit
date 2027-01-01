@@ -39,6 +39,9 @@ from modules.mcp_server.app_tools import (
 )
 
 LINKED_UI_TOOLS = {
+    "open_review_board",
+}
+NON_UI_DOMAIN_TOOLS = {
     "compare_retrofit_periods",
     "build_exploratory_trend",
     "calculate_savings",
@@ -174,7 +177,7 @@ def test_tool_meta_visibility_and_resource_uri(tmp_path: Path) -> None:
     async def _run() -> None:
         async with Client(server) as client:
             listed = await client.list_tools()
-            assert len(listed.tools) == 22
+            assert len(listed.tools) == 23
             by_name = {tool.name: tool for tool in listed.tools}
 
             for linked_name in LINKED_UI_TOOLS:
@@ -182,6 +185,13 @@ def test_tool_meta_visibility_and_resource_uri(tmp_path: Path) -> None:
                 assert tool.meta is not None, f"{linked_name} missing meta"
                 assert tool.meta["ui"]["resourceUri"] == MCP_APP_RESOURCE_URI
                 assert "visibility" not in tool.meta["ui"]
+
+            for domain_name in NON_UI_DOMAIN_TOOLS:
+                tool = by_name[domain_name]
+                ui_meta = (tool.meta or {}).get("ui") if isinstance(tool.meta, dict) else None
+                assert not (isinstance(ui_meta, dict) and "resourceUri" in ui_meta), (
+                    f"Non-payload domain tool {domain_name!r} must not carry meta.ui.resourceUri"
+                )
 
             for app_name in APP_ONLY_TOOLS:
                 tool = by_name[app_name]

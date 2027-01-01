@@ -76,9 +76,9 @@ def test_eval14_workspace_containment_and_mcpb(tmp_path: Path) -> None:
     assert int(metrics["containment_traversal_rejected"]) == 3
     assert metrics["containment_remote_rejected"] is True
     assert metrics["mcpb_manifest_version"] == "0.4"
-    assert metrics["mcpb_version"] == "2.8.1"
+    assert metrics["mcpb_version"] == "2.8.2"
     assert metrics["mcpb_server_type"] == "uv"
-    assert int(metrics["mcpb_tool_count"]) == 22
+    assert int(metrics["mcpb_tool_count"]) == 23
     assert metrics["mcpb_has_ocr_manifest"] is True
     assert int(metrics["mcpb_forbidden_entries"]) == 0
 
@@ -122,5 +122,5 @@ def test_eval14_end_to_end() -> None:
     assert int(res.metrics["ocr_outbound_socket_calls"]) == 0
     assert int(res.metrics["mcp_cache_ocr_calls"]) == 1
     assert int(res.metrics["forensic_rules_passed"]) == 8
-    assert int(res.metrics["mcpb_tool_count"]) == 22
+    assert int(res.metrics["mcpb_tool_count"]) == 23
     assert int(res.metrics["mcpb_forbidden_entries"]) == 0

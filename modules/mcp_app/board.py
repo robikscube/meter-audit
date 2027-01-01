@@ -1239,6 +1239,86 @@ def build_review_board_payload(
         )
 
 
+def format_review_board_text_summary(payload: ReviewBoardPayload) -> str:
+    """Render a concise deterministic, verbatim-grounded plain-text summary for non-Apps clients.
+
+    Every numeric value traces verbatim to ``payload`` with zero extra computation or
+    interpolation (Golden Rule).
+    """
+    if payload.mode == "exploratory":
+        exp = payload.exploratory_trend
+        lines: list[str] = [
+            f"meter-audit Review Board [{payload.site_id}] — {NOT_AUDIT_READY_BANNER}",
+            f"Mode: exploratory | Certified exports: LOCKED | Flags: {len(payload.flags)}",
+        ]
+        if exp is not None:
+            suff = exp.meter_profile.sufficiency
+            lines.append(
+                f"Observed days: {suff.observed_days} (required: {suff.min_required_days}) | "
+                f"Missing intervals: {suff.missing_interval_count} "
+                f"({suff.missing_interval_pct:.2f}%) | "
+                f"Missing months: {len(exp.missing_month_bands)} | "
+                f"Date gaps: {len(exp.date_gaps)} | "
+                f"Zero dropouts: {len(exp.zero_dropout_spans)}"
+            )
+            if exp.remediation_summary:
+                summary_snippet = exp.remediation_summary.strip()
+                if len(summary_snippet) > 220:
+                    summary_snippet = summary_snippet[:217].rstrip() + "..."
+                lines.append(f"Remediation: {summary_snippet}")
+        lines.append(
+            f"UI resource: {payload.resource_uri} (aggregation: {payload.aggregation_level})"
+        )
+        return "\n".join(lines)
+
+    savings = (
+        payload.audit_comparison.savings
+        if payload.audit_comparison is not None
+        else (payload.executive_report.savings if payload.executive_report is not None else None)
+    )
+    gof = (
+        payload.audit_comparison.goodness_of_fit
+        if payload.audit_comparison is not None
+        else (
+            payload.executive_report.goodness_of_fit
+            if payload.executive_report is not None
+            else None
+        )
+    )
+    lines = [
+        f"meter-audit Review Board [{payload.site_id}] — AUDIT-READY",
+        f"Mode: audit_ready | Locale: {payload.locale} | Flags: {len(payload.flags)}",
+    ]
+    if savings is not None:
+        sav_bits = [
+            f"Avoided: {savings.avoided_kwh:.2f} {savings.unit.value} ({savings.savings_pct:.2f}%)",
+            f"Actual: {savings.actual_kwh:.2f} {savings.unit.value}",
+            f"Counterfactual: {savings.counterfactual_kwh:.2f} {savings.unit.value}",
+        ]
+        if savings.cost_saved is not None:
+            sav_bits.append(f"Cost saved: {savings.cost_saved:.2f} {savings.currency}")
+        if savings.co2_saved_kg is not None:
+            sav_bits.append(f"CO2e saved: {savings.co2_saved_kg:.2f} kg")
+        lines.append(" | ".join(sav_bits))
+    if gof is not None:
+        g14_label = "PASS" if gof.passes_ashrae_g14 else "CHECK"
+        gof_line = (
+            f"ASHRAE G14: {g14_label} (CV(RMSE)={gof.cv_rmse:.2f}%, "
+            f"NMBE={gof.nmbe:.2f}%, R2={gof.r_squared:.4f})"
+        )
+        if gof.program_verdict is not None:
+            gof_line += (
+                f" | Profile: {gof.program_verdict.profile_id} "
+                f"({'PASS' if gof.program_verdict.passed else 'CHECK'})"
+            )
+        lines.append(gof_line)
+    lines.append(
+        f"Rows: {len(payload.initial_rows)}/{payload.total_row_count} | "
+        f"Aggregation: {payload.aggregation_level} | UI resource: {payload.resource_uri}"
+    )
+    return "\n".join(lines)
+
+
 __all__ = [
     "HARD_SEP1865_LIMIT_BYTES",
     "MAX_INITIAL_PAYLOAD_BYTES",
@@ -1249,6 +1329,7 @@ __all__ = [
     "aggregate_time_series_points",
     "bin_energy_vs_temp_points",
     "build_review_board_payload",
+    "format_review_board_text_summary",
     "sanitize_audit_comparison_for_view",
     "sanitize_executive_report_for_view",
     "sanitize_exploratory_trend_for_view",

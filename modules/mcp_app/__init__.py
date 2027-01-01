@@ -7,8 +7,10 @@ from modules.mcp_app.board import (
     aggregate_time_series_points,
     bin_energy_vs_temp_points,
     build_review_board_payload,
+    format_review_board_text_summary,
     sanitize_audit_comparison_for_view,
     sanitize_exploratory_trend_for_view,
+    serialize_review_board_payload,
     strip_meter_profile_for_view,
 )
 from modules.mcp_app.csp import (
@@ -38,10 +40,12 @@ __all__ = [
     "bin_energy_vs_temp_points",
     "build_review_board_payload",
     "escape_json_for_html_script",
+    "format_review_board_text_summary",
     "get_review_board_resource_meta",
     "render_review_board_html",
     "sanitize_audit_comparison_for_view",
     "sanitize_exploratory_trend_for_view",
+    "serialize_review_board_payload",
     "strip_meter_profile_for_view",
     "verify_html_csp_and_design_invariants",
 ]
