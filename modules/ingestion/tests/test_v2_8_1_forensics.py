@@ -303,11 +303,12 @@ def test_rule_g_meter_swap_ct_step_shift_and_solar_net_export(tmp_path: Path) ->
     assert "METER_SWAP_DETECTED" in codes
     assert "SUSPECTED_CT_MULTIPLIER_SHIFT" in codes
 
-    # Raw meter IDs scrubbed to opaque tokens
+    # Raw meter IDs projected to non-reversible per-run ordinal slots (zero reversible tokens)
     swap_warn = next(w for w in p_ct.forensic_warnings if w.code == "METER_SWAP_DETECTED")
     assert "111111" not in swap_warn.message
     assert "222222" not in swap_warn.message
-    assert "METER_" in swap_warn.message
+    assert "METER_" not in swap_warn.message
+    assert "meter_slot_1 -> meter_slot_2" in swap_warn.message
 
     # CT warning detects ~2x ratio AND NEVER auto-rescales original values!
     ct_warn = next(w for w in p_ct.forensic_warnings if w.code == "SUSPECTED_CT_MULTIPLIER_SHIFT")

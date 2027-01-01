@@ -624,7 +624,7 @@ def test_sep1865_host_simulator_audit_ready_full_live_wire(tmp_path: Path) -> No
                     """
                     document.getElementById("tab-table").click();
                     const search = document.querySelector("#panel-table input");
-                    search.value = "day_5";
+                    search.value = "2024-01-05";
                     search.dispatchEvent(new window.Event("input", { bubbles: true }));
                     document.querySelector("[data-action='load-workspace-rows']").click();
                     return true;
@@ -638,7 +638,10 @@ def test_sep1865_host_simulator_audit_ready_full_live_wire(tmp_path: Path) -> No
                 )
                 assert pag_out.status == ToolStatus.OK, pag_out.error_message
                 assert len(pag_out.rows) >= 1
-                assert "987654321" not in json.dumps(pag_call["result"])
+                pag_serialized = json.dumps(pag_call["result"])
+                assert "987654321" not in pag_serialized
+                assert "day_5" not in pag_serialized
+                assert not (workspace / "logs" / "pii_token_map.json").exists()
 
                 calls_before = len(sim.tool_calls)
                 await sim.eval_dom(

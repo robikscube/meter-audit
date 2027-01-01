@@ -366,9 +366,11 @@ def test_export_audit_bundle_delegation_and_fail_closed(
     assert captured["output_dir"] == (workspace / "exports" / "bundle-001").resolve(strict=False)
     assert captured["baseline_artifact"] == model
     assert captured["locale"] == "fr"
-    assert set(captured["raw_inputs"].keys()) == {"meter.csv", "1_meter.csv"}
-    assert captured["raw_inputs"]["meter.csv"] == raw_a.resolve()
-    assert captured["raw_inputs"]["1_meter.csv"] == raw_b.resolve()
+    raw_keys = list(captured["raw_inputs"].keys())
+    assert len(raw_keys) == 2
+    assert all(k.startswith("raw_src_") and k.endswith(".csv") for k in raw_keys)
+    assert "meter.csv" not in " ".join(raw_keys)
+    assert set(captured["raw_inputs"].values()) == {raw_a.resolve(), raw_b.resolve()}
     assert set(captured["weather_payloads"].keys()) == {
         "weather_series.json",
         "post_weather_series.json",

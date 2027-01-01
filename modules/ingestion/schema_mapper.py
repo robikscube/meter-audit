@@ -266,14 +266,12 @@ def extract_unit_from_header(header: str) -> str | None:
     return None
 
 
-def _scrub(text: str, tokenizer: PiiTokenizer | None) -> str:
-    return tokenizer.scrub_text(text) if tokenizer is not None else text
-
-
-def _scrub_list(items: Sequence[str], tokenizer: PiiTokenizer | None) -> list[str]:
-    if tokenizer is None:
-        return list(items)
-    return [tokenizer.scrub_text(item) for item in items]
+def _col_position_label(columns: Sequence[str], col: str) -> str:
+    try:
+        idx = list(columns).index(col)
+    except ValueError:
+        return "col_unknown"
+    return f"col_{idx}"
 
 
 def _resolve_hint(
@@ -283,6 +281,7 @@ def _resolve_hint(
     *,
     tokenizer: PiiTokenizer | None = None,
 ) -> str:
+    _ = tokenizer
     for col in columns:
         if col == hint_value:
             return col
@@ -291,8 +290,8 @@ def _resolve_hint(
         if _norm_header(col) == norm_hint:
             return col
     raise SchemaMappingError(
-        f"Hinted column '{_scrub(hint_value, tokenizer)}' for role '{role}' not found. "
-        f"Available columns: {_scrub_list(columns, tokenizer)}"
+        f"Hinted column for role '{role}' not found among {len(columns)} detected column(s) "
+        "(raw column headers suppressed for privacy)."
     )
 
 
@@ -337,17 +336,17 @@ def _pick_single_required(
     *,
     tokenizer: PiiTokenizer | None = None,
 ) -> str:
+    _ = tokenizer
     if not ranked:
         raise SchemaMappingError(
-            f"Could not identify a column for required role '{role}'. "
-            f"Available columns: {_scrub_list(columns, tokenizer)}. "
-            "Pass column_hints to disambiguate."
+            f"Could not identify a column for required role '{role}' among {len(columns)} "
+            "detected column(s) (raw headers suppressed). Pass column_hints to disambiguate."
         )
     if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
-        tied = [col for score, col in ranked if score == ranked[0][0]]
+        tied = [_col_position_label(columns, col) for score, col in ranked if score == ranked[0][0]]
         raise SchemaMappingError(
-            f"Ambiguous columns for required role '{role}': {_scrub_list(tied, tokenizer)}. "
-            f"Pass column_hints={{'{role}': '<column_name>'}} to disambiguate."
+            f"Ambiguous columns for required role '{role}' (positions {tied}; raw headers "
+            f"suppressed). Pass column_hints={{'{role}': '<column_name>'}} to disambiguate."
         )
     # Also flag close ties in the same score tier when multiple distinct usage/value cols exist.
     if (
@@ -363,9 +362,10 @@ def _pick_single_required(
         if len(unit_specific) == 1:
             return unit_specific[0]
         if len(tied_tier) > 1:
+            tied_pos = [_col_position_label(columns, col) for col in tied_tier]
             raise SchemaMappingError(
-                f"Ambiguous columns for required role '{role}': "
-                f"{_scrub_list(tied_tier, tokenizer)}. "
+                f"Ambiguous columns for required role '{role}' (positions {tied_pos}; "
+                "raw headers suppressed). "
                 f"Pass column_hints={{'{role}': '<column_name>'}} to disambiguate."
             )
     return ranked[0][1]
@@ -520,65 +520,73 @@ def map_columns(
     if audit is not None:
         ts_role = "period_start" if end_col is not None else "timestamp"
         ts_source_desc = "explicit hint" if start_hint is not None else "header match"
+        ts_pos = _col_position_label(columns, timestamp_col)
         audit.record(
             "column_mapping",
-            f"Mapped '{timestamp_col}' -> '{ts_role}' ({ts_source_desc}).",
-            source_field=timestamp_col,
+            f"Mapped '{ts_pos}' -> '{ts_role}' ({ts_source_desc}).",
+            source_field=ts_pos,
             target_field=ts_role,
         )
         if end_col is not None:
             end_source_desc = "explicit hint" if end_hint is not None else "header match"
+            end_pos = _col_position_label(columns, end_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{end_col}' -> 'period_end' ({end_source_desc}).",
-                source_field=end_col,
+                f"Mapped '{end_pos}' -> 'period_end' ({end_source_desc}).",
+                source_field=end_pos,
                 target_field="period_end",
             )
         val_source_desc = "explicit hint" if value_hint is not None else "header match"
+        val_pos = _col_position_label(columns, value_col)
         audit.record(
             "column_mapping",
-            f"Mapped '{value_col}' -> 'value' ({val_source_desc}).",
-            source_field=value_col,
+            f"Mapped '{val_pos}' -> 'value' ({val_source_desc}).",
+            source_field=val_pos,
             target_field="value",
         )
         if unit_col is not None:
             u_desc = "explicit hint" if unit_hint_col is not None else "header match"
+            u_pos = _col_position_label(columns, unit_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{unit_col}' -> 'unit' ({u_desc}).",
-                source_field=unit_col,
+                f"Mapped '{u_pos}' -> 'unit' ({u_desc}).",
+                source_field=u_pos,
                 target_field="unit",
             )
         if quality_col is not None:
             q_desc = "explicit hint" if quality_hint_col is not None else "header match"
+            q_pos = _col_position_label(columns, quality_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{quality_col}' -> 'quality_flag' ({q_desc}).",
-                source_field=quality_col,
+                f"Mapped '{q_pos}' -> 'quality_flag' ({q_desc}).",
+                source_field=q_pos,
                 target_field="quality_flag",
             )
         if meter_id_col is not None:
             m_desc = "explicit hint" if meter_hint_col is not None else "header match"
+            m_pos = _col_position_label(columns, meter_id_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{meter_id_col}' -> 'meter_id' ({m_desc}).",
-                source_field=meter_id_col,
-                target_field="meter_id",
+                f"Mapped '{m_pos}' -> 'meter_slot' ({m_desc}).",
+                source_field=m_pos,
+                target_field="meter_slot",
             )
         if peak_kw_col is not None:
             kw_desc = "explicit hint" if peak_kw_hint is not None else "header match"
+            kw_pos = _col_position_label(columns, peak_kw_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{peak_kw_col}' -> 'peak_kw' ({kw_desc}).",
-                source_field=peak_kw_col,
+                f"Mapped '{kw_pos}' -> 'peak_kw' ({kw_desc}).",
+                source_field=kw_pos,
                 target_field="peak_kw",
             )
         if peak_kva_col is not None:
             kva_desc = "explicit hint" if peak_kva_hint is not None else "header match"
+            kva_pos = _col_position_label(columns, peak_kva_col)
             audit.record(
                 "column_mapping",
-                f"Mapped '{peak_kva_col}' -> 'peak_kva' ({kva_desc}).",
-                source_field=peak_kva_col,
+                f"Mapped '{kva_pos}' -> 'peak_kva' ({kva_desc}).",
+                source_field=kva_pos,
                 target_field="peak_kva",
             )
 

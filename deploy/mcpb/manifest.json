@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "meter-audit",
   "display_name": "meter-audit (Automated M&V 2.0)",
-  "version": "2.8.2",
+  "version": "2.8.3",
   "description": "Local-first deterministic Automated M&V 2.0 (OpenDSM) MCP server with SEP-1865 interactive review board, Bluebeam-style pre-audit markup, grounded reporting, and SHA-256 audit evidence bundles. Zero cloud hosting, zero API keys required.",
   "author": {
     "name": "robikscube",

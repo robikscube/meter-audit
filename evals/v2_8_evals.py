@@ -18,13 +18,14 @@ Validates all 4 Gate 2.8 §7 acceptance criteria from ``docs/specs/v2_8_weather_
    - NASA POWER fallback sets ``source_tier="satellite_fallback"`` and emits an explicit
      ``compliance_warning`` under ground-mandated profiles (``ieso_epp_v1_2_2``,
      ``cpuc_nmec_v2_1``).
-3. **Zero PII Leakage**:
-   - Synthetic PII-laden utility bill/interval CSV packet (customer legal name, account
-     number, meter serial, civic address, email, phone, PII-bearing filename) run through
-     live ``modules/mcp_server/`` tools (``profile_meter_file``, ``paginate_meter_rows``,
-     ``build_exploratory_trend``) returns zero raw PII regex/entity matches across all
-     MCP tool JSON returns while ``logs/pii_token_map.json`` persists locally and
-     ``/raw/`` stays SHA-256 immutable.
+3. **Zero PII Leakage (v2.8.3 Strict Allowlist Projection)**:
+   - Synthetic PII-laden utility bill/interval CSV packet (customer legal name, sole-proprietor
+     name, account number, meter serial, civic address, email, phone, PII-bearing filename) run
+     through live ``modules/mcp_server/`` tools (``profile_meter_file``, ``paginate_meter_rows``,
+     ``ingest_raw_document``) returns zero raw PII regex/entity matches AND zero reversible PII
+     tokens (``CUST_NNN``/``ACCT_NNN``/``METER_NNN``/``ADDR_NNN``) across all MCP tool JSON
+     returns, never creates ``logs/pii_token_map.json``, sets ``token_map_rel_path=None``, and
+     keeps ``/raw/`` SHA-256 immutable.
 4. **SEP-1865 ``< 100 KB`` Payload Budget & ``/exports/`` Writes**:
    - 24-month hourly BDG2 dataset (real cached ``raw_hourly_Fox_office_Clayton.csv``
      when available, else reproducible 24-mo hourly BDG2-shaped fallback) run through
@@ -111,6 +112,10 @@ _PII_REGEX_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ),
     ("acct_num", re.compile(r"\b987654321\b")),
     ("meter_serial", re.compile(r"\bMTR-884421\b", re.IGNORECASE)),
+    (
+        "reversible_pii_token",
+        re.compile(r"(?<![A-Za-z0-9_])(?:CUST|ACCT|METER|ADDR|EMAIL|PHONE)_\d{3}(?![A-Za-z0-9_])"),
+    ),
 )
 
 
@@ -519,16 +524,18 @@ def evaluate_zero_pii_leakage(
     metrics["pii_token_map_rel_path"] = out["token_map_rel_path"]
 
     if all_leaks:
-        errors.append(f"Raw PII leaked in MCP tool responses: {all_leaks}")
-    if not token_map_path.is_file():
-        errors.append("Expected local logs/pii_token_map.json to persist under workspace_dir.")
-    if out["token_map_rel_path"] != "logs/pii_token_map.json":
+        errors.append(f"Raw PII or reversible tokens leaked in MCP tool responses: {all_leaks}")
+    if token_map_path.is_file():
+        errors.append(
+            "Retired logs/pii_token_map.json must NOT be created in v2.8.3 strict-allowlist mode."
+        )
+    if out["token_map_rel_path"] != "":
         rel = out["token_map_rel_path"]
         errors.append(
-            f"Expected token_map_rel_path='logs/pii_token_map.json', got {rel!r}."
+            f"Expected token_map_rel_path=None in v2.8.3 strict-allowlist mode, got {rel!r}."
         )
     if not raw_immutable:
-        errors.append("/raw/ SHA-256 hashes changed during PII-scrubbed MCP calls.")
+        errors.append("/raw/ SHA-256 hashes changed during strict-allowlist MCP calls.")
 
     return errors, metrics
 

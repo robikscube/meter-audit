@@ -284,12 +284,12 @@ def get_regional_hhv_kwh_per_m3(
 
 def normalize_unit_token(raw_unit: str, *, pii_tokenizer: PiiTokenizer | None = None) -> str:
     """Normalize a raw unit label to a canonical internal token or raise UnsupportedUnitError."""
-    safe_raw = pii_tokenizer.scrub_text(raw_unit) if pii_tokenizer is not None else raw_unit
+    _ = pii_tokenizer
     cleaned = raw_unit.strip().lower().replace("_", " ").replace("-", " ")
     cleaned = re.sub(r"\s+", " ", cleaned)
     if cleaned in _NON_ENERGY_UNITS:
         raise UnsupportedUnitError(
-            f"Unit '{safe_raw}' is a power/electrical demand unit, not an energy consumption unit."
+            f"Unit '{cleaned}' is a power/electrical demand unit, not an energy consumption unit."
         )
     canonical = _UNIT_ALIASES.get(cleaned)
     if canonical is None:
@@ -297,13 +297,13 @@ def normalize_unit_token(raw_unit: str, *, pii_tokenizer: PiiTokenizer | None = 
         compact = cleaned.replace(" ", "")
         if compact in _NON_ENERGY_UNITS:
             raise UnsupportedUnitError(
-                f"Unit '{safe_raw}' is a power/electrical demand unit, "
+                f"Unit '{compact}' is a power/electrical demand unit, "
                 "not an energy consumption unit."
             )
         canonical = _UNIT_ALIASES.get(compact)
     if canonical is None:
         raise UnsupportedUnitError(
-            f"Unsupported energy unit '{safe_raw}'. "
+            "Unsupported energy unit value (raw cell text suppressed). "
             f"Supported units: {sorted(set(_UNIT_ALIASES.values()))}"
         )
     return canonical
@@ -636,7 +636,7 @@ def parse_and_normalize_values(
             audit.record(
                 "missing_value_sanitization",
                 f"Mapped {missing_sentinels} blank/sentinel reading(s) to null (no imputation).",
-                source_field=value_header or "value",
+                source_field="value",
                 target_field="value",
                 affected_rows=missing_sentinels,
             )
@@ -644,7 +644,7 @@ def parse_and_normalize_values(
             audit.record(
                 "unparseable_value_flag",
                 f"Set {unparseable} unparseable reading(s) to null (no imputation).",
-                source_field=value_header or "value",
+                source_field="value",
                 target_field="value",
                 affected_rows=unparseable,
             )

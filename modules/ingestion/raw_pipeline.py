@@ -38,8 +38,17 @@ from contracts import (
     MeterProfile,
     MeterScope,
     MeterSeries,
+    PiiRedactionSummary,
     ToolStatus,
     WeatherSeries,
+)
+from modules.ingestion.allowlist import (
+    build_opaque_site_and_series_ids,
+    build_opaque_source_handle,
+    build_opaque_source_rel_path,
+    match_public_utility_signature,
+    sanitize_error_for_egress,
+    sanitize_explicit_identifier,
 )
 from modules.ingestion.audit import AuditTrailBuilder
 from modules.ingestion.exceptions import (
@@ -50,13 +59,8 @@ from modules.ingestion.exceptions import (
 )
 from modules.ingestion.ocr_engine import OcrPageEngine, compute_file_sha256
 from modules.ingestion.pdf_extractor import VlmPageExtractor
-from modules.ingestion.pii_scrubber import (
-    PiiTokenizer,
-    build_pii_redaction_summary,
-    load_or_create_tokenizer,
-    persist_pii_token_map,
-)
-from modules.ingestion.profiler import CoreProfileBundle, _profile_meter_file_core, _slugify
+from modules.ingestion.pii_scrubber import PiiTokenizer
+from modules.ingestion.profiler import CoreProfileBundle, _profile_meter_file_core
 from modules.ingestion.quality import assess_quality_and_sufficiency
 from modules.ingestion.timestamps import AlignedRow, DuplicateConflictPolicy
 
@@ -152,15 +156,15 @@ def _atomic_write_text(target_path: Path, text: str, *, mode: int | None = None)
 
 def _load_manifest_payload(
     manifest_path: Path,
-) -> tuple[list[IngestionManifestEntry], dict[str, str]]:
+) -> tuple[list[IngestionManifestEntry], dict[str, str], dict[str, str]]:
     if not manifest_path.is_file():
-        return [], {}
+        return [], {}, {}
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception:
-        return [], {}
+        return [], {}, {}
     if not isinstance(raw, Mapping):
-        return [], {}
+        return [], {}, {}
 
     entries: list[IngestionManifestEntry] = []
     for item in raw.get("entries", ()):
@@ -174,19 +178,28 @@ def _load_manifest_payload(
         for k, v in raw_fps.items():
             if isinstance(k, str) and isinstance(v, str):
                 fingerprints[k] = v
-    return entries, fingerprints
+
+    raw_sigs = raw.get("utility_signatures", {})
+    utility_sigs: dict[str, str] = {}
+    if isinstance(raw_sigs, Mapping):
+        for k, v in raw_sigs.items():
+            if isinstance(k, str) and isinstance(v, str) and match_public_utility_signature(v):
+                utility_sigs[k] = v
+    return entries, fingerprints, utility_sigs
 
 
 def _persist_manifest(
     manifest_path: Path,
     entries: Sequence[IngestionManifestEntry],
     fingerprints: Mapping[str, str],
+    utility_signatures: Mapping[str, str] = {},
 ) -> Path:
     payload = {
         "schema_version": SCHEMA_VERSION,
         "updated_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "entries": [entry.model_dump(mode="json") for entry in entries],
         "option_fingerprints": dict(fingerprints),
+        "utility_signatures": dict(utility_signatures),
     }
     serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     return _atomic_write_text(manifest_path, serialized, mode=0o600)
@@ -270,11 +283,10 @@ def _profile_from_cached_cleaned_csv(
     meter_scope: MeterScope,
     weather_series: WeatherSeries | None,
     min_required_days: int,
-    tokenizer: PiiTokenizer,
-    token_map_path: Path | None,
+    utility_signature: str | None = None,
 ) -> tuple[IngestionManifestEntry, MeterProfile]:
     """Reconstruct a validated MeterProfile from a SHA-256-verified `/cleaned/*.csv` without OCR."""
-    audit = AuditTrailBuilder(pii_tokenizer=tokenizer)
+    audit = AuditTrailBuilder()
     audit.record(
         "ingestion_cache_hit",
         (
@@ -331,15 +343,17 @@ def _profile_from_cached_cleaned_csv(
     detected_peak_kw = max(non_null_kw) if non_null_kw else None
     detected_peak_kva = max(non_null_kva) if non_null_kva else None
 
-    stem = _slugify(cached_entry.opaque_handle)
-    final_site_id = tokenizer.scrub_text(site_id) if site_id else f"site-{stem}"
-    final_series_id = tokenizer.scrub_text(series_id) if series_id else f"series-{stem}"
+    default_site_id, default_series_id = build_opaque_site_and_series_ids(
+        cached_entry.opaque_handle
+    )
+    final_site_id = sanitize_explicit_identifier(site_id, fallback=default_site_id)
+    final_series_id = sanitize_explicit_identifier(series_id, fallback=default_series_id)
 
-    token_map_persisted = token_map_path is not None and token_map_path.is_file()
-    pii_summary = build_pii_redaction_summary(
-        tokenizer,
+    pii_summary = PiiRedactionSummary(
         redaction_applied=True,
-        token_map_persisted=token_map_persisted,
+        total_redactions=0,
+        token_counts={},
+        token_map_rel_path=None,
     )
     audit_trail = audit.build()
     cache_hit_entry = cached_entry.model_copy(update={"cache_hit": True})
@@ -357,11 +371,18 @@ def _profile_from_cached_cleaned_csv(
         audit_trail=audit_trail,
     )
 
+    detected_cols = (
+        (*CLEANED_CSV_COLUMNS, f"{utility_signature}_kwh")
+        if utility_signature is not None
+        else CLEANED_CSV_COLUMNS
+    )
+    mapped_val_col = f"{utility_signature}_kwh" if utility_signature is not None else "value"
+
     profile = MeterProfile(
-        file_path=cached_entry.source.rel_path,
-        detected_columns=CLEANED_CSV_COLUMNS,
+        file_path=cached_entry.cleaned.rel_path,
+        detected_columns=detected_cols,
         mapped_timestamp_column="timestamp_start",
-        mapped_value_column="value",
+        mapped_value_column=mapped_val_col,
         peak_kw_column="peak_kw" if detected_peak_kw is not None else None,
         peak_kva_column="peak_kva" if detected_peak_kva is not None else None,
         detected_peak_kw=detected_peak_kw,
@@ -398,18 +419,6 @@ def _choose_unique_cleaned_path(cleaned_dir: Path, opaque_handle: str, ts_tag: s
         seq += 1
 
 
-def _build_safe_source_rel_path(
-    src_path: Path,
-    ws_root: Path,
-    tokenizer: PiiTokenizer,
-) -> str:
-    try:
-        rel = src_path.relative_to(ws_root).as_posix()
-        return tokenizer.scrub_path(rel, keep_safe_rel_dir=True)
-    except ValueError:
-        return tokenizer.scrub_path(src_path, keep_safe_rel_dir=False)
-
-
 def ingest_raw_document(
     file_path: str | Path,
     *,
@@ -434,6 +443,8 @@ def ingest_raw_document(
     token_map_path: Path | None = None,
 ) -> tuple[IngestionManifestEntry, MeterProfile]:
     """Ingest a raw utility file into immutable `/raw/` -> opaque `/cleaned/` with SHA-256 cache."""
+    # Legacy tokenizer/token_map_path args retired in v2.8.3 (strict allowlist projection).
+    _ = pii_tokenizer, token_map_path
     ws_root = Path(workspace_dir).resolve()
     raw_input = Path(file_path)
     if not raw_input.is_absolute() and (ws_root / raw_input).exists():
@@ -441,27 +452,16 @@ def ingest_raw_document(
     else:
         src_path = raw_input.resolve()
 
-    effective_token_map = (
-        token_map_path
-        if token_map_path is not None
-        else (ws_root / "logs" / "pii_token_map.json")
-    )
-    tokenizer = (
-        pii_tokenizer
-        if pii_tokenizer is not None
-        else load_or_create_tokenizer(effective_token_map)
-    )
-
     if not src_path.exists():
-        raise FileLoadError(f"Raw document not found: {tokenizer.scrub_path(src_path)}")
+        raise FileLoadError("Raw document not found: <source_file>")
     if not src_path.is_file():
-        raise FileLoadError(f"Raw document path is not a file: {tokenizer.scrub_path(src_path)}")
+        raise FileLoadError("Raw document path is not a file: <source_file>")
 
     # 1. Pre-ingestion immutable SHA-256 capture
     pre_sha256 = compute_file_sha256(src_path)
     size_bytes = src_path.stat().st_size
     manifest_path = ws_root / INGESTION_MANIFEST_REL_PATH
-    existing_entries, fingerprints = _load_manifest_payload(manifest_path)
+    existing_entries, fingerprints, utility_sigs = _load_manifest_payload(manifest_path)
 
     options_fp = _compute_options_fingerprint(
         column_hints=column_hints,
@@ -497,20 +497,31 @@ def ingest_raw_document(
                 raise FileLoadError(
                     "Immutable /raw/ integrity violation: source file SHA-256 changed during read."
                 )
+            opaque_src_rel = build_opaque_source_rel_path(
+                pre_sha256,
+                ext=src_path.suffix,
+                fuel_type=entry.cleaned.fuel_type,
+                subdir="raw",
+            )
+            sanitized_entry = (
+                entry.model_copy(
+                    update={"source": entry.source.model_copy(update={"rel_path": opaque_src_rel})}
+                )
+                if entry.source.rel_path != opaque_src_rel
+                else entry
+            )
             return _profile_from_cached_cleaned_csv(
                 cleaned_candidate,
-                entry,
+                sanitized_entry,
                 site_id=site_id,
                 series_id=series_id,
                 meter_scope=meter_scope,
                 weather_series=weather_series,
                 min_required_days=min_required_days,
-                tokenizer=tokenizer,
-                token_map_path=effective_token_map,
+                utility_signature=utility_sigs.get(entry.ingestion_id),
             )
 
-    # 3. Full raw-to-structured profiling + forensic pre-flight
-    safe_source_rel = _build_safe_source_rel_path(src_path, ws_root, tokenizer)
+    # 3. Full raw-to-structured profiling + forensic pre-flight (strict allowlist projection)
     bundle = _profile_meter_file_core(
         src_path,
         column_hints=column_hints,
@@ -528,9 +539,6 @@ def ingest_raw_document(
         duplicate_conflict_policy=duplicate_conflict_policy,
         vlm_extractor=vlm_extractor,
         ocr_engine=ocr_engine,
-        display_file_path=safe_source_rel,
-        pii_tokenizer=tokenizer,
-        token_map_path=effective_token_map,
     )
 
     # 4. Verify `/raw/` immutability post-read
@@ -543,9 +551,14 @@ def ingest_raw_document(
     series = bundle.profile.normalized_series
     assert series is not None
 
-    # 5. Write opaque timestamped CSV into workspace_dir/cleaned/
-    fuel_prefix = "gas" if series.fuel_type == FuelType.NATURAL_GAS else "elec"
-    opaque_handle = f"{fuel_prefix}_src_{pre_sha256[:8]}"
+    # 5. Write opaque timestamped CSV into workspace_dir/cleaned/ (zero raw filename characters)
+    opaque_handle = build_opaque_source_handle(pre_sha256, fuel_type=series.fuel_type)
+    opaque_source_rel = build_opaque_source_rel_path(
+        pre_sha256,
+        ext=src_path.suffix,
+        fuel_type=series.fuel_type,
+        subdir="raw",
+    )
     ingested_at = datetime.now(UTC).replace(microsecond=0)
     ts_tag = ingested_at.strftime("%Y%m%dT%H%M%SZ")
     cleaned_dir = ws_root / "cleaned"
@@ -556,7 +569,7 @@ def ingest_raw_document(
     cleaned_sha256 = compute_file_sha256(cleaned_path)
     cleaned_rel_path = cleaned_path.relative_to(ws_root).as_posix()
 
-    # 6. Build and atomically persist IngestionManifestEntry
+    # 6. Build and atomically persist IngestionManifestEntry (strictly opaque rel_paths)
     ingestion_id = f"ing_{ts_tag}_{pre_sha256[:8]}"
     if any(e.ingestion_id == ingestion_id for e in existing_entries):
         ingestion_id = f"{ingestion_id}_{len(existing_entries) + 1:02d}"
@@ -567,7 +580,7 @@ def ingest_raw_document(
         opaque_handle=opaque_handle,
         cache_hit=False,
         source=IngestionSourceProvenance(
-            rel_path=safe_source_rel,
+            rel_path=opaque_source_rel,
             sha256=pre_sha256,
             size_bytes=size_bytes,
             format=_detect_source_format(src_path),
@@ -590,13 +603,24 @@ def ingest_raw_document(
     updated_entries = [*existing_entries, entry]
     updated_fps = dict(fingerprints)
     updated_fps[entry.ingestion_id] = options_fp
-    _persist_manifest(manifest_path, updated_entries, updated_fps)
-
-    # Persist token map if any new tokens were generated while building safe paths
-    persist_pii_token_map(tokenizer.to_token_map_dict(), effective_token_map)
+    updated_sigs = dict(utility_sigs)
+    detected_sig = next(
+        (
+            sig
+            for col in bundle.profile.detected_columns
+            if (sig := match_public_utility_signature(col)) is not None
+        ),
+        None,
+    )
+    if detected_sig is not None:
+        updated_sigs[entry.ingestion_id] = detected_sig
+    _persist_manifest(manifest_path, updated_entries, updated_fps, updated_sigs)
 
     final_profile = bundle.profile.model_copy(
-        update={"ingestion_provenance": entry}
+        update={
+            "file_path": cleaned_rel_path,
+            "ingestion_provenance": entry,
+        }
     )
     return entry, final_profile
 
@@ -610,17 +634,8 @@ def ingest_raw_document_tool(
     pii_tokenizer: PiiTokenizer | None = None,
     token_map_path: Path | None = None,
 ) -> IngestRawDocumentOutput:
-    """Execute `ingest_raw_document` conforming to the v2.8.1 MCP tool contract envelope."""
-    effective_token_map = (
-        token_map_path
-        if token_map_path is not None
-        else (Path(workspace_dir).resolve() / "logs" / "pii_token_map.json")
-    )
-    tokenizer = (
-        pii_tokenizer
-        if pii_tokenizer is not None
-        else load_or_create_tokenizer(effective_token_map)
-    )
+    """Execute `ingest_raw_document` conforming to the v2.8.3 strict-allowlist contract."""
+    _ = pii_tokenizer, token_map_path
     try:
         entry, profile = ingest_raw_document(
             request.file_path,
@@ -637,8 +652,6 @@ def ingest_raw_document_tool(
             force_reingest=request.force_reingest,
             ocr_engine=ocr_engine,
             vlm_extractor=vlm_extractor,
-            pii_tokenizer=tokenizer,
-            token_map_path=effective_token_map,
         )
     except (
         SchemaMappingError,
@@ -646,15 +659,21 @@ def ingest_raw_document_tool(
         UnsupportedUnitError,
         ValidationError,
     ) as exc:
-        msg = tokenizer.scrub_text(str(exc))
-        msg = msg.replace(request.file_path, tokenizer.scrub_path(request.file_path))
+        msg = sanitize_error_for_egress(
+            str(exc),
+            workspace_dir=workspace_dir,
+            raw_paths=(request.file_path,),
+        )
         return IngestRawDocumentOutput(
             status=ToolStatus.VALIDATION_ERROR,
             error_message=msg,
         )
     except (FileLoadError, OSError) as exc:
-        msg = tokenizer.scrub_text(str(exc))
-        msg = msg.replace(request.file_path, tokenizer.scrub_path(request.file_path))
+        msg = sanitize_error_for_egress(
+            str(exc),
+            workspace_dir=workspace_dir,
+            raw_paths=(request.file_path,),
+        )
         return IngestRawDocumentOutput(
             status=ToolStatus.ERROR,
             error_message=msg,

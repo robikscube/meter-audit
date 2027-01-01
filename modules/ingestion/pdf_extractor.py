@@ -893,9 +893,9 @@ def extract_utility_bill_pdf(
         or PiiTokenizer()
     )
     path = Path(file_path)
-    safe_name = tokenizer.scrub_path(path)
+    safe_name = "<source_pdf>"
     if not path.exists():
-        raise PdfExtractionError(f"PDF file not found: {safe_name}", needs_human_review=False)
+        raise PdfExtractionError("PDF file not found: <source_pdf>", needs_human_review=False)
 
     local_audit = audit if audit is not None else AuditTrailBuilder(pii_tokenizer=tokenizer)
 
@@ -903,8 +903,8 @@ def extract_utility_bill_pdf(
         pdf = pdfplumber.open(path)
     except Exception as exc:
         raise PdfExtractionError(
-            f"Failed to open PDF utility bill '{safe_name}' (needs_human_review=True): "
-            f"{tokenizer.scrub_text(str(exc))}",
+            f"Failed to open PDF utility bill '<source_pdf>' (needs_human_review=True; "
+            f"{type(exc).__name__}).",
             needs_human_review=True,
         ) from exc
 
@@ -1028,11 +1028,11 @@ def extract_utility_bill_pdf(
         local_audit.record(
             "account_redaction",
             (
-                f"Tokenized {total_redactions} account-number occurrence(s) "
-                f"(token format: {account_redacted or 'ACCT_001'})."
+                f"Suppressed {total_redactions} account-number occurrence(s) during PDF "
+                "extraction (strict allowlist projection; zero reversible tokens emitted)."
             ),
             source_field="account_number",
-            target_field="account_number_redacted",
+            target_field="suppressed",
             affected_rows=total_redactions,
         )
 
@@ -1097,9 +1097,9 @@ def extract_utility_bill_pdf(
             if vlm_redactions > 0:
                 local_audit.record(
                     "account_redaction",
-                    f"Tokenized {vlm_redactions} account-number value(s) from VLM output.",
+                    f"Suppressed {vlm_redactions} account-number value(s) from VLM output.",
                     source_field="account_number",
-                    target_field="account_number_redacted",
+                    target_field="suppressed",
                     affected_rows=vlm_redactions,
                 )
         elif use_offline_ocr:
@@ -1192,9 +1192,9 @@ def extract_utility_bill_pdf(
             if ocr_redactions > 0:
                 local_audit.record(
                     "account_redaction",
-                    f"Tokenized {ocr_redactions} account-number value(s) from offline OCR output.",
+                    f"Suppressed {ocr_redactions} account-number value(s) from offline OCR output.",
                     source_field="account_number",
-                    target_field="account_number_redacted",
+                    target_field="suppressed",
                     affected_rows=ocr_redactions,
                 )
         else:

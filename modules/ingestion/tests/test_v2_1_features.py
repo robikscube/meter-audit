@@ -147,8 +147,8 @@ def test_peak_kw_and_peak_kva_csv_and_pdf_extraction(tmp_path: Path) -> None:
     csv_path.write_text("\n".join(rows), encoding="utf-8")
 
     profile = profile_meter_file(csv_path)
-    assert profile.peak_kw_column == "Peak Demand (kW)"
-    assert profile.peak_kva_column == "Peak Demand (kVA)"
+    assert profile.peak_kw_column == "peak_kw"
+    assert profile.peak_kva_column == "peak_kva"
     assert profile.detected_peak_kw == pytest.approx(32.0)
     assert profile.detected_peak_kva == pytest.approx(39.4)
     assert profile.normalized_series is not None
@@ -232,7 +232,9 @@ def test_inline_base64_csv_and_bad_base64_error() -> None:
     )
     assert out.status == ToolStatus.OK
     assert out.profile is not None
-    assert out.profile.file_path == "uploaded_bills.csv"
+    assert out.profile.file_path.startswith("raw/elec_src_")
+    assert out.profile.file_path.endswith(".csv")
+    assert "uploaded_bills" not in out.profile.file_path
 
     bad_out = profile_meter_file_tool(
         ProfileMeterFileInput(inline_content_base64="not-valid-base64!!!", filename="bad.csv")

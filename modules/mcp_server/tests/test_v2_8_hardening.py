@@ -246,7 +246,7 @@ def _make_verified_report(
 
 def test_manifest_version_is_2_8_0_and_app_only_export_registered(tmp_path: Path) -> None:
     manifest = validate_mcpb_manifest(MANIFEST_PATH)
-    assert manifest["version"] == "2.8.2"
+    assert manifest["version"] == "2.8.3"
     assert len(manifest["tools"]) == 23
 
     server = create_mcp_server(workspace_dir=tmp_path)
@@ -384,10 +384,19 @@ def test_paginate_meter_rows_scrubs_pii_and_stays_under_100kb(tmp_path: Path) ->
     assert len(serialized.encode("utf-8")) < MAX_PAGINATED_PAYLOAD_BYTES
     assert len(serialized.encode("utf-8")) < HARD_SEP1865_LIMIT_BYTES
 
-    for forbidden in ("Acme Building Corp.", "987654321", "MTR-884421", "123 Main Street"):
+    for forbidden in (
+        "Acme Building Corp.",
+        "987654321",
+        "MTR-884421",
+        "123 Main Street",
+        "CUST_001",
+        "ACCT_001",
+        "METER_001",
+        "ADDR_001",
+    ):
         assert forbidden not in serialized
     assert _sha256_file(raw_csv) == raw_sha
-    assert (workspace / "logs" / "pii_token_map.json").is_file()
+    assert not (workspace / "logs" / "pii_token_map.json").exists()
 
 
 def test_profile_and_compare_scrub_pii_and_write_local_token_map(tmp_path: Path) -> None:
@@ -416,15 +425,14 @@ def test_profile_and_compare_scrub_pii_and_write_local_token_map(tmp_path: Path)
     out = asyncio.run(_run())
     assert out.profile is not None
     serialized = out.model_dump_json()
-    assert "987654321" not in serialized
-    assert "Acme_Corp" not in serialized
-    assert "123_Main_St" not in serialized
+    for forbidden in ("987654321", "Acme_Corp", "123_Main_St", "CUST_001", "ACCT_001", "ADDR_001"):
+        assert forbidden not in serialized
     assert _sha256_file(pre_csv) == raw_sha
     token_map = workspace / "logs" / "pii_token_map.json"
-    assert token_map.is_file()
+    assert not token_map.exists()
     assert out.profile.pii_redaction is not None
     assert out.profile.pii_redaction.redaction_applied is True
-    assert out.profile.pii_redaction.token_map_rel_path == "logs/pii_token_map.json"
+    assert out.profile.pii_redaction.token_map_rel_path is None
 
 
 def test_24mo_hourly_compare_and_exploratory_tools_stay_under_100kb(tmp_path: Path) -> None:

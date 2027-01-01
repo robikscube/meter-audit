@@ -1,4 +1,4 @@
-"""Thin stateless MCP server exposing the 23 V2.8.2 meter-audit tools and MCP App UI resource.
+"""Thin stateless MCP server exposing the 23 V2.8.3 meter-audit tools and MCP App UI resource.
 
 Zero business logic, zero M&V math, zero ingestion parsing, and zero weather
 fetching live inside these handlers. Every call validates against frozen
@@ -103,7 +103,12 @@ from modules.ingestion import (
     ingest_raw_document_tool,
     profile_meter_file_tool,
 )
-from modules.ingestion.pii_scrubber import PiiTokenizer, load_or_create_tokenizer
+from modules.ingestion.allowlist import (
+    is_safe_explicit_identifier,
+    sanitize_error_for_egress,
+    sanitize_explicit_identifier,
+    scan_egress_for_violations,
+)
 from modules.mcp_app import (
     HARD_SEP1865_LIMIT_BYTES,
     MAX_INITIAL_PAYLOAD_BYTES,
@@ -114,7 +119,6 @@ from modules.mcp_app import (
     serialize_review_board_payload,
 )
 from modules.mcp_server.app_tools import (
-    PII_TOKEN_MAP_REL,
     delete_pre_audit_flag_impl,
     export_review_artifact_impl,
     get_app_only_tool_meta,
@@ -250,42 +254,29 @@ def _resolve_workspace_rel_path(path_obj: Path, workspace_dir: Path | None) -> s
         return path_obj.name
 
 
-def _resolve_workspace_tokenizer(
-    workspace_dir: Path | None,
-) -> tuple[PiiTokenizer, Path | None]:
-    if workspace_dir is None:
-        return PiiTokenizer(), None
-    try:
-        token_map_path = resolve_workspace_path(
-            PII_TOKEN_MAP_REL,
-            workspace_dir=workspace_dir,
-            allow_missing=True,
-            extra_allowed_roots=(),
-        )
-    except SecurityValidationError:
-        return PiiTokenizer(), None
-    try:
-        tokenizer = load_or_create_tokenizer(token_map_path)
-    except (OSError, ValueError):
-        tokenizer = PiiTokenizer()
-    return tokenizer, token_map_path
-
-
 def _scrub_error_text(
     message: str,
     *,
-    tokenizer: PiiTokenizer | None = None,
     workspace_dir: Path | None = None,
     raw_path: str | None = None,
+    raw_paths: tuple[str, ...] = (),
 ) -> str:
-    scrubbed = message
-    if workspace_dir is not None:
-        scrubbed = scrubbed.replace(str(workspace_dir), "<workspace>")
-        scrubbed = scrubbed.replace(str(workspace_dir.resolve(strict=False)), "<workspace>")
-    tok = tokenizer if tokenizer is not None else PiiTokenizer()
-    if raw_path is not None and raw_path:
-        scrubbed = scrubbed.replace(raw_path, tok.scrub_path(raw_path))
-    return tok.scrub_text(scrubbed)
+    paths = tuple(p for p in (raw_path, *raw_paths) if p)
+    return sanitize_error_for_egress(
+        message,
+        workspace_dir=workspace_dir,
+        raw_paths=paths,
+    )
+
+
+def _check_egress_guard(payload_json: str, *, tool_name: str) -> str | None:
+    violations = scan_egress_for_violations(payload_json)
+    if not violations:
+        return None
+    return (
+        f"Privacy egress guard blocked '{tool_name}' response: "
+        + "; ".join(violations)
+    )
 
 
 def _enforce_view_payload_budget_exploratory(
@@ -411,8 +402,7 @@ def _profile_input_in_sandbox(
     field_prefix: str = "file_path",
     weather_override: WeatherSeries | None = None,
 ) -> ProfileMeterFileOutput:
-    """Enforce remote host-path blocking, workspace containment, PII scrub, and upload cleanup."""
-    tokenizer, token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
+    """Enforce remote host-path blocking, workspace containment, allowlist & upload cleanup."""
     try:
         resolved_file_path = _enforce_workspace_path(
             request.file_path,
@@ -428,7 +418,6 @@ def _profile_input_in_sandbox(
             profile=None,
             error_message=_scrub_error_text(
                 str(exc),
-                tokenizer=tokenizer,
                 workspace_dir=cfg.workspace_dir,
                 raw_path=request.file_path,
             ),
@@ -452,35 +441,40 @@ def _profile_input_in_sandbox(
                     weather_series=effective_weather,
                     companion_value_columns=request.companion_value_columns,
                 )
-                return profile_meter_file_tool(
-                    delegated,
-                    pii_tokenizer=tokenizer,
-                    token_map_path=token_map_path,
-                )
+                out = profile_meter_file_tool(delegated)
         except SecurityValidationError as exc:
             return ProfileMeterFileOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 profile=None,
                 error_message=_scrub_error_text(
                     str(exc),
-                    tokenizer=tokenizer,
                     workspace_dir=cfg.workspace_dir,
                     raw_path=request.filename,
                 ),
             )
+    else:
+        updates: dict[str, Any] = {}
+        if resolved_file_path != request.file_path:
+            updates["file_path"] = resolved_file_path
+        if request.weather_series is None and effective_weather is not None:
+            updates["weather_series"] = effective_weather
+        delegated = request.model_copy(update=updates) if updates else request
+        out = profile_meter_file_tool(
+            delegated,
+            workspace_dir=cfg.workspace_dir if resolved_file_path is not None else None,
+        )
 
-    updates: dict[str, Any] = {}
-    if resolved_file_path != request.file_path:
-        updates["file_path"] = resolved_file_path
-    if request.weather_series is None and effective_weather is not None:
-        updates["weather_series"] = effective_weather
-    delegated = request.model_copy(update=updates) if updates else request
-    return profile_meter_file_tool(
-        delegated,
-        pii_tokenizer=tokenizer,
-        token_map_path=token_map_path,
-        workspace_dir=cfg.workspace_dir if resolved_file_path is not None else None,
+    violation_msg = _check_egress_guard(
+        out.model_dump_json(),
+        tool_name="profile_meter_file",
     )
+    if violation_msg is not None:
+        return ProfileMeterFileOutput(
+            status=ToolStatus.VALIDATION_ERROR,
+            profile=None,
+            error_message=violation_msg,
+        )
+    return out
 
 
 def _wrap_series_as_profile(
@@ -654,7 +648,7 @@ def create_mcp_server(
     workspace_dir: Path | None = None,
     extra_allowed_read_dirs: tuple[Path, ...] = (),
 ) -> MCPServer:
-    """Build a stateless ``MCPServer`` exposing the 23 V2.8.2 tools and MCP App resource."""
+    """Build a stateless ``MCPServer`` exposing the 23 V2.8.3 tools and MCP App resource."""
     effective_remote = remote_mode or (security_config.remote_mode if security_config else False)
     effective_workspace = (
         Path(workspace_dir)
@@ -733,7 +727,6 @@ def create_mcp_server(
         min_required_days: int = 365,
     ) -> IngestRawDocumentOutput:
         """Convert raw utility file in /raw/ to opaque timestamped /cleaned/ CSV offline."""
-        tokenizer, token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
         try:
             reject_host_path_in_remote_mode(
                 file_path, field_name="file_path", remote_mode=effective_remote
@@ -770,19 +763,26 @@ def create_mcp_server(
                 status=ToolStatus.VALIDATION_ERROR,
                 error_message=_scrub_error_text(
                     str(exc),
-                    tokenizer=tokenizer,
                     workspace_dir=cfg.workspace_dir,
                     raw_path=file_path,
                 ),
             )
 
         delegated = request.model_copy(update={"file_path": str(resolved_path)})
-        return ingest_raw_document_tool(
+        out = ingest_raw_document_tool(
             delegated,
             workspace_dir=cfg.workspace_dir,
-            pii_tokenizer=tokenizer,
-            token_map_path=token_map_path,
         )
+        violation_msg = _check_egress_guard(
+            out.model_dump_json(),
+            tool_name="ingest_raw_document",
+        )
+        if violation_msg is not None:
+            return IngestRawDocumentOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                error_message=violation_msg,
+            )
+        return out
 
     @server.tool()
     def profile_meter_file(
@@ -818,7 +818,11 @@ def create_mcp_server(
             return ProfileMeterFileOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 profile=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=file_path or filename,
+                ),
             )
 
         output = _profile_input_in_sandbox(
@@ -859,7 +863,7 @@ def create_mcp_server(
             return FetchWeatherOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 weather_series=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(str(exc), workspace_dir=cfg.workspace_dir),
             )
         output = weather_fetch_weather(
             request,
@@ -896,7 +900,11 @@ def create_mcp_server(
             return FetchWeatherOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 weather_series=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=tmy_file_path,
+                ),
             )
         output = weather_fetch_tmy_weather(
             location=location,
@@ -934,7 +942,7 @@ def create_mcp_server(
             return FitBaselineOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 baseline_model=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(str(exc), workspace_dir=cfg.workspace_dir),
             )
 
         output = mv_fit_baseline(request)
@@ -974,7 +982,11 @@ def create_mcp_server(
             return EvaluateFitOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 fit_result=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
 
         if baseline_model is None and resolved_path is None:
@@ -997,7 +1009,11 @@ def create_mcp_server(
             return EvaluateFitOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 fit_result=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
         output = mv_evaluate_fit(request)
         if output.status != ToolStatus.OK or output.fit_result is None:
@@ -1041,7 +1057,11 @@ def create_mcp_server(
             return CalculateSavingsOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 savings=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
 
         if baseline_model is None and resolved_path is None:
@@ -1070,7 +1090,11 @@ def create_mcp_server(
             return CalculateSavingsOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 savings=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
         savings_out = mv_calculate_savings(request)
         if len(savings_out.model_dump_json().encode("utf-8")) >= HARD_SEP1865_LIMIT_BYTES:
@@ -1113,7 +1137,11 @@ def create_mcp_server(
             return DetectNreOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 nre_result=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
 
         if baseline_model is None and resolved_path is None:
@@ -1138,7 +1166,11 @@ def create_mcp_server(
             return DetectNreOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 nre_result=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=baseline_model_path,
+                ),
             )
         return mv_detect_nre(request)
 
@@ -1153,12 +1185,14 @@ def create_mcp_server(
         alignment_mode: ComparisonAlignmentMode = "calendar_month_day",
     ) -> ExploratoryTrendPayload:
         """Build a non-audit-ready ExploratoryTrendPayload (single- or dual-period)."""
+        safe_site_id = sanitize_explicit_identifier(site_id, fallback="site-opaque")
+        safe_payload_id = sanitize_explicit_identifier(payload_id, fallback="exp-opaque")
         pre_summary, post_summary, weather_comparison = _summarize_and_compare_weather(
             weather_series, post_weather_series
         )
         payload = _call_exploratory_trend(
-            payload_id=payload_id,
-            site_id=site_id,
+            payload_id=safe_payload_id,
+            site_id=safe_site_id,
             meter_profile=meter_profile,
             weather_series=weather_series,
             post_meter_profile=post_meter_profile,
@@ -1249,7 +1283,17 @@ def create_mcp_server(
             return CompareRetrofitPeriodsOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 audit_ready=False,
-                error_message=str(exc),
+                error_message=_scrub_error_text(str(exc), workspace_dir=cfg.workspace_dir),
+            )
+
+        if request.site_id is not None and not is_safe_explicit_identifier(request.site_id):
+            return CompareRetrofitPeriodsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                audit_ready=False,
+                error_message=(
+                    "Invalid site_id: must be a safe opaque identifier matching "
+                    "[A-Za-z0-9._-] with zero PII."
+                ),
             )
 
         # 1. Profile Pre & Post (or wrap inline MeterSeries via modules.ingestion).
@@ -1769,7 +1813,11 @@ def create_mcp_server(
             return ExportRetscreenHandoffOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 output_path=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=output_dir,
+                ),
             )
 
         target_path = Path(request.output_dir) / f"retscreen_{safe_report_id}.{request.format}"
@@ -1842,7 +1890,11 @@ def create_mcp_server(
             return BuildAuditEvidenceBundleOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 manifest=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=output_dir,
+                ),
             )
 
         zip_path = Path(request.output_dir) / f"{request.bundle_id}.zip"
@@ -1969,7 +2021,11 @@ def create_mcp_server(
             return ExportAuditBundleOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 export_result=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_paths=(output_dir, *raw_input_paths),
+                ),
             )
 
         baseline_artifact = request.baseline_model
@@ -1992,9 +2048,10 @@ def create_mcp_server(
 
         raw_inputs: dict[str, Path] = {}
         for idx, resolved_raw in enumerate(resolved_raw_paths):
-            key = resolved_raw.name
+            ext = resolved_raw.suffix.lower() if resolved_raw.suffix else ".dat"
+            key = f"raw_src_{_sha256_file(resolved_raw)[:8]}{ext}"
             if key in raw_inputs:
-                key = f"{idx}_{resolved_raw.name}"
+                key = f"raw_src_{_sha256_file(resolved_raw)[:8]}_{idx}{ext}"
             raw_inputs[key] = resolved_raw
 
         weather_payloads: dict[str, bytes] = {}
@@ -2094,7 +2151,11 @@ def create_mcp_server(
             return VerifyAuditBundleOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 verification=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=bundle_path,
+                ),
             )
 
         try:
@@ -2110,12 +2171,25 @@ def create_mcp_server(
             return VerifyAuditBundleOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 verification=None,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=bundle_path,
+                ),
             )
 
+        verification = cast(AuditBundleVerificationResult, result)
+        if cfg.workspace_dir is not None:
+            verification = verification.model_copy(
+                update={
+                    "bundle_path": _resolve_workspace_rel_path(
+                        Path(verification.bundle_path), cfg.workspace_dir
+                    )
+                }
+            )
         return VerifyAuditBundleOutput(
             status=ToolStatus.OK,
-            verification=cast(AuditBundleVerificationResult, result),
+            verification=verification,
         )
 
     @server.tool(meta=tool_resource_meta)
@@ -2130,12 +2204,10 @@ def create_mcp_server(
         include_persisted_flags: bool = True,
     ) -> CallToolResult:
         """Build and return a strictly < 98 KB SEP-1865 ReviewBoardPayload for the UI."""
-        tokenizer, _token_map_path = _resolve_workspace_tokenizer(cfg.workspace_dir)
 
         def _error_result(message: str) -> CallToolResult:
             safe_msg = _scrub_error_text(
                 message,
-                tokenizer=tokenizer,
                 workspace_dir=cfg.workspace_dir,
             )
             return CallToolResult(
@@ -2181,6 +2253,11 @@ def create_mcp_server(
             or (resolved_exec.site_id if resolved_exec is not None else None)
             or (resolved_exp.site_id if resolved_exp is not None else None)
         )
+        if resolved_site_id is not None and not is_safe_explicit_identifier(resolved_site_id):
+            return _error_result(
+                "Invalid site_id: must be a safe opaque identifier matching "
+                "[A-Za-z0-9._-] with zero PII."
+            )
 
         persisted_flags: tuple[PreAuditFlag, ...] = ()
         if include_persisted_flags and not effective_remote and cfg.workspace_dir is not None:
@@ -2207,8 +2284,16 @@ def create_mcp_server(
             return _error_result(f"Failed to build ReviewBoardPayload: {exc}")
 
         compact_json = serialize_review_board_payload(payload)
-        structured = json.loads(compact_json)
         summary_text = format_review_board_text_summary(payload)
+        # Scan non-flag portion of ReviewBoardPayload + summary_text for zero-PII egress.
+        egress_probe = serialize_review_board_payload(payload.model_copy(update={"flags": ()}))
+        violation_msg = _check_egress_guard(
+            egress_probe + "\n" + summary_text,
+            tool_name="open_review_board",
+        )
+        if violation_msg is not None:
+            return _error_result(violation_msg)
+        structured = json.loads(compact_json)
         result = CallToolResult(
             isError=False,
             content=[TextContent(type="text", text=summary_text)],
@@ -2234,8 +2319,17 @@ def create_mcp_server(
             except (ValidationError, ValueError) as exc:
                 return _error_result(f"ReviewBoardPayload exceeds strict view budget: {exc}")
             compact_json = serialize_review_board_payload(payload)
-            structured = json.loads(compact_json)
             summary_text = format_review_board_text_summary(payload)
+            egress_probe = serialize_review_board_payload(
+                payload.model_copy(update={"flags": ()})
+            )
+            violation_msg = _check_egress_guard(
+                egress_probe + "\n" + summary_text,
+                tool_name="open_review_board",
+            )
+            if violation_msg is not None:
+                return _error_result(violation_msg)
+            structured = json.loads(compact_json)
             result = CallToolResult(
                 isError=False,
                 content=[TextContent(type="text", text=summary_text)],
@@ -2287,13 +2381,32 @@ def create_mcp_server(
                 offset=max(0, offset) if isinstance(offset, int) else 0,
                 limit=limit if isinstance(limit, int) and 1 <= limit <= 1000 else 100,
                 has_more=False,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_path=file_path,
+                ),
             )
-        return paginate_meter_rows_impl(
+        out = paginate_meter_rows_impl(
             request,
             workspace_dir=cfg.workspace_dir,
             extra_allowed_roots=cfg.extra_allowed_read_dirs,
         )
+        violation_msg = _check_egress_guard(
+            out.model_dump_json(),
+            tool_name="paginate_meter_rows",
+        )
+        if violation_msg is not None:
+            return PaginateMeterRowsOutput(
+                status=ToolStatus.VALIDATION_ERROR,
+                rows=(),
+                total_rows=0,
+                offset=request.offset,
+                limit=request.limit,
+                has_more=False,
+                error_message=violation_msg,
+            )
+        return out
 
     @server.tool(meta=app_only_tool_meta)
     def save_pre_audit_flag(
@@ -2455,7 +2568,11 @@ def create_mcp_server(
             return ExportReviewArtifactOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 artifact_format=artifact_format,
-                error_message=str(exc),
+                error_message=_scrub_error_text(
+                    str(exc),
+                    workspace_dir=cfg.workspace_dir,
+                    raw_paths=raw_input_paths,
+                ),
             )
         return export_review_artifact_impl(
             request,

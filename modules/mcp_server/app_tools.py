@@ -9,7 +9,6 @@ Pure adapter helpers with zero M&V math and zero mutation of ``/raw/`` inputs:
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import csv
 import hashlib
@@ -48,11 +47,11 @@ from contracts import (
     StaticFactorChecklist,
     ToolStatus,
 )
-from modules.ingestion.pii_scrubber import (
-    PiiTokenizer,
-    load_or_create_tokenizer,
-    persist_pii_token_map,
+from modules.ingestion.allowlist import (
+    project_structured_source_note,
+    sanitize_error_for_egress,
 )
+from modules.ingestion.raw_pipeline import INGESTION_MANIFEST_REL_PATH
 from modules.mcp_server.security import (
     SecurityValidationError,
     resolve_workspace_path,
@@ -64,7 +63,6 @@ LOGS_DIR_REL: Final[str] = "logs"
 EXPORTS_DIR_REL: Final[str] = "exports"
 FLAGS_JSON_REL: Final[str] = "logs/pre_audit_flags.json"
 CHECKLIST_MD_REL: Final[str] = "logs/pre_audit_checklist.md"
-PII_TOKEN_MAP_REL: Final[str] = "logs/pii_token_map.json"
 
 DEFAULT_IFRAME_CSP: Final[dict[str, list[str]]] = {
     "connectDomains": [],
@@ -116,8 +114,8 @@ _FALLBACK_REVIEW_BOARD_HTML: Final[str] = """<!doctype html>
 """
 
 _COL_ALIASES: Final[dict[str, tuple[str, ...]]] = {
-    "row_id": ("row_id", "id"),
     "period_start": (
+        "timestamp_start",
         "period_start",
         "start_date",
         "billing_start",
@@ -131,7 +129,7 @@ _COL_ALIASES: Final[dict[str, tuple[str, ...]]] = {
         "day",
         "time",
     ),
-    "period_end": ("period_end", "end_date", "billing_end", "service_end"),
+    "period_end": ("timestamp_end", "period_end", "end_date", "billing_end", "service_end"),
     "consumption_value": (
         "consumption_value",
         "overall_kwh",
@@ -169,9 +167,11 @@ _COL_ALIASES: Final[dict[str, tuple[str, ...]]] = {
         "avg_temp_f",
     ),
     "status": ("status", "row_status", "quality_flag", "flag"),
+    "read_type": ("read_type", "read_status"),
+    "checksum_status": ("checksum_status",),
+    "forensic_flags": ("forensic_flags",),
     "fuel_type": ("fuel_type", "fuel", "utility_type", "service_type"),
     "unit": ("unit", "units", "consumption_unit", "uom"),
-    "source_note": ("source_note", "note", "notes", "comment", "comments"),
 }
 
 _UNIT_MAP: Final[dict[str, EnergyUnit]] = {
@@ -203,10 +203,27 @@ _STATUS_MAP: Final[dict[str, BillTableRowStatus]] = {
 }
 
 _NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[^a-z0-9]+")
-_PII_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:CUST|ACCT|METER|ADDR|EMAIL|PHONE)_\d{3}"
-)
 _SAFE_PAGINATION_SUBDIRS: Final[tuple[str, ...]] = ("cleaned", "raw")
+# Strict allowlist pattern for date/timestamp tokens in paginated BillTableRow period cells.
+_SAFE_PERIOD_CELL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:"
+    r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?"
+    r"(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?"
+    r"|[A-Za-zÀ-ÿ]{3,9}\.?\s+\d{4}"
+    r"|\d{4}-Q[1-4]"
+    r")$"
+)
+
+
+def _sanitize_period_cell(raw_val: Any, *, fallback: str) -> str:
+    """Return a validated date/timestamp string or opaque ``fallback`` (never arbitrary prose)."""
+    text = _format_cell_str(raw_val)
+    if not text or len(text) > 40:
+        return fallback
+    if _SAFE_PERIOD_CELL_RE.match(text):
+        return text
+    return fallback
 
 
 def get_review_board_resource_uri() -> str:
@@ -425,44 +442,40 @@ def _read_tabular_records(file_path: Path) -> tuple[list[str], list[dict[str, An
     )
 
 
-def _normalize_bill_rows(
-    file_path: Path,
-    *,
-    pii_tokenizer: PiiTokenizer | None = None,
-) -> list[BillTableRow]:
+def _normalize_bill_rows(file_path: Path) -> list[BillTableRow]:
+    """Strict allowlist projection of tabular meter rows (zero raw id/note/comment reads)."""
     headers, records = _read_tabular_records(file_path)
     if not headers or not records:
         return []
 
-    id_col = _find_column(headers, "row_id")
     start_col = _find_column(headers, "period_start")
     end_col = _find_column(headers, "period_end")
     val_col = _find_column(headers, "consumption_value")
     peak_col = _find_column(headers, "peak_kw")
     temp_col = _find_column(headers, "avg_temperature_c")
     status_col = _find_column(headers, "status")
+    read_type_col = _find_column(headers, "read_type")
+    checksum_col = _find_column(headers, "checksum_status")
+    forensic_col = _find_column(headers, "forensic_flags")
     fuel_col = _find_column(headers, "fuel_type")
     unit_col = _find_column(headers, "unit")
-    note_col = _find_column(headers, "source_note")
     temp_is_f = _is_fahrenheit_column(temp_col)
 
     rows: list[BillTableRow] = []
-    seen_ids: set[str] = set()
     for idx, record in enumerate(records, start=1):
-        raw_id = _format_cell_str(record.get(id_col)) if id_col else ""
-        if raw_id and pii_tokenizer is not None:
-            raw_id = pii_tokenizer.scrub_text(raw_id)
-        row_id = raw_id or f"row-{idx:06d}"
-        if row_id in seen_ids:
-            row_id = f"{row_id}-{idx:06d}"
-        seen_ids.add(row_id)
+        # Always synthesize deterministic opaque row_id — never read raw id/account columns.
+        row_id = f"row-{idx:06d}"
 
-        period_start = _format_cell_str(record.get(start_col)) if start_col else ""
-        if not period_start:
-            period_start = row_id
-        period_end = _format_cell_str(record.get(end_col)) if end_col else ""
-        if not period_end:
-            period_end = period_start
+        period_start = (
+            _sanitize_period_cell(record.get(start_col), fallback=row_id)
+            if start_col
+            else row_id
+        )
+        period_end = (
+            _sanitize_period_cell(record.get(end_col), fallback=period_start)
+            if end_col
+            else period_start
+        )
 
         consumption = _parse_optional_float(record.get(val_col)) if val_col else None
         raw_peak = _parse_optional_float(record.get(peak_col)) if peak_col else None
@@ -477,12 +490,21 @@ def _normalize_bill_rows(
 
         unit = _infer_unit(record.get(unit_col) if unit_col else None, val_col)
         fuel = _infer_fuel_type(record.get(fuel_col) if fuel_col else None, unit, val_col)
-        status = _infer_status(record.get(status_col) if status_col else None, consumption)
-        raw_note = _format_cell_str(record.get(note_col)) if note_col else ""
-        note = (
-            pii_tokenizer.scrub_text(raw_note)
-            if (raw_note and pii_tokenizer is not None)
-            else raw_note
+        raw_read_type = _format_cell_str(record.get(read_type_col)) if read_type_col else ""
+        raw_status = (
+            record.get(status_col)
+            if status_col is not None
+            else (raw_read_type or None)
+        )
+        status = _infer_status(raw_status, consumption)
+        note = project_structured_source_note(
+            read_type=raw_read_type or None,
+            checksum_status=(
+                _format_cell_str(record.get(checksum_col)) if checksum_col else None
+            ),
+            forensic_flags=(
+                _format_cell_str(record.get(forensic_col)) if forensic_col else None
+            ),
         )
 
         rows.append(
@@ -612,15 +634,14 @@ def _resolve_paginated_meter_path(
     *,
     workspace_dir: Path,
     extra_allowed_roots: tuple[Path, ...],
-    tokenizer: PiiTokenizer,
 ) -> Path:
-    """Resolve ``raw_file_path`` strictly inside ``workspace_dir`` (with sanitized-path fallback).
+    """Resolve ``raw_file_path`` strictly inside ``workspace_dir`` (opaque manifest fallback).
 
     First validates containment via ``resolve_workspace_path(..., allow_missing=True)`` so
-    any traversal, symlink escape, or out-of-root path fails closed immediately. If the
-    validated relative path does not exist verbatim (for example when ``meter_profile.file_path``
-    was stripped to a bare filename or PII-tokenized by ``scrub_path``), safely searches
-    direct tabular files under ``workspace_dir/cleaned`` and ``workspace_dir/raw`` only.
+    any traversal, symlink escape, or out-of-root path fails closed immediately. If an opaque
+    relative path (e.g. ``raw/elec_src_<sha8>.csv``) does not exist verbatim, looks up the
+    corresponding ``cleaned/`` artifact from ``logs/ingestion_manifest.json`` strictly inside
+    ``workspace_dir``.
     """
     validated = resolve_workspace_path(
         raw_file_path,
@@ -635,20 +656,10 @@ def _resolve_paginated_meter_path(
         parts = [p for p in re.split(r"[\\/]", raw_file_path.strip()) if p]
         if parts and all(p not in (".", "..") for p in parts) and len(parts) <= 2:
             if len(parts) == 1:
-                search_subdirs = _SAFE_PAGINATION_SUBDIRS
-                target_name = parts[0]
-            elif parts[0].lower() in _SAFE_PAGINATION_SUBDIRS:
-                search_subdirs = (parts[0].lower(),)
-                target_name = parts[1]
-            else:
-                search_subdirs = ()
-                target_name = ""
-
-            if len(parts) == 1 and target_name:
-                for subdir in search_subdirs:
+                for subdir in _SAFE_PAGINATION_SUBDIRS:
                     try:
                         cand = resolve_workspace_path(
-                            f"{subdir}/{target_name}",
+                            f"{subdir}/{parts[0]}",
                             workspace_dir=workspace_dir,
                             allow_missing=False,
                             extra_allowed_roots=(),
@@ -658,45 +669,46 @@ def _resolve_paginated_meter_path(
                     if cand.is_file():
                         return cand
 
-            if target_name and _PII_TOKEN_RE.search(target_name):
-                want_rel = (
-                    f"{parts[0].lower()}/{target_name}" if len(parts) == 2 else target_name
+            # Opaque `raw/<handle>.<ext>` -> resolve matching `/cleaned/*.csv` via manifest.
+            normalized_rel = "/".join(parts)
+            try:
+                manifest_path = resolve_workspace_path(
+                    INGESTION_MANIFEST_REL_PATH,
+                    workspace_dir=workspace_dir,
+                    allow_missing=True,
+                    extra_allowed_roots=(),
                 )
-                matches: list[Path] = []
-                for subdir in search_subdirs:
-                    try:
-                        sub_path = resolve_workspace_path(
-                            subdir,
-                            workspace_dir=workspace_dir,
-                            allow_missing=True,
-                            extra_allowed_roots=(),
-                        )
-                    except SecurityValidationError:
-                        continue
-                    if not sub_path.is_dir():
-                        continue
-                    for entry in sorted(sub_path.iterdir()):
-                        if entry.is_symlink() or not entry.is_file():
-                            continue
-                        if entry.suffix.lower() not in TABULAR_EXTENSIONS:
-                            continue
-                        probe = PiiTokenizer()
-                        probe.load_token_map_dict(tokenizer.to_token_map_dict())
-                        scrubbed_rel = probe.scrub_path(
-                            f"{subdir}/{entry.name}", keep_safe_rel_dir=True
-                        )
-                        scrubbed_base = probe.scrub_path(entry.name, keep_safe_rel_dir=False)
-                        if want_rel in (scrubbed_rel, scrubbed_base):
-                            matches.append(
-                                resolve_workspace_path(
-                                    f"{subdir}/{entry.name}",
-                                    workspace_dir=workspace_dir,
-                                    allow_missing=False,
-                                    extra_allowed_roots=(),
-                                )
-                            )
-                if len(matches) == 1:
-                    return matches[0]
+            except SecurityValidationError:
+                manifest_path = None
+            if manifest_path is not None and manifest_path.is_file():
+                try:
+                    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, json.JSONDecodeError):
+                    manifest_data = None
+                if isinstance(manifest_data, Mapping):
+                    entries = manifest_data.get("entries", ())
+                    if isinstance(entries, list):
+                        for entry in reversed(entries):
+                            if not isinstance(entry, Mapping):
+                                continue
+                            src = entry.get("source")
+                            cln = entry.get("cleaned")
+                            if not isinstance(src, Mapping) or not isinstance(cln, Mapping):
+                                continue
+                            if src.get("rel_path") == normalized_rel and isinstance(
+                                cln.get("rel_path"), str
+                            ):
+                                try:
+                                    cand = resolve_workspace_path(
+                                        cln["rel_path"],
+                                        workspace_dir=workspace_dir,
+                                        allow_missing=False,
+                                        extra_allowed_roots=(),
+                                    )
+                                except SecurityValidationError:
+                                    continue
+                                if cand.is_file():
+                                    return cand
 
     return resolve_workspace_path(
         raw_file_path,
@@ -713,7 +725,7 @@ def paginate_meter_rows_impl(
     extra_allowed_roots: tuple[Path, ...] = (),
     max_bytes: int = MAX_PAGINATED_PAYLOAD_BYTES,
 ) -> PaginateMeterRowsOutput:
-    """Execute workspace-confined, read-only, PII-scrubbed, <100 KB pagination on CSV/Excel."""
+    """Execute workspace-confined, read-only, strict-allowlist, <100 KB pagination."""
     if workspace_dir is None:
         return PaginateMeterRowsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -728,34 +740,10 @@ def paginate_meter_rows_impl(
         )
 
     try:
-        token_map_path = resolve_workspace_path(
-            PII_TOKEN_MAP_REL,
-            workspace_dir=workspace_dir,
-            allow_missing=True,
-            extra_allowed_roots=(),
-        )
-    except SecurityValidationError as exc:
-        return PaginateMeterRowsOutput(
-            status=ToolStatus.VALIDATION_ERROR,
-            rows=(),
-            total_rows=0,
-            offset=request.offset,
-            limit=request.limit,
-            has_more=False,
-            error_message=str(exc),
-        )
-
-    try:
-        tokenizer = load_or_create_tokenizer(token_map_path)
-    except (OSError, ValueError, json.JSONDecodeError):
-        tokenizer = PiiTokenizer()
-
-    try:
         resolved = _resolve_paginated_meter_path(
             request.file_path,
             workspace_dir=workspace_dir,
             extra_allowed_roots=extra_allowed_roots,
-            tokenizer=tokenizer,
         )
     except SecurityValidationError as exc:
         return PaginateMeterRowsOutput(
@@ -765,7 +753,11 @@ def paginate_meter_rows_impl(
             offset=request.offset,
             limit=request.limit,
             has_more=False,
-            error_message=str(exc),
+            error_message=sanitize_error_for_egress(
+                str(exc),
+                workspace_dir=workspace_dir,
+                raw_paths=(request.file_path,),
+            ),
         )
 
     if resolved.is_dir():
@@ -779,10 +771,8 @@ def paginate_meter_rows_impl(
             error_message="Expected a CSV/Excel file, got a directory.",
         )
 
-    before_count = sum(tokenizer.token_counts().values())
-
     try:
-        all_rows = _normalize_bill_rows(resolved, pii_tokenizer=tokenizer)
+        all_rows = _normalize_bill_rows(resolved)
     except (OSError, ValueError, ValidationError, csv.Error) as exc:
         return PaginateMeterRowsOutput(
             status=ToolStatus.VALIDATION_ERROR,
@@ -791,13 +781,12 @@ def paginate_meter_rows_impl(
             offset=request.offset,
             limit=request.limit,
             has_more=False,
-            error_message=f"Failed to read tabular meter rows: {tokenizer.scrub_text(str(exc))}",
+            error_message=sanitize_error_for_egress(
+                f"Failed to read tabular meter rows: {exc}",
+                workspace_dir=workspace_dir,
+                raw_paths=(request.file_path,),
+            ),
         )
-
-    after_count = sum(tokenizer.token_counts().values())
-    if after_count > before_count:
-        with contextlib.suppress(OSError):
-            persist_pii_token_map(tokenizer.to_token_map_dict(), token_map_path)
 
     filtered = all_rows
     if request.status_filter is not None:
@@ -1211,9 +1200,7 @@ def delete_pre_audit_flag_impl(
     if existing_log is None:
         return DeletePreAuditFlagOutput(
             status=ToolStatus.VALIDATION_ERROR,
-            error_message=(
-                f"Pre-audit flag '{flag_id}' was not found in '{FLAGS_JSON_REL}'."
-            ),
+            error_message=f"Requested pre-audit flag was not found in '{FLAGS_JSON_REL}'.",
         )
 
     target: PreAuditFlag | None = None
@@ -1231,9 +1218,7 @@ def delete_pre_audit_flag_impl(
     if target is None:
         return DeletePreAuditFlagOutput(
             status=ToolStatus.VALIDATION_ERROR,
-            error_message=(
-                f"Pre-audit flag '{flag_id}' was not found in '{FLAGS_JSON_REL}'."
-            ),
+            error_message=f"Requested pre-audit flag was not found in '{FLAGS_JSON_REL}'.",
         )
 
     ordered_flags = tuple(
@@ -1450,7 +1435,11 @@ def export_review_artifact_impl(
         return ExportReviewArtifactOutput(
             status=ToolStatus.VALIDATION_ERROR,
             artifact_format=request.artifact_format,
-            error_message=str(exc),
+            error_message=sanitize_error_for_egress(
+                str(exc),
+                workspace_dir=workspace_dir,
+                raw_paths=request.raw_input_paths,
+            ),
         )
 
     # Fail closed on non-audit / insufficient baseline / failed grounding.
@@ -1496,7 +1485,13 @@ def export_review_artifact_impl(
     if fmt == "ZIP":
         insufficient_exc = reporting.AuditBundleInsufficientDataError
         export_bundle_fn = reporting.export_audit_evidence_bundle
-        raw_inputs = {p.name: p for p in resolved_raw_paths}
+        raw_inputs: dict[str, Path] = {}
+        for idx, p in enumerate(resolved_raw_paths):
+            ext = p.suffix.lower() if p.suffix else ".dat"
+            key = f"raw_src_{_sha256_file_hex(p)[:8]}{ext}"
+            if key in raw_inputs:
+                key = f"raw_src_{_sha256_file_hex(p)[:8]}_{idx}{ext}"
+            raw_inputs[key] = p
         weather_payloads: dict[str, bytes] = {}
         if request.weather_series is not None:
             weather_payloads["weather_series.json"] = (
@@ -1571,13 +1566,21 @@ def export_review_artifact_impl(
             return ExportReviewArtifactOutput(
                 status=ToolStatus.INSUFFICIENT_DATA,
                 artifact_format=fmt,
-                error_message=str(exc),
+                error_message=sanitize_error_for_egress(
+                    str(exc),
+                    workspace_dir=workspace_dir,
+                    raw_paths=request.raw_input_paths,
+                ),
             )
         except (OSError, TypeError, ValueError) as exc:
             return ExportReviewArtifactOutput(
                 status=ToolStatus.VALIDATION_ERROR,
                 artifact_format=fmt,
-                error_message=str(exc),
+                error_message=sanitize_error_for_egress(
+                    str(exc),
+                    workspace_dir=workspace_dir,
+                    raw_paths=request.raw_input_paths,
+                ),
             )
 
         written = Path(bundle_res.bundle_path)

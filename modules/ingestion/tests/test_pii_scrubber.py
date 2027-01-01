@@ -26,6 +26,7 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
 from contracts import SCHEMA_VERSION, PiiRedactionSummary, ProfileMeterFileInput, ToolStatus
 from modules.ingestion import (
     PII_TOKEN_MAP_REL_PATH,
+    REVERSIBLE_TOKEN_RE,
     FileLoadError,
     PiiTokenizer,
     SchemaMappingError,
@@ -258,9 +259,9 @@ def test_csv_zero_pii_leakage_and_math_preserved(tmp_path: Path) -> None:
     )
     assert profile.pii_redaction is not None
     assert profile.pii_redaction.redaction_applied is True
-    assert profile.pii_redaction.token_map_rel_path == PII_TOKEN_MAP_REL_PATH
-    assert profile.pii_redaction.total_redactions >= 4
-    assert map_path.exists()
+    assert profile.pii_redaction.token_map_rel_path is None
+    assert not map_path.exists()
+    assert not REVERSIBLE_TOKEN_RE.search(dumped)
 
     # Numeric integrity & zero-dropout span preserved
     assert profile.total_intervals == 366
@@ -268,17 +269,17 @@ def test_csv_zero_pii_leakage_and_math_preserved(tmp_path: Path) -> None:
     assert len(profile.zero_dropout_spans) == 1
     assert profile.zero_dropout_spans[0].converted_to_null is True
     assert "884421" not in profile.zero_dropout_spans[0].evidence
-    assert "METER_" in profile.zero_dropout_spans[0].evidence
+    assert "companion_channel_1" in profile.zero_dropout_spans[0].evidence
     assert profile.normalized_series is not None
     assert len(profile.normalized_series.points) == 366
 
-    # SchemaMappingError must also scrub raw column headers
+    # SchemaMappingError must also suppress raw column headers
     tok = PiiTokenizer()
     with pytest.raises(SchemaMappingError) as exc_info:
         map_columns(["Acct 100234567 - foo", "123 Main St label"], pii_tokenizer=tok)
     _assert_no_forbidden(str(exc_info.value), ["100234567", "123 Main St"])
 
-    # Pre/Post stability via same persisted token map
+    # Pre/Post stability via canonical allowlist projection
     post_csv = raw_dir / "Post_Acme_Corp_Acct98765.csv"
     post_rows = ["Date,Acct 100234567 - kWh"] + [
         f"{(datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=i)).strftime('%Y-%m-%d')},80.0"
@@ -286,7 +287,8 @@ def test_csv_zero_pii_leakage_and_math_preserved(tmp_path: Path) -> None:
     ]
     post_csv.write_text("\n".join(post_rows), encoding="utf-8")
     post_profile = profile_meter_file(post_csv, token_map_path=map_path)
-    assert post_profile.mapped_value_column == profile.mapped_value_column
+    assert post_profile.mapped_value_column == profile.mapped_value_column == "value"
+    assert not map_path.exists()
 
 
 def test_excel_zero_pii_leakage_in_sheet_names_and_errors(tmp_path: Path) -> None:
@@ -521,11 +523,24 @@ def test_bare_meter_serial_scrubbing_in_filename_and_text(tmp_path: Path) -> Non
     csv_path.write_text("\n".join(rows), encoding="utf-8")
 
     profile = profile_meter_file(csv_path, token_map_path=map_path)
-    assert profile.file_path == "CUST_001_ADDR_001_ACCT_001_METER_001.csv"
+    assert profile.file_path.startswith("raw/elec_src_")
+    assert profile.file_path.endswith(".csv")
     assert profile.normalized_series is not None
-    assert profile.normalized_series.site_id == "site-cust-001-addr-001-acct-001-meter-001"
-    assert profile.normalized_series.series_id == "series-cust-001-addr-001-acct-001-meter-001"
+    assert profile.normalized_series.site_id.startswith("site-elec_src_")
+    assert profile.normalized_series.series_id.startswith("series-elec_src_")
+    assert not map_path.exists()
     _assert_no_forbidden(
         profile.model_dump_json(),
-        ["Acme_Building_Corp", "123_Main_St", "Acct987654321", "987654321", "MTR-884421", "884421"],
+        [
+            "Acme_Building_Corp",
+            "123_Main_St",
+            "Acct987654321",
+            "987654321",
+            "MTR-884421",
+            "884421",
+            "CUST_001",
+            "ACCT_001",
+            "METER_001",
+            "ADDR_001",
+        ],
     )

@@ -44,9 +44,9 @@ def test_eval13_zero_pii_leakage_helper(tmp_path: Path) -> None:
     errors, metrics = evaluate_zero_pii_leakage(tmp_path)
     assert errors == []
     assert int(metrics["pii_leak_count"]) == 0
-    assert metrics["pii_token_map_persisted"] is True
+    assert metrics["pii_token_map_persisted"] is False
     assert metrics["pii_raw_immutable"] is True
-    assert metrics["pii_token_map_rel_path"] == "logs/pii_token_map.json"
+    assert metrics["pii_token_map_rel_path"] == ""
 
 
 def test_runner_cli_and_dispatch_wire_eval13(

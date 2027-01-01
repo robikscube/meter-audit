@@ -135,7 +135,7 @@ def _parse_int(text: str, field_name: str) -> int:
         return int(cleaned)
     except ValueError as exc:
         raise FileLoadError(
-            f"Invalid integer value '{cleaned}' for ESPI field '{field_name}'."
+            f"Invalid integer value for ESPI field '{field_name}' (raw text suppressed)."
         ) from exc
 
 
@@ -145,10 +145,10 @@ def _parse_float(text: str, field_name: str) -> float:
         val = float(cleaned)
     except ValueError as exc:
         raise FileLoadError(
-            f"Invalid numeric value '{cleaned}' for ESPI field '{field_name}'."
+            f"Invalid numeric value for ESPI field '{field_name}' (raw text suppressed)."
         ) from exc
     if not math.isfinite(val):
-        raise FileLoadError(f"Non-finite numeric value '{cleaned}' for ESPI field '{field_name}'.")
+        raise FileLoadError(f"Non-finite numeric value for ESPI field '{field_name}'.")
     return val
 
 
@@ -479,18 +479,17 @@ def parse_green_button_xml(
         source_label = "<inline-xml>"
     else:
         path = Path(source)
-        safe_label = tokenizer.scrub_path(path) if tokenizer is not None else path.name
+        source_label = "<source_xml>"
         if not path.exists():
-            raise FileLoadError(f"Green Button XML file not found: {safe_label}")
+            raise FileLoadError(f"Green Button XML file not found: {source_label}")
         if not path.is_file():
-            raise FileLoadError(f"Path is not a file: {safe_label}")
+            raise FileLoadError(f"Path is not a file: {source_label}")
         if path.stat().st_size > MAX_GREEN_BUTTON_XML_BYTES:
             raise FileLoadError(
-                f"Green Button XML file '{safe_label}' exceeds maximum allowed size "
+                f"Green Button XML file '{source_label}' exceeds maximum allowed size "
                 f"({MAX_GREEN_BUTTON_XML_BYTES} bytes)."
             )
         raw_bytes = path.read_bytes()
-        source_label = safe_label
 
     doc = _parse_espi_xml_bytes(raw_bytes)
     if not doc.interval_blocks:

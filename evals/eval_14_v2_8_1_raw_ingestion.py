@@ -88,7 +88,7 @@ from evals.v2_6_evals import snapshot_directory_sha256
 
 _REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 _EXPECTED_MCPB_TOOL_COUNT: Final[int] = 23
-_EXPECTED_MCPB_VERSION: Final[str] = "2.8.2"
+_EXPECTED_MCPB_VERSION: Final[str] = "2.8.3"
 _REQUIRED_OCR_MANIFEST_ARCNAME: Final[str] = "modules/ingestion/ocr_models/manifest.json"
 _ALLOWED_MCPB_DOCS: Final[frozenset[str]] = frozenset({"docs/privacy_deployment_brief.md"})
 _FORBIDDEN_MCPB_PREFIXES: Final[tuple[str, ...]] = (

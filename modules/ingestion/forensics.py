@@ -779,26 +779,22 @@ def _check_ct_meter_swap_and_solar(
     solar_flagged = False
     needs_review = False
 
-    # (g1) Explicit mid-series meter_id swap
-    prev_mid: str | None = None
+    # (g1) Explicit mid-series meter_id swap (v2.8.3: non-reversible ordinal slots only)
+    _ = tokenizer
+    slot_by_raw: dict[str, str] = {}
+    prev_slot: str | None = None
     for idx, row in enumerate(rows):
         if row.meter_id is None or not row.meter_id.strip():
             continue
         curr_mid = row.meter_id.strip()
-        if prev_mid is not None and curr_mid != prev_mid:
+        curr_slot = slot_by_raw.get(curr_mid)
+        if curr_slot is None:
+            curr_slot = f"meter_slot_{len(slot_by_raw) + 1}"
+            slot_by_raw[curr_mid] = curr_slot
+        if prev_slot is not None and curr_slot != prev_slot:
             ct_swap_flags += 1
             needs_review = True
             row_flags[idx].append("METER_SWAP_DETECTED")
-            tok_prev = (
-                tokenizer.tokenize(prev_mid, "meter_serial")
-                if tokenizer is not None
-                else prev_mid
-            )
-            tok_curr = (
-                tokenizer.tokenize(curr_mid, "meter_serial")
-                if tokenizer is not None
-                else curr_mid
-            )
             swap_date = _local_date(row.timestamp, tz)
             warnings.append(
                 ForensicWarning(
@@ -806,25 +802,25 @@ def _check_ct_meter_swap_and_solar(
                     severity="warning",
                     message=(
                         f"Mid-series meter identifier transition detected on "
-                        f"{swap_date.isoformat()}: {tok_prev} -> {tok_curr}."
+                        f"{swap_date.isoformat()}: {prev_slot} -> {curr_slot}."
                     ),
                     row_indices=(idx,),
                     period_start=swap_date,
                     period_end=swap_date,
-                    metrics={"from_meter": tok_prev, "to_meter": tok_curr},
+                    metrics={"from_meter": prev_slot, "to_meter": curr_slot},
                 )
             )
             audit.record(
                 "meter_swap_detection",
                 (
                     f"Detected mid-series meter swap on {swap_date.isoformat()} "
-                    f"({tok_prev} -> {tok_curr})."
+                    f"({prev_slot} -> {curr_slot})."
                 ),
-                source_field="meter_id",
+                source_field="meter_slot",
                 target_field="forensic_flags",
                 affected_rows=1,
             )
-        prev_mid = curr_mid
+        prev_slot = curr_slot
 
     # (g2) Persistent CT / multiplier step shift (rolling adjacent medians, low intra-window CV)
     # Build intensity series: (row_idx, local_date, daily_intensity)
@@ -1315,11 +1311,7 @@ def run_forensic_preflight(
         local_audit,
     )
 
-    # Scrub warning messages through PII tokenizer if attached
-    if tokenizer is not None:
-        warnings = [
-            w.model_copy(update={"message": tokenizer.scrub_text(w.message)}) for w in warnings
-        ]
+    # Warnings are strictly constructed from non-PII engineering metrics & ordinal slots.
 
     reconciliation = IngestionReconciliationSummary(
         invoice_checksum=checksum_summary,

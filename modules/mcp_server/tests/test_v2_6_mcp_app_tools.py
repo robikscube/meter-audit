@@ -304,12 +304,12 @@ def test_paginate_meter_rows_large_csv_filter_sort_and_xlsx(tmp_path: Path) -> N
             vals = [row.consumption_value for row in flt.rows if row.consumption_value is not None]
             assert vals == sorted(vals, reverse=True)
 
-            # Search query + nulls-last ordering on consumption_value.
+            # Search query on allowlisted status + nulls-last ordering on consumption_value.
             srch_res = await client.call_tool(
                 "paginate_meter_rows",
                 {
                     "file_path": "raw/ami_1600.csv",
-                    "search_query": "sensor_gap_",
+                    "search_query": "dropout",
                     "sort_by": "consumption_value",
                     "sort_dir": "asc",
                     "limit": 20,
@@ -320,6 +320,7 @@ def test_paginate_meter_rows_large_csv_filter_sort_and_xlsx(tmp_path: Path) -> N
             assert srch.total_rows > 0
             assert all(row.status == "dropout" for row in srch.rows)
             assert all(row.consumption_value is None for row in srch.rows)
+            assert all(row.source_note == "" for row in srch.rows)
 
             # Fuel filter yields zero for electricity-only CSV.
             gas_empty_res = await client.call_tool(
@@ -370,26 +371,29 @@ def test_paginate_meter_rows_enforces_strict_1mib_budget_and_shrinks(tmp_path: P
         lines.append(f"{(start + timedelta(days=i)).isoformat()},{100.0 + i},{note_20k}")
     big_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # Free-text note column is dropped by v2.8.3 allowlist; test binary-search budget shrink.
     out = paginate_meter_rows_impl(
         PaginateMeterRowsInput(file_path="raw/wide_notes.csv", offset=0, limit=80),
         workspace_dir=workspace,
+        max_bytes=2_000,
     )
     assert out.status == ToolStatus.OK
     assert out.total_rows == 80
     assert 0 < len(out.rows) < 80
     assert out.has_more is True
-    assert len(out.model_dump_json().encode("utf-8")) < MAX_PAGINATED_PAYLOAD_BYTES
+    assert all(r.source_note == "" for r in out.rows)
+    assert len(out.model_dump_json().encode("utf-8")) < 2_000
 
     # Even a single row larger than budget must fail closed with VALIDATION_ERROR.
     single_row_csv = workspace / "raw" / "single_row.csv"
     single_row_csv.write_text(
-        f"date,kwh,note\n2024-01-01,100.0,{'z' * 5_000}\n",
+        "date,kwh,note\n2024-01-01,100.0,ignored_free_text\n",
         encoding="utf-8",
     )
     too_big = paginate_meter_rows_impl(
         PaginateMeterRowsInput(file_path="raw/single_row.csv", offset=0, limit=10),
         workspace_dir=workspace,
-        max_bytes=1_000,
+        max_bytes=50,
     )
     assert too_big.status == ToolStatus.VALIDATION_ERROR
     assert too_big.rows == ()
@@ -399,7 +403,7 @@ def test_paginate_meter_rows_enforces_strict_1mib_budget_and_shrinks(tmp_path: P
     # CSV bomb (>128 KiB single field) also fails closed cleanly via csv.field_size_limit.
     huge_row_csv = workspace / "raw" / "huge_single.csv"
     huge_row_csv.write_text(
-        f"date,kwh,note\n2024-01-01,100.0,{'z' * (MAX_PAGINATED_PAYLOAD_BYTES + 100)}\n",
+        f"date,kwh,note\n2024-01-01,100.0,{'z' * (131_072 + 100)}\n",
         encoding="utf-8",
     )
     csv_bomb = paginate_meter_rows_impl(

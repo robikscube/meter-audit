@@ -46,8 +46,10 @@ def test_utf8_bom_preamble_footer_and_audit_trail(tmp_path: Path) -> None:
 
     profile = profile_meter_file(csv_path)
 
-    assert profile.mapped_timestamp_column == "Billing Date"
-    assert profile.mapped_value_column == "Total Usage (kWh)"
+    assert profile.mapped_timestamp_column == "timestamp_start"
+    assert profile.mapped_value_column == "value"
+    assert "Billing Date" not in profile.detected_columns
+    assert "Cost ($)" not in profile.detected_columns
     assert profile.detected_unit == EnergyUnit.KWH
     assert profile.granularity == Granularity.MONTHLY
     assert profile.total_intervals == 12
@@ -144,8 +146,8 @@ def test_column_hints_override_ambiguous_headers(tmp_path: Path) -> None:
         csv_path,
         column_hints={"timestamp": "dt_col", "value": "metric_b", "unit": "kWh"},
     )
-    assert profile.mapped_timestamp_column == "dt_col"
-    assert profile.mapped_value_column == "metric_b"
+    assert profile.mapped_timestamp_column == "timestamp_start"
+    assert profile.mapped_value_column == "value"
     assert profile.normalized_series is not None
     assert profile.normalized_series.points[0].value == pytest.approx(1200.0)
 
@@ -184,5 +186,7 @@ def test_excel_with_datetime_cells_and_duplicate_headers(tmp_path: Path) -> None
     wb.save(path)
 
     profile = profile_meter_file(path, min_required_days=10)
-    assert "Note_2" in profile.detected_columns
+    # v2.8.3 strict allowlist drops unmapped free-text Note columns while preserving audit step.
+    assert "Note_2" not in profile.detected_columns
+    assert profile.detected_columns == ("timestamp_start", "value")
     assert any(r.step == "header_sanitization" for r in profile.audit_trail)

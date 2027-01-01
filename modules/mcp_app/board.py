@@ -106,9 +106,16 @@ def _default_exports(*, site_id: str, audit_ready: bool) -> tuple[ExportArtifact
 
 def strip_meter_profile_for_view(profile: MeterProfile) -> MeterProfile:
     """Return a copy of ``MeterProfile`` with ``normalized_series`` stripped for view size."""
-    if profile.normalized_series is None:
+    updates: dict[str, object] = {}
+    if profile.normalized_series is not None:
+        updates["normalized_series"] = None
+    if profile.pii_redaction is not None and profile.pii_redaction.token_map_rel_path is not None:
+        updates["pii_redaction"] = profile.pii_redaction.model_copy(
+            update={"token_map_rel_path": None}
+        )
+    if not updates:
         return profile
-    return profile.model_copy(update={"normalized_series": None})
+    return profile.model_copy(update=updates)
 
 
 def _truncate_markdown_for_view(

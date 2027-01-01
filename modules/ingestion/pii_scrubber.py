@@ -1,9 +1,12 @@
-"""Pure-stdlib deterministic local PII tokenizer and bilingual EN/FR scrubber.
+"""Legacy pure-stdlib deterministic local PII tokenizer and bilingual EN/FR scrubber.
 
-Prevents customer legal names, utility account numbers, meter serial numbers,
-civic addresses, emails, and phone numbers from transiting LLM tool responses
-while persisting a reversible local lookup map strictly under
-``logs/pii_token_map.json`` (never returned in MCP tool outputs).
+.. deprecated:: 2.8.3
+   Retired from all runtime MCP egress paths in Gate 2.8.3 (``v2.8.3``). Runtime
+   ingestion, server, and review-board paths now enforce strict allowlist-only column/field
+   projection and one-way opaque SHA-256 source handles (see ``modules.ingestion.allowlist``)
+   with zero ``logs/pii_token_map.json`` creation and zero reversible tokens
+   (``CUST_001``/``ACCT_001``/``METER_001``/``ADDR_001``) in LLM-visible outputs.
+   Retained solely for backwards compatibility with isolated legacy unit tests.
 
 Zero external dependencies (stdlib only).
 """
@@ -331,7 +334,7 @@ def _clean_filename_stem(stem: str) -> str:
 
 
 class PiiTokenizer:
-    """Deterministic per-category PII tokenizer with reversible in-memory mapping."""
+    """Legacy per-category PII tokenizer (retired from runtime MCP egress in v2.8.3)."""
 
     def __init__(self) -> None:
         self._key_to_token: dict[tuple[_InternalCategory, str], str] = {}
@@ -600,7 +603,7 @@ def load_or_create_tokenizer(resolved_path: Path | None = None) -> PiiTokenizer:
 
 
 def persist_pii_token_map(token_map: Mapping[str, Any], resolved_path: Path) -> Path:
-    """Atomically write the reversible PII token map to disk with 0600 permissions on POSIX."""
+    """Legacy helper (unused by v2.8.3+ runtime): atomically write a PII token map."""
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(dict(token_map), indent=2, ensure_ascii=False) + "\n"
     fd, tmp_name = tempfile.mkstemp(

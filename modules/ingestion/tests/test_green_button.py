@@ -216,7 +216,9 @@ def test_parse_us_gas_therms_and_ccf_and_inline_base64() -> None:
     )
     assert out.status == ToolStatus.INSUFFICIENT_DATA  # only 10 days
     assert out.profile is not None
-    assert out.profile.file_path == "us_gas.xml"
+    assert out.profile.file_path.startswith("raw/gas_src_")
+    assert out.profile.file_path.endswith(".xml")
+    assert "us_gas" not in out.profile.file_path
     assert out.profile.detected_unit == EnergyUnit.CCF
     assert out.profile.normalized_series is not None
     assert out.profile.normalized_series.hhv_region == "US"

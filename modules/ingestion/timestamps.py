@@ -240,7 +240,9 @@ def _parse_single_timestamp(
     if month_match:
         year, month = int(month_match.group(1)), int(month_match.group(2))
         if not 1 <= month <= 12:
-            raise TimestampNormalizationError(f"Invalid month value in timestamp '{text}'.")
+            raise TimestampNormalizationError(
+                "Invalid month value in timestamp cell (raw cell text suppressed)."
+            )
         return pd.Timestamp(datetime(year, month, 1)), False, True
 
     if _TEXT_MONTH_RE.match(text):
@@ -249,7 +251,7 @@ def _parse_single_timestamp(
             return pd.Timestamp(datetime(ts.year, ts.month, 1)), False, True
         except Exception as exc:
             raise TimestampNormalizationError(
-                f"Failed to parse month label '{text}': {exc}"
+                "Failed to parse month label cell (unparseable format; raw cell text suppressed)."
             ) from exc
 
     try:
@@ -260,11 +262,13 @@ def _parse_single_timestamp(
             parsed = pd.to_datetime(text, dayfirst=dayfirst)
     except Exception as exc:
         raise TimestampNormalizationError(
-            f"Failed to parse timestamp '{text}': {exc}"
+            "Failed to parse timestamp cell (unparseable format; raw cell text suppressed)."
         ) from exc
 
     if pd.isna(parsed):
-        raise TimestampNormalizationError(f"Timestamp '{text}' parsed as NaT.")
+        raise TimestampNormalizationError(
+            "Timestamp cell parsed as NaT (raw cell text suppressed)."
+        )
     return pd.Timestamp(parsed), False, False
 
 
