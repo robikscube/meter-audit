@@ -263,6 +263,8 @@ export function FullscreenReviewBoard({
                 mode={isExploratory ? "exploratory" : "audit_ready"}
                 siteId={siteId}
                 series={series}
+                tempScatterPoints={isExploratory ? [] : data.temp_scatter_points}
+                tempCfCurve={isExploratory ? [] : data.temp_cf_curve}
                 dateGaps={isExploratory ? data.exploratory.date_gaps : []}
                 missingMonthBands={isExploratory ? data.exploratory.missing_month_bands : []}
                 nreChangePoints={isExploratory ? [] : data.nre_result.change_points}

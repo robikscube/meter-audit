@@ -1,0 +1,59 @@
+{
+  "additionalProperties": false,
+  "description": "Pre-computed Energy-vs-Temperature point/bin for the read-only Temp Scatter lens.",
+  "properties": {
+    "cf_kwh": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cf Kwh"
+    },
+    "date": {
+      "minLength": 1,
+      "title": "Date",
+      "type": "string"
+    },
+    "post_kwh": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Post Kwh"
+    },
+    "pre_kwh": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pre Kwh"
+    },
+    "temp_c": {
+      "ge": -90.0,
+      "le": 70.0,
+      "title": "Temp C",
+      "type": "number"
+    }
+  },
+  "required": [
+    "date",
+    "temp_c"
+  ],
+  "title": "TempScatterPoint",
+  "type": "object"
+}

@@ -2,10 +2,67 @@
 
 from __future__ import annotations
 
+import re
+
 from contracts.mcp_app import NOT_AUDIT_READY_BANNER, ReviewBoardPayload
 from modules.mcp_app.csp import (
     MAX_INITIAL_PAYLOAD_BYTES,
     escape_json_for_html_script,
+)
+
+_CSS_STRING_OR_COMMENT_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/',
+    re.DOTALL,
+)
+_CSS_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+_CSS_WHITESPACE_RE = re.compile(r"\s+")
+_CSS_COLON_SPACE_RE = re.compile(r":\s+")
+_CSS_PUNCT_SPACE_RE = re.compile(r"\s*([{};,])\s*")
+_CSS_TRAILING_SEMI_RE = re.compile(r";}")
+_JS_WHITESPACE_RE = re.compile(r"\s+")
+_JS_PUNCT_SPACE_RE = re.compile(r"\s*([{}()\[\];,:?=+\-*/%<>!&|^~])\s*")
+_JS_GUARDED_PLUS_RE = re.compile(r"(\+)\s+(\+)")
+_JS_GUARDED_MINUS_RE = re.compile(r"(-)\s+(-)")
+_JS_GUARDED_SLASH_RE = re.compile(r"(/)\s+(/)")
+_JS_GUARD_SENTINEL = "\x00"
+_JS_REGEX_PREFIX_TOKENS: frozenset[str] = frozenset(
+    {
+        "(",
+        "[",
+        "{",
+        ",",
+        ";",
+        ":",
+        "=",
+        "!",
+        "&",
+        "|",
+        "?",
+        "+",
+        "-",
+        "*",
+        "%",
+        "^",
+        "~",
+        "<",
+        ">",
+    }
+)
+_JS_REGEX_PREFIX_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "return",
+        "case",
+        "throw",
+        "typeof",
+        "void",
+        "delete",
+        "in",
+        "of",
+        "instanceof",
+        "new",
+        "else",
+        "do",
+    }
 )
 
 _BOARD_CSS = r"""
@@ -45,6 +102,8 @@ _BOARD_CSS = r"""
   --ma-data-counterfactual: light-dark(oklch(0.48 0.02 255), oklch(0.78 0.02 255));
   --ma-data-gap: light-dark(oklch(0.58 0.02 255), oklch(0.62 0.02 255));
   --ma-data-gap-fill: light-dark(oklch(0.88 0.01 255 / 0.45), oklch(0.32 0.01 255 / 0.45));
+  --ma-data-cold: light-dark(oklch(0.56 0.11 235), oklch(0.70 0.11 230));
+  --ma-data-cold-fill: light-dark(oklch(0.82 0.08 235 / 0.24), oklch(0.38 0.09 235 / 0.26));
   --ma-data-nre: light-dark(oklch(0.58 0.17 55), oklch(0.78 0.16 65));
   --ma-data-nre-bg: light-dark(oklch(0.95 0.05 70), oklch(0.28 0.06 60));
   --ma-audit-fail: light-dark(oklch(0.50 0.21 25), oklch(0.68 0.20 25));
@@ -95,10 +154,6 @@ body {
   overflow: hidden;
 }
 
-.ma-shell[data-display-mode="inline"] {
-  max-height: 320px;
-}
-
 .ma-shell[data-display-mode="fullscreen"] {
   min-height: 100vh;
   border-radius: 0;
@@ -124,11 +179,6 @@ body {
   border-bottom: 2px solid var(--ma-audit-fail);
 }
 
-.ma-banner-ok {
-  background: var(--ma-bg-subtle);
-  color: var(--ma-text-primary);
-}
-
 .ma-pill {
   display: inline-flex;
   align-items: center;
@@ -146,6 +196,12 @@ body {
   border-color: var(--ma-audit-fail);
   color: var(--ma-audit-fail-text);
   background: var(--ma-audit-fail-bg);
+}
+
+.ma-pill-pass {
+  border-color: light-dark(oklch(0.68 0.14 148), oklch(0.58 0.13 148));
+  background: light-dark(oklch(0.95 0.05 148), oklch(0.27 0.06 148));
+  color: light-dark(oklch(0.32 0.11 148), oklch(0.88 0.09 148));
 }
 
 .ma-pill-nre {
@@ -202,11 +258,8 @@ body {
   font-weight: 600;
 }
 
-.ma-inline-body {
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.ma-kpi-wrap {
+  padding: 6px 12px 4px;
 }
 
 .ma-kpi-strip {
@@ -243,11 +296,25 @@ body {
   text-overflow: ellipsis;
 }
 
-.ma-inline-footer {
+.ma-kpi-sub {
+  font-size: 10px;
+  color: var(--ma-text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ma-assumption-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ma-border-subtle);
+  font-size: 11px;
 }
 
 .ma-sparkline-wrap {
@@ -268,15 +335,26 @@ body {
   height: 100%;
 }
 
-.ma-topbar {
+.ma-island-wrap {
+  padding: 10px 12px 4px;
+  background: transparent;
+}
+
+.ma-island-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ma-border-subtle);
-  background: var(--ma-bg-subtle);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--ma-bg-elevated);
+  border: 1px solid var(--ma-border-strong);
+  box-shadow: 0 2px 10px light-dark(rgb(0 0 0 / 0.07), rgb(0 0 0 / 0.28));
+}
+
+.ma-island-bar .ma-btn {
+  border-radius: 999px;
 }
 
 .ma-topbar-group {
@@ -294,6 +372,7 @@ body {
 
 .ma-workspace {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 440px;
 }
@@ -306,11 +385,13 @@ body {
 }
 
 .ma-rail {
-  width: 280px;
+  width: 100%;
+  max-width: none;
   flex-shrink: 0;
-  border-left: 1px solid var(--ma-border-subtle);
+  border-left: none;
+  border-top: 1px solid var(--ma-border-subtle);
   background: var(--ma-bg-subtle);
-  padding: 10px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -318,6 +399,49 @@ body {
 }
 
 .ma-rail[hidden] {
+  display: none;
+}
+
+.ma-flags-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+}
+
+.ma-rail-resizer {
+  width: 100%;
+  height: 10px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  position: relative;
+  background: transparent;
+  user-select: none;
+  touch-action: none;
+}
+
+.ma-rail-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--ma-border-strong);
+  opacity: 0.65;
+  transition: background 120ms ease, opacity 120ms ease, width 120ms ease;
+}
+
+.ma-rail-resizer:hover::after,
+.ma-rail-resizer:focus-visible::after,
+.ma-rail-resizer[data-dragging="true"]::after {
+  background: var(--ma-markup-accent);
+  opacity: 1;
+  width: 68px;
+}
+
+.ma-rail-resizer[hidden] {
   display: none;
 }
 
@@ -412,11 +536,74 @@ body {
   background: var(--ma-data-gap-fill);
 }
 
+.ma-swatch-cold {
+  width: 12px;
+  height: 10px;
+  border: 1px dashed var(--ma-data-cold);
+  background: var(--ma-data-cold-fill);
+}
+
 .ma-swatch-nre {
   width: 9px;
   height: 9px;
   transform: rotate(45deg);
   background: var(--ma-data-nre);
+}
+
+.ma-swatch-pre {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.8px solid var(--ma-text-secondary);
+  background: transparent;
+}
+
+.ma-swatch-post {
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: var(--ma-data-actual);
+}
+
+.ma-seg-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ma-border-strong);
+  border-radius: var(--ma-radius-sm);
+  background: var(--ma-bg-subtle);
+  padding: 2px;
+  gap: 2px;
+}
+
+.ma-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ma-text-secondary);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-family: var(--ma-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ma-seg-btn[aria-pressed="true"] {
+  background: var(--ma-bg-elevated);
+  color: var(--ma-text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.ma-scatter-pt {
+  cursor: pointer;
+}
+
+.ma-chart-card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .ma-swatch-markup {
@@ -812,16 +999,11 @@ body {
 }
 
 @media (max-width: 780px) {
+  .ma-island-bar {
+    border-radius: var(--ma-radius-lg);
+  }
   .ma-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ma-workspace {
-    flex-direction: column;
-  }
-  .ma-rail {
-    width: 100%;
-    border-left: none;
-    border-top: 1px solid var(--ma-border-subtle);
   }
 }
 """
@@ -848,8 +1030,6 @@ _BOARD_JS = r"""
 
   var I18N = {
     en: {
-      expand: "Expand Review Board",
-      exitFullscreen: "Exit Fullscreen",
       flags: "Pre-Audit Flags",
       tabChart: "Time-Series & Anomaly Board",
       tabTable: "Bill / Interval Table Inspector",
@@ -893,21 +1073,38 @@ _BOARD_JS = r"""
       checklistTitle: "ISO 50015 / IPMVP Option C Checklist",
       exportsTitle: "Workspace /exports/ Artifacts",
       nreTitle: "Detected Change Points & Cold-Climate Slope Breaks",
-      auditReady: "AUDIT-READY",
       ashraePass: "ASHRAE G14 PASS",
       ashraeFail: "ASHRAE G14 CHECK",
+      statusPass: "PASS",
+      statusCheck: "CHECK",
+      programComplianceTitle: "Regional Program Compliance",
+      mdsTitle: "ASHRAE Annex B MDS Triage",
+      lbnlRule1Prefix: "LBNL Rule 1 NRE Filter:",
+      informationalTag: "info",
       avoidedKwh: "Avoided Energy",
       savingsPct: "Savings %",
       costSaved: "Cost Saved",
       co2Saved: "CO2e Saved",
+      notSetHint: "Not set — specify in chat",
+      flatRatePrefix: "Flat",
+      tariffPrefix: "Tariff:",
+      manualFactor: "Manual",
+      assumptionsTitle: "Rate & CO2e Assumptions",
       observedDays: "Observed Days",
       missingMonths: "Missing Months",
       dateGaps: "Date Gaps",
       zeroDropouts: "Zero Dropouts",
-      actualLegend: "Actual (solid)",
-      cfLegend: "Counterfactual (dashed)",
-      gapLegend: "Missing gap (hatched)",
-      nreLegend: "NRE / < -15°C break (diamond)",
+      actualLegend: "Actual",
+      cfLegend: "Counterfactual",
+      gapLegend: "Missing gap",
+      coldLegend: "< -15°C regime",
+      nreLegend: "NRE",
+      preLegend: "Pre Observed",
+      postLegend: "Post Observed",
+      cfCurveLegend: "OpenDSM Counterfactual",
+      lensTimeSeries: "Time Series",
+      lensTempScatter: "Temp Scatter",
+      scatterHint: "Read-only lens: click a point to inspect its date on Time Series.",
       markupLegend: "Markup selection",
       markupHint:
         "Drag horizontally across the chart or use the range selector to flag an interval.",
@@ -916,8 +1113,6 @@ _BOARD_JS = r"""
       dismissError: "Dismiss"
     },
     fr: {
-      expand: "Ouvrir le panneau",
-      exitFullscreen: "Quitter plein écran",
       flags: "Marqueurs pré-audit",
       tabChart: "Séries temporelles et anomalies",
       tabTable: "Inspecteur factures / intervalles",
@@ -961,21 +1156,38 @@ _BOARD_JS = r"""
       checklistTitle: "Liste ISO 50015 / IPMVP Option C",
       exportsTitle: "Artefacts /exports/ de l'espace de travail",
       nreTitle: "Points de rupture et cassures de pente < -15 °C",
-      auditReady: "PRÊT POUR AUDIT",
       ashraePass: "ASHRAE G14 RÉUSSI",
       ashraeFail: "ASHRAE G14 À VÉRIFIER",
+      statusPass: "CONFORME",
+      statusCheck: "À VÉRIFIER",
+      programComplianceTitle: "Conformité au programme régional",
+      mdsTitle: "Triage MDS (Annexe B ASHRAE)",
+      lbnlRule1Prefix: "Filtre NRE Règle 1 LBNL :",
+      informationalTag: "info",
       avoidedKwh: "Énergie évitée",
       savingsPct: "Économies %",
       costSaved: "Coûts économisés",
       co2Saved: "CO2e évité",
+      notSetHint: "Non défini — préciser dans le chat",
+      flatRatePrefix: "Forfait",
+      tariffPrefix: "Tarif :",
+      manualFactor: "Manuel",
+      assumptionsTitle: "Hypothèses tarifaires et CO2e",
       observedDays: "Jours observés",
       missingMonths: "Mois manquants",
       dateGaps: "Écarts de dates",
       zeroDropouts: "Coupures à zéro",
-      actualLegend: "Réel (continu)",
-      cfLegend: "Contrefactuel (pointillé)",
-      gapLegend: "Écart (hachuré)",
-      nreLegend: "Rupture NRE / < -15 °C (losange)",
+      actualLegend: "Réel",
+      cfLegend: "Contrefactuel",
+      gapLegend: "Écart",
+      coldLegend: "Régime < -15 °C",
+      nreLegend: "ÉNR",
+      preLegend: "Pré observé",
+      postLegend: "Post observé",
+      cfCurveLegend: "Contrefactuel OpenDSM",
+      lensTimeSeries: "Séries temporelles",
+      lensTempScatter: "Nuage temp.",
+      scatterHint: "Lecture seule : cliquez sur un point pour voir sa date.",
       markupLegend: "Sélection active",
       markupHint: "Glissez sur le graphique ou utilisez le sélecteur pour marquer un intervalle.",
       readonlyNote: "Lecture seule : les marqueurs ne modifient jamais /raw/ ni les calculs.",
@@ -1047,10 +1259,13 @@ _BOARD_JS = r"""
 
   var state = {
     payload: null,
-    displayMode: "inline",
+    displayMode: "fullscreen",
     locale: "en",
     activeTab: "chart",
+    chartLens: "time_series",
+    focusedDate: null,
     railOpen: true,
+    railHeightPx: null,
     errorMessage: null,
     selection: null,
     dragStartIdx: null,
@@ -1261,19 +1476,6 @@ _BOARD_JS = r"""
     });
   }
 
-  function requestDisplayMode(mode) {
-    state.displayMode = mode;
-    render();
-    sendJsonRpcRequest("ui/request-display-mode", { mode: mode }).then(function (res) {
-      if (res && (res.mode === "inline" || res.mode === "fullscreen")) {
-        state.displayMode = res.mode;
-        render();
-      }
-    }).catch(function (err) {
-      setError(err.message);
-    });
-  }
-
   function syncMarkupContext(selection) {
     if (!selection) return;
     sendJsonRpcRequest("ui/update-model-context", {
@@ -1320,8 +1522,12 @@ _BOARD_JS = r"""
       var data = extractToolResult(res);
       if (!data || data.offlinePreview) return;
       if (data.status === "ok" && Array.isArray(data.rows)) {
-        state.tableRows = data.rows;
-        state.totalRowCount = Number(data.total_rows || data.rows.length);
+        state.tableRows = data.rows.map(function (r) {
+          if (!r.status) r.status = "ok";
+          if (r.source_note === undefined || r.source_note === null) r.source_note = "";
+          return r;
+        });
+        state.totalRowCount = Number(data.total_rows || state.tableRows.length);
         state.tableOffset = Number(data.offset || 0);
         state.tableHasMore = Boolean(data.has_more);
         renderTableTab();
@@ -1553,6 +1759,25 @@ _BOARD_JS = r"""
       setError("Invalid ReviewBoardPayload mode received.");
       return;
     }
+    if (!raw.locale) raw.locale = "en";
+    if (!raw.aggregation_level) raw.aggregation_level = "raw";
+    if (!Array.isArray(raw.series)) raw.series = [];
+    if (!Array.isArray(raw.temp_scatter_points)) raw.temp_scatter_points = [];
+    if (!Array.isArray(raw.temp_cf_curve)) raw.temp_cf_curve = [];
+    if (!Array.isArray(raw.initial_rows)) raw.initial_rows = [];
+    if (!Array.isArray(raw.exports)) raw.exports = [];
+    if (!Array.isArray(raw.flags)) raw.flags = [];
+    if (typeof raw.total_row_count !== "number") raw.total_row_count = raw.initial_rows.length;
+    raw.series.forEach(function (pt) {
+      if (pt.is_gap === undefined || pt.is_gap === null) pt.is_gap = false;
+    });
+    raw.initial_rows.forEach(function (r) {
+      if (!r.status) r.status = "ok";
+      if (r.source_note === undefined || r.source_note === null) r.source_note = "";
+    });
+    raw.flags.forEach(function (f) {
+      if (!f.source_file) f.source_file = "logs/pre_audit_flags.json";
+    });
     if (raw.mode === "exploratory") {
       // Fail-closed defensive enforcement on incoming payloads.
       raw.audit_ready = false;
@@ -1560,21 +1785,21 @@ _BOARD_JS = r"""
       raw.warning_banner = NOT_AUDIT_READY_BANNER;
       raw.executive_report = null;
       raw.audit_comparison = null;
-      if (Array.isArray(raw.series)) {
-        raw.series.forEach(function (pt) {
-          pt.counterfactual_kwh = null;
-        });
-      }
+      raw.series.forEach(function (pt) {
+        pt.counterfactual_kwh = null;
+      });
     }
     state.payload = raw;
     state.locale = raw.locale === "fr" ? "fr" : "en";
-    state.tableRows = Array.isArray(raw.initial_rows) ? raw.initial_rows.slice() : [];
-    state.totalRowCount = Number(raw.total_row_count || state.tableRows.length);
+    state.tableRows = raw.initial_rows.slice();
+    state.totalRowCount = Number(raw.total_row_count || 0);
     state.tableOffset = 0;
     state.tableHasMore = state.tableRows.length < state.totalRowCount;
-    state.flags = Array.isArray(raw.flags) ? raw.flags.slice() : [];
+    state.flags = raw.flags.slice();
     state.activeFlagId = null;
     state.editingFlagId = null;
+    state.chartLens = "time_series";
+    state.focusedDate = null;
     state.lastSavedSummary = null;
     state.exportStatusById = {};
     state.selection = null;
@@ -1627,20 +1852,46 @@ _BOARD_JS = r"""
     }
     var sav = getActiveSavings() || {};
     var cur = sav.currency || "USD";
+    var hasCost = sav.cost_saved !== null && sav.cost_saved !== undefined;
+    var hasCo2 = sav.co2_saved_kg !== null && sav.co2_saved_kg !== undefined;
+    var costSub = "";
+    if (hasCost) {
+      if (sav.tariff_id) {
+        costSub = t("tariffPrefix") + " " + sav.tariff_id;
+      } else if (typeof sav.rate_per_kwh === "number") {
+        costSub = t("flatRatePrefix") + " " + cur + " " + fmtNum(sav.rate_per_kwh, 4) + "/kWh";
+      }
+    } else {
+      costSub = t("notSetHint");
+    }
+    var co2Sub = "";
+    if (hasCo2) {
+      var ef = sav.emission_factor_metadata;
+      if (ef) {
+        var efSrc = ef.source === "eccc_nir"
+          ? "ECCC NIR"
+          : (ef.source === "epa_egrid" ? "EPA eGRID" : t("manualFactor"));
+        co2Sub = efSrc + " " + ef.region_code + " (" + fmtNum(ef.kg_co2e_per_kwh, 3) + " kg/kWh)";
+      } else if (typeof sav.co2_factor_kg_per_kwh === "number") {
+        co2Sub = t("manualFactor") + " " + fmtNum(sav.co2_factor_kg_per_kwh, 3) + " kg/kWh";
+      }
+    } else {
+      co2Sub = t("notSetHint");
+    }
     return [
       { label: t("avoidedKwh"), value: fmtNum(sav.avoided_kwh, 0) + " " + (sav.unit || "kWh") },
       { label: t("savingsPct"), value: fmtNum(sav.savings_pct, 1) + "%" },
       {
         label: t("costSaved"),
-        value: sav.cost_saved !== null && sav.cost_saved !== undefined
-          ? cur + " " + fmtNum(sav.cost_saved, 0)
-          : "—"
+        value: hasCost ? cur + " " + fmtNum(sav.cost_saved, 0) : "—",
+        sub: costSub,
+        missing: !hasCost
       },
       {
         label: t("co2Saved"),
-        value: sav.co2_saved_kg !== null && sav.co2_saved_kg !== undefined
-          ? fmtNum(sav.co2_saved_kg, 0) + " kg"
-          : "—"
+        value: hasCo2 ? fmtNum(sav.co2_saved_kg, 0) + " kg" : "—",
+        sub: co2Sub,
+        missing: !hasCo2
       }
     ];
   }
@@ -1661,25 +1912,89 @@ _BOARD_JS = r"""
   function renderBanner(container) {
     clearNode(container);
     var p = state.payload;
-    if (!p) return;
-    if (p.mode === "exploratory") {
-      container.className = "ma-banner ma-banner-fail";
-      container.setAttribute("role", "alert");
-      container.appendChild(el("span", { text: "▲ " + NOT_AUDIT_READY_BANNER }));
-      container.appendChild(el("span", { className: "ma-pill ma-pill-fail", text: "FAIL-CLOSED" }));
-    } else {
-      var gof = getActiveGof();
-      var pass = gof ? Boolean(gof.passes_ashrae_g14) : true;
-      container.className = "ma-banner ma-banner-ok";
-      container.setAttribute("role", "status");
-      container.appendChild(el("span", { text: "● " + t("auditReady") + " — " + p.site_id }));
-      container.appendChild(
-        el("span", {
-          className: pass ? "ma-pill" : "ma-pill ma-pill-nre",
-          text: pass ? "✓ " + t("ashraePass") : "◆ " + t("ashraeFail")
-        })
-      );
+    if (!p || p.mode !== "exploratory") {
+      container.className = "";
+      container.removeAttribute("role");
+      container.hidden = true;
+      return;
     }
+    container.hidden = false;
+    container.className = "ma-banner ma-banner-fail";
+    container.setAttribute("role", "alert");
+    container.appendChild(el("span", { text: "▲ " + NOT_AUDIT_READY_BANNER }));
+    container.appendChild(el("span", { className: "ma-pill ma-pill-fail", text: "FAIL-CLOSED" }));
+  }
+
+  function buildIslandBar() {
+    var p = state.payload;
+    var gof = getActiveGof();
+    var verdict = gof && gof.program_verdict ? gof.program_verdict : null;
+    var isExp = p.mode === "exploratory";
+    var pass = verdict ? Boolean(verdict.passed) : (gof ? Boolean(gof.passes_ashrae_g14) : true);
+    var badgeText = isExp
+      ? (state.locale === "fr" ? "EXPLORATOIRE" : "EXPLORATORY")
+      : (
+        verdict
+          ? (
+            (pass ? "✓ " : "◆ ") + verdict.profile_name + " (" + verdict.vintage + ") " +
+            (pass ? t("statusPass") : t("statusCheck"))
+          )
+          : (pass ? "✓ " + t("ashraePass") : "◆ " + t("ashraeFail"))
+      );
+    var badgeClass = isExp
+      ? "ma-pill ma-pill-fail"
+      : (pass ? "ma-pill ma-pill-pass" : "ma-pill ma-pill-nre");
+    var left = el("div", { className: "ma-topbar-group" }, [
+      el("span", { className: "ma-site-title", text: p.site_id }),
+      el("span", {
+        className: badgeClass,
+        "data-program-profile": isExp
+          ? "exploratory"
+          : (verdict ? verdict.profile_id : "ashrae_14_2023"),
+        text: badgeText
+      })
+    ]);
+    var aggLevel = p.aggregation_level || "raw";
+    if (aggLevel !== "raw") {
+      var aggText = (t("aggLabels")[aggLevel] || aggLevel);
+      var badgeLabel = t("aggBadgePrefix") + aggText +
+        (p.full_resolution_available ? t("aggDrilldownNote") : "");
+      left.appendChild(el("span", {
+        className: "ma-pill ma-tabular",
+        "data-aggregation-level": aggLevel,
+        text: badgeLabel
+      }));
+    }
+    var series = p.series || [];
+    if (series.length) {
+      left.appendChild(el("span", {
+        className: "ma-muted ma-tabular",
+        text: series[0].date + " → " + series[series.length - 1].date
+      }));
+    }
+    var right = el("div", { className: "ma-topbar-group" }, [
+      el("button", {
+        type: "button",
+        className: "ma-btn",
+        text: state.locale === "en" ? "FR" : "EN",
+        "aria-label": "Toggle EN/FR locale",
+        onClick: function () {
+          state.locale = state.locale === "en" ? "fr" : "en";
+          render();
+        }
+      }),
+      el("button", {
+        type: "button",
+        className: "ma-btn",
+        text: t("flags") + " (" + state.flags.length + ")",
+        "aria-expanded": String(state.railOpen),
+        onClick: function () {
+          state.railOpen = !state.railOpen;
+          renderFlagsRail();
+        }
+      })
+    ]);
+    return el("div", { className: "ma-island-bar" }, [left, right]);
   }
 
   function buildSparklineSvg(series, isExploratory) {
@@ -1750,39 +2065,28 @@ _BOARD_JS = r"""
     return svg;
   }
 
-  function renderInlineShell() {
-    var root = document.getElementById("ma-inline-view");
-    clearNode(root);
-    var p = state.payload;
-    if (!p) return;
-
-    var banner = el("div");
-    renderBanner(banner);
-    root.appendChild(banner);
-
-    var body = el("div", { className: "ma-inline-body" });
+  function renderKpiStrip() {
+    var wrap = document.getElementById("ma-kpi-strip-wrap");
+    if (!wrap) return;
+    clearNode(wrap);
+    if (!state.payload) return;
     var kpis = el("div", { className: "ma-kpi-strip" });
-    getKpiItems().forEach(function (item) {
-      kpis.appendChild(el("div", { className: "ma-kpi-card" }, [
+    var kpiItems = getKpiItems();
+    kpiItems.forEach(function (item) {
+      var children = [
         el("div", { className: "ma-kpi-label", text: item.label }),
         el("div", { className: "ma-kpi-value", text: item.value })
-      ]));
+      ];
+      if (item.sub) {
+        children.push(el("div", {
+          className: "ma-kpi-sub",
+          title: item.sub,
+          text: item.sub
+        }));
+      }
+      kpis.appendChild(el("div", { className: "ma-kpi-card" }, children));
     });
-    body.appendChild(kpis);
-
-    var footer = el("div", { className: "ma-inline-footer" });
-    var sparkWrap = el("div", { className: "ma-sparkline-wrap" });
-    sparkWrap.appendChild(buildSparklineSvg(p.series || [], p.mode === "exploratory"));
-    footer.appendChild(sparkWrap);
-
-    footer.appendChild(el("button", {
-      type: "button",
-      className: "ma-btn ma-btn-primary",
-      text: t("expand"),
-      onClick: function () { requestDisplayMode("fullscreen"); }
-    }));
-    body.appendChild(footer);
-    root.appendChild(body);
+    wrap.appendChild(kpis);
   }
 
   function renderFullscreenChrome() {
@@ -1794,61 +2098,7 @@ _BOARD_JS = r"""
     var p = state.payload;
     if (!p) return;
 
-    var left = el("div", { className: "ma-topbar-group" }, [
-      el("span", { className: "ma-site-title", text: p.site_id }),
-      el("span", {
-        className: "ma-pill",
-        text: p.mode === "exploratory" ? "EXPLORATORY" : "IPMVP / ASHRAE G14"
-      })
-    ]);
-    if (p.aggregation_level && p.aggregation_level !== "raw") {
-      var aggText = (t("aggLabels")[p.aggregation_level] || p.aggregation_level);
-      var badgeLabel = t("aggBadgePrefix") + aggText +
-        (p.full_resolution_available ? t("aggDrilldownNote") : "");
-      left.appendChild(el("span", {
-        className: "ma-pill ma-tabular",
-        "data-aggregation-level": p.aggregation_level,
-        text: badgeLabel
-      }));
-    }
-    var series = p.series || [];
-    if (series.length) {
-      left.appendChild(el("span", {
-        className: "ma-muted ma-tabular",
-        text: series[0].date + " → " + series[series.length - 1].date
-      }));
-    }
-
-    var right = el("div", { className: "ma-topbar-group" }, [
-      el("button", {
-        type: "button",
-        className: "ma-btn",
-        text: state.locale === "en" ? "FR" : "EN",
-        "aria-label": "Toggle EN/FR locale",
-        onClick: function () {
-          state.locale = state.locale === "en" ? "fr" : "en";
-          render();
-        }
-      }),
-      el("button", {
-        type: "button",
-        className: "ma-btn",
-        text: t("flags") + " (" + state.flags.length + ")",
-        "aria-expanded": String(state.railOpen),
-        onClick: function () {
-          state.railOpen = !state.railOpen;
-          renderFlagsRail();
-        }
-      }),
-      el("button", {
-        type: "button",
-        className: "ma-btn",
-        text: t("exitFullscreen"),
-        onClick: function () { requestDisplayMode("inline"); }
-      })
-    ]);
-    topbar.appendChild(left);
-    topbar.appendChild(right);
+    topbar.appendChild(buildIslandBar());
 
     var tabChart = document.getElementById("tab-chart");
     var tabTable = document.getElementById("tab-table");
@@ -1891,7 +2141,7 @@ _BOARD_JS = r"""
       end_date: endDate,
       summary: "Selected interval " + sPt.date + " to " + ePt.date +
         " (" + (hi - lo + 1) + " points).",
-      suggested_category: sPt.is_gap || ePt.is_gap ? "gap" : "general"
+      suggested_category: Boolean(sPt.is_gap) || Boolean(ePt.is_gap) ? "gap" : "general"
     };
     state.selectedStartIdx = lo;
     state.selectedEndIdx = hi;
@@ -1914,16 +2164,43 @@ _BOARD_JS = r"""
     renderChartTab();
   }
 
+  function parseIsoDateMs(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+    if (!m) return null;
+    var ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return isNaN(ms) ? null : ms;
+  }
+
+  function resolveNearestSeriesIndex(targetDate, series, dateToIdx, maxDiffDays) {
+    if (!targetDate || !series || !series.length) return undefined;
+    var key = String(targetDate).trim();
+    if (dateToIdx && dateToIdx[key] !== undefined) return dateToIdx[key];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key) && dateToIdx && dateToIdx[key.slice(5)] !== undefined) {
+      return dateToIdx[key.slice(5)];
+    }
+    var targetMs = parseIsoDateMs(key);
+    if (targetMs === null) return undefined;
+    var maxDiffMs = (typeof maxDiffDays === "number" ? maxDiffDays : 14) * 86400000;
+    var bestIdx;
+    var bestDiff = Infinity;
+    for (var i = 0; i < series.length; i++) {
+      var ptMs = parseIsoDateMs(series[i].date);
+      if (ptMs === null) continue;
+      var diff = Math.abs(ptMs - targetMs);
+      if (diff <= maxDiffMs && diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   function resolveFlagSeriesIndices(flag, series, dateToIdx) {
     if (!flag || !series || !series.length) return null;
     var lookup = function (raw) {
       if (!raw || typeof raw !== "string") return undefined;
-      var s = raw.trim();
-      if (dateToIdx[s] !== undefined) return dateToIdx[s];
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s) && dateToIdx[s.slice(5)] !== undefined) {
-        return dateToIdx[s.slice(5)];
-      }
-      return undefined;
+      return resolveNearestSeriesIndex(raw, series, dateToIdx, 14);
     };
     var lo = lookup(flag.start_date);
     var hi = lookup(flag.end_date);
@@ -1957,16 +2234,66 @@ _BOARD_JS = r"""
     renderFlagsRail();
   }
 
-  function renderChartTab() {
-    var panel = document.getElementById("panel-chart");
-    clearNode(panel);
-    var p = state.payload;
-    if (!p) return;
+  function buildLensToggle() {
+    var makeBtn = function (lens, label) {
+      return el("button", {
+        type: "button",
+        className: "ma-seg-btn",
+        "data-chart-lens": lens,
+        "aria-pressed": state.chartLens === lens ? "true" : "false",
+        text: label,
+        onClick: function () {
+          if (state.chartLens === lens) return;
+          state.chartLens = lens;
+          renderChartTab();
+        }
+      });
+    };
+    return el("div", {
+      className: "ma-seg-toggle",
+      role: "group",
+      "aria-label": "Chart view"
+    }, [
+      makeBtn("time_series", t("lensTimeSeries")),
+      makeBtn("temp_scatter", t("lensTempScatter"))
+    ]);
+  }
 
+  function appendYGrid(svg, padL, padT, plotW, plotH, minV, maxV, yOf) {
+    for (var g = 0; g <= 4; g++) {
+      var gv = minV + (g / 4) * (maxV - minV);
+      var gy = yOf(gv);
+      svg.appendChild(svgEl("line", {
+        x1: padL, y1: gy, x2: padL + plotW, y2: gy,
+        stroke: "var(--ma-border-subtle)", "stroke-width": "1"
+      }));
+      var glbl = svgEl("text", {
+        x: padL - 6, y: gy + 4, "text-anchor": "end",
+        fill: "var(--ma-text-secondary)", "font-size": "10",
+        "font-family": "var(--ma-font-mono)"
+      });
+      glbl.textContent = fmtNum(gv, 0);
+      svg.appendChild(glbl);
+    }
+  }
+
+  function buildTimeSeriesChart(p, opts) {
     var isExp = p.mode === "exploratory";
     var series = p.series || [];
-    var card = el("div", { className: "ma-chart-card" });
+    var interactive = Boolean(opts && opts.interactive);
+    var w = (opts && opts.w) || 780;
+    var h = (opts && opts.h) || 260;
+    var padL = (opts && opts.padL) || 56;
+    var padR = (opts && opts.padR) || 42;
+    var padT = (opts && opts.padT) || 28;
+    var padB = (opts && opts.padB) || 34;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+    var patternId = (opts && opts.patternId) || "ma-gap-hatch";
+    var hoverLineId = (opts && opts.hoverLineId) || "ma-hover-line";
+    var tickMax = (opts && opts.tickMax) || 6;
 
+    var card = el("div", { className: "ma-chart-card" });
     var controls = el("div", { className: "ma-chart-controls" });
     var legend = el("div", { className: "ma-legend" }, [
       el("span", { className: "ma-legend-item" }, [
@@ -1985,25 +2312,31 @@ _BOARD_JS = r"""
       t("gapLegend")
     ]));
     legend.appendChild(el("span", { className: "ma-legend-item" }, [
+      el("span", { className: "ma-swatch ma-swatch-cold" }),
+      t("coldLegend")
+    ]));
+    legend.appendChild(el("span", { className: "ma-legend-item" }, [
       el("span", { className: "ma-swatch ma-swatch-nre" }),
       t("nreLegend")
     ]));
-    legend.appendChild(el("span", { className: "ma-legend-item" }, [
-      el("span", { className: "ma-swatch ma-swatch-markup" }),
-      t("markupLegend")
-    ]));
+    if (interactive) {
+      legend.appendChild(el("span", { className: "ma-legend-item" }, [
+        el("span", { className: "ma-swatch ma-swatch-markup" }),
+        t("markupLegend")
+      ]));
+    }
     controls.appendChild(legend);
-    controls.appendChild(el("span", { className: "ma-muted", text: t("markupHint") }));
+    var headRight = el("div", { className: "ma-chart-card-head-right" });
+    if (series.length) {
+      headRight.appendChild(el("span", {
+        className: "ma-muted ma-tabular",
+        text: series[0].date + " → " + series[series.length - 1].date +
+          " (" + series.length + " pts)"
+      }));
+    }
+    if (interactive) headRight.appendChild(buildLensToggle());
+    controls.appendChild(headRight);
     card.appendChild(controls);
-
-    var w = 780;
-    var h = 260;
-    var padL = 56;
-    var padR = 20;
-    var padT = 18;
-    var padB = 34;
-    var plotW = w - padL - padR;
-    var plotH = h - padT - padB;
 
     var svg = svgEl("svg", {
       viewBox: "0 0 " + w + " " + h,
@@ -2013,7 +2346,7 @@ _BOARD_JS = r"""
     });
     var defs = svgEl("defs");
     var pattern = svgEl("pattern", {
-      id: "ma-gap-hatch",
+      id: patternId,
       patternUnits: "userSpaceOnUse",
       width: "8",
       height: "8",
@@ -2046,190 +2379,85 @@ _BOARD_JS = r"""
     };
 
     // Grid lines
-    for (var g = 0; g <= 4; g++) {
-      var gv = minV + (g / 4) * (maxV - minV);
-      var gy = yOf(gv);
-      svg.appendChild(svgEl("line", {
-        x1: padL, y1: gy, x2: padL + plotW, y2: gy,
-        stroke: "var(--ma-border-subtle)", "stroke-width": "1"
-      }));
-      var glbl = svgEl("text", {
-        x: padL - 6, y: gy + 4, "text-anchor": "end",
-        fill: "var(--ma-text-secondary)", "font-size": "10",
-        "font-family": "var(--ma-font-mono)"
-      });
-      glbl.textContent = fmtNum(gv, 0);
-      svg.appendChild(glbl);
-    }
+    appendYGrid(svg, padL, padT, plotW, plotH, minV, maxV, yOf);
 
-    // Gap bands & zero-dropout spans (hatched)
+    // Gap bands & zero-dropout spans (hatched) + merged < -15°C cold-snap bands
     var stepW = series.length > 1 ? plotW / (series.length - 1) : plotW;
+    var coldStart = null;
+    for (var ci = 0; ci <= series.length; ci++) {
+      var isCold = ci < series.length && typeof series[ci].temperature_c === "number" &&
+        series[ci].temperature_c < -15;
+      if (isCold && coldStart === null) {
+        coldStart = ci;
+      } else if (!isCold && coldStart !== null) {
+        var cbx = Math.max(padL, xOf(coldStart) - stepW / 2);
+        var cex = Math.min(padL + plotW, xOf(ci - 1) + stepW / 2);
+        svg.appendChild(svgEl("rect", {
+          x: cbx, y: padT, width: Math.max(cex - cbx, 4), height: plotH,
+          fill: "var(--ma-data-cold-fill)", stroke: "var(--ma-data-cold)",
+          "stroke-width": "0.8", "stroke-dasharray": "3 2", "data-band": "cold-snap"
+        }));
+        coldStart = null;
+      }
+    }
     series.forEach(function (pt, i) {
       var isDropout = pt.zero_classification === "meter_dropout_zero_filled" ||
         pt.zero_classification === "suspected_meter_dropout";
-      if (pt.is_gap || isDropout) {
+      if (Boolean(pt.is_gap) || isDropout) {
         var bx = Math.max(padL, xOf(i) - stepW / 2);
         var bw = Math.min(stepW, padL + plotW - bx);
         svg.appendChild(svgEl("rect", {
           x: bx, y: padT, width: Math.max(bw, 4), height: plotH,
-          fill: "url(#ma-gap-hatch)", stroke: "var(--ma-data-gap)",
+          fill: "url(#" + patternId + ")", stroke: "var(--ma-data-gap)",
           "stroke-width": "0.8", "stroke-dasharray": "3 2"
-        }));
-      }
-      if (typeof pt.temperature_c === "number" && pt.temperature_c < -15) {
-        var tx = xOf(i);
-        svg.appendChild(svgEl("line", {
-          x1: tx, y1: padT, x2: tx, y2: padT + plotH,
-          stroke: "var(--ma-data-nre)", "stroke-width": "1", "stroke-dasharray": "2 2"
-        }));
-        svg.appendChild(svgEl("polygon", {
-          points: tx + "," + (padT + 2) + " " + (tx + 5) + "," + (padT + 10) + " " +
-            (tx - 5) + "," + (padT + 10),
-          fill: "var(--ma-data-nre)"
         }));
       }
     });
 
-    // NRE change points (vertical amber line + diamond marker)
+    // NRE change points (vertical amber line + unclipped inset diamond marker)
     var nrePoints = (p.nre_result && Array.isArray(p.nre_result.change_points))
       ? p.nre_result.change_points
       : [];
     var dateToIdx = {};
+    var nreIdxMap = {};
     series.forEach(function (pt, idx) { dateToIdx[pt.date] = idx; });
     nrePoints.forEach(function (cp) {
-      var idx = dateToIdx[cp.change_date];
+      var idx = resolveNearestSeriesIndex(cp.change_date, series, dateToIdx, 14);
       if (idx === undefined) return;
+      nreIdxMap[idx] = true;
       var cx = xOf(idx);
+      var dy = padT - 9;
       svg.appendChild(svgEl("line", {
         x1: cx, y1: padT, x2: cx, y2: padT + plotH,
         stroke: "var(--ma-data-nre)", "stroke-width": "1.6", "stroke-dasharray": "4 3"
       }));
       svg.appendChild(svgEl("polygon", {
-        points: cx + "," + (padT - 6) + " " + (cx + 6) + "," + padT + " " +
-          cx + "," + (padT + 6) + " " + (cx - 6) + "," + padT,
-        fill: "var(--ma-data-nre)"
+        points: cx + "," + (dy - 6) + " " + (cx + 6) + "," + dy + " " +
+          cx + "," + (dy + 6) + " " + (cx - 6) + "," + dy,
+        fill: "var(--ma-data-nre)", "data-marker": "nre-diamond"
       }));
     });
 
-    // Saved persistent Bluebeam flags on the chart (supports multiple comments & ranges)
-    var savedPinBoxes = [];
-    var savedChartEntries = [];
-    state.flags.forEach(function (flag, fIdx) {
-      var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
-      if (!span) return;
-      savedChartEntries.push({ flag: flag, num: fIdx + 1, lo: span.lo, hi: span.hi });
-      var isFocused = state.activeFlagId === flag.flag_id;
-      var fx1 = Math.min(xOf(span.lo), xOf(span.hi));
-      var fx2 = Math.max(xOf(span.lo), xOf(span.hi));
-      var fw = Math.max(fx2 - fx1, 8);
-      svg.appendChild(svgEl("rect", {
-        x: fx1, y: padT, width: fw, height: plotH,
-        fill: "var(--ma-markup-fill)",
-        "fill-opacity": isFocused ? "0.95" : "0.42",
-        stroke: "var(--ma-markup-accent)",
-        "stroke-width": isFocused ? "2" : "1",
-        "stroke-opacity": isFocused ? "1" : "0.65",
-        "pointer-events": "none"
-      }));
-      var pinW = 26;
-      var pinH = 16;
-      var pinX = Math.max(padL, Math.min(padL + plotW - pinW, fx1 + fw / 2 - pinW / 2));
-      var row = 0;
-      while (row < 4) {
-        var collides = false;
-        for (var pb = 0; pb < savedPinBoxes.length; pb++) {
-          var box = savedPinBoxes[pb];
-          if (box.row === row && Math.abs(box.x - pinX) < pinW + 4) {
-            collides = true;
-            break;
-          }
-        }
-        if (!collides) break;
-        row += 1;
-      }
-      var pinY = padT + 4 + row * (pinH + 3);
-      savedPinBoxes.push({ x: pinX, row: row });
-      var pinG = svgEl("g", {
-        class: "ma-chart-flag-pin",
-        role: "button",
-        tabindex: "0",
-        "aria-label": "Flag #" + (fIdx + 1) + ": " + flag.target_label + " — " + flag.note
-      });
-      pinG.appendChild(svgEl("rect", {
-        x: pinX, y: pinY, width: pinW, height: pinH, rx: "8", ry: "8",
-        fill: isFocused ? "var(--ma-markup-accent)" : "var(--ma-bg-elevated)",
-        stroke: "var(--ma-markup-accent)",
-        "stroke-width": isFocused ? "2" : "1.5"
-      }));
-      var pinTxt = svgEl("text", {
-        x: pinX + pinW / 2, y: pinY + 11.5,
-        "text-anchor": "middle",
-        fill: isFocused ? "var(--ma-bg-surface)" : "var(--ma-text-primary)",
-        "font-size": "9.5",
-        "font-weight": "700",
-        "font-family": "var(--ma-font-mono)"
-      });
-      pinTxt.textContent = "#" + (fIdx + 1);
-      pinG.appendChild(pinTxt);
-      pinG.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
-      pinG.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        focusSavedFlag(flag);
-      });
-      svg.appendChild(pinG);
-    });
-
-    // Active Bluebeam selection marquee (index-based so both YYYY-MM-DD and MM-DD render)
-    var activeMarquee = svgEl("rect", {
-      id: "ma-active-marquee",
-      x: padL, y: padT, width: 0, height: plotH,
-      fill: "var(--ma-markup-fill)",
-      stroke: "var(--ma-markup-accent)",
-      "stroke-width": "2",
-      "pointer-events": "none",
-      hidden: "hidden"
-    });
-    if (state.selectedStartIdx !== null && state.selectedEndIdx !== null && series.length) {
-      var actLo = Math.max(0, Math.min(state.selectedStartIdx, state.selectedEndIdx));
-      var actHi = Math.min(
-        series.length - 1,
-        Math.max(state.selectedStartIdx, state.selectedEndIdx)
-      );
-      var sx = Math.min(xOf(actLo), xOf(actHi));
-      var ex = Math.max(xOf(actLo), xOf(actHi));
-      activeMarquee.setAttribute("x", String(sx));
-      activeMarquee.setAttribute("width", String(Math.max(ex - sx, 8)));
-      activeMarquee.removeAttribute("hidden");
-    } else if (state.selection && state.selection.start_date && state.selection.end_date) {
-      var sIdx = dateToIdx[state.selection.start_date];
-      var eIdx = dateToIdx[state.selection.end_date];
-      if (sIdx !== undefined && eIdx !== undefined) {
-        var sx2 = Math.min(xOf(sIdx), xOf(eIdx));
-        var ex2 = Math.max(xOf(sIdx), xOf(eIdx));
-        activeMarquee.setAttribute("x", String(sx2));
-        activeMarquee.setAttribute("width", String(Math.max(ex2 - sx2, 8)));
-        activeMarquee.removeAttribute("hidden");
-      }
+    var ctx = {
+      card: card,
+      svg: svg,
+      xOf: xOf,
+      yOf: yOf,
+      padL: padL,
+      padT: padT,
+      plotW: plotW,
+      plotH: plotH,
+      dateToIdx: dateToIdx,
+      nreIdxMap: nreIdxMap,
+      nrePoints: nrePoints
+    };
+    if (opts && typeof opts.onBeforeCurves === "function") {
+      opts.onBeforeCurves(ctx);
     }
-    svg.appendChild(activeMarquee);
-
-    // Live faint preview marquee (updates in real time on drag or Start/End dropdown change)
-    var previewMarquee = svgEl("rect", {
-      id: "ma-preview-marquee",
-      x: padL, y: padT, width: 0, height: plotH,
-      fill: "var(--ma-markup-fill)",
-      "fill-opacity": "0.65",
-      stroke: "var(--ma-markup-accent)",
-      "stroke-width": "1.5",
-      "stroke-dasharray": "4 3",
-      "pointer-events": "none",
-      hidden: "hidden"
-    });
-    svg.appendChild(previewMarquee);
 
     // Hover crosshair hairline
     var hoverLine = svgEl("line", {
-      id: "ma-hover-line",
+      id: hoverLineId,
       x1: padL, y1: padT, x2: padL, y2: padT + plotH,
       stroke: "var(--ma-markup-accent)",
       "stroke-width": "1",
@@ -2273,7 +2501,7 @@ _BOARD_JS = r"""
 
     // X-axis sparse labels
     if (series.length) {
-      var tickCount = Math.min(6, series.length);
+      var tickCount = Math.min(tickMax, series.length);
       for (var tk = 0; tk < tickCount; tk++) {
         var ti = tickCount === 1 ? 0 : Math.round((tk / (tickCount - 1)) * (series.length - 1));
         var xl = svgEl("text", {
@@ -2288,13 +2516,398 @@ _BOARD_JS = r"""
 
     var stage = el("div", { className: "ma-chart-stage" });
     var readout = el("div", { className: "ma-chart-readout", hidden: true });
-    var idxFromEvent = function (ev) {
+    stage.appendChild(svg);
+    stage.appendChild(readout);
+    card.appendChild(stage);
+
+    ctx.stage = stage;
+    ctx.readout = readout;
+    ctx.hoverLine = hoverLine;
+    ctx.idxFromEvent = function (ev) {
       var rect = svg.getBoundingClientRect();
       var rel = (ev.clientX - rect.left) / (rect.width || 1);
       var vx = rel * w;
       var frac = Math.max(0, Math.min(1, (vx - padL) / plotW));
       return Math.round(frac * Math.max(0, series.length - 1));
     };
+    return ctx;
+  }
+
+  function buildTempScatterChart(p) {
+    var isExp = p.mode === "exploratory";
+    var w = 920;
+    var h = 300;
+    var padL = 58;
+    var padR = 44;
+    var padT = 28;
+    var padB = 34;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+    var pts = Array.isArray(p.temp_scatter_points) ? p.temp_scatter_points : [];
+    var curve = !isExp && Array.isArray(p.temp_cf_curve) ? p.temp_cf_curve : [];
+    // Fallback for legacy v2.7.3 / exploratory payloads without pre-computed scatter points.
+    if (!pts.length && Array.isArray(p.series)) {
+      pts = [];
+      p.series.forEach(function (sp) {
+        if (typeof sp.temperature_c !== "number") return;
+        pts.push({
+          date: sp.date,
+          temp_c: sp.temperature_c,
+          pre_kwh: null,
+          post_kwh: typeof sp.actual_kwh === "number" ? sp.actual_kwh : null,
+          cf_kwh: !isExp && typeof sp.counterfactual_kwh === "number" ? sp.counterfactual_kwh : null
+        });
+      });
+    }
+
+    var card = el("div", { className: "ma-chart-card", "data-chart-lens": "temp_scatter" });
+    var controls = el("div", { className: "ma-chart-controls" });
+    var legend = el("div", { className: "ma-legend" }, [
+      el("span", { className: "ma-legend-item" }, [
+        el("span", { className: "ma-swatch ma-swatch-pre" }),
+        t("preLegend")
+      ]),
+      el("span", { className: "ma-legend-item" }, [
+        el("span", { className: "ma-swatch ma-swatch-post" }),
+        t("postLegend")
+      ])
+    ]);
+    if (!isExp) {
+      legend.appendChild(el("span", { className: "ma-legend-item" }, [
+        el("span", { className: "ma-swatch ma-swatch-cf" }),
+        t("cfCurveLegend")
+      ]));
+    }
+    legend.appendChild(el("span", { className: "ma-legend-item" }, [
+      el("span", { className: "ma-swatch ma-swatch-cold" }),
+      t("coldLegend")
+    ]));
+    controls.appendChild(legend);
+    var headRight = el("div", { className: "ma-chart-card-head-right" }, [
+      el("span", {
+        className: "ma-muted ma-tabular",
+        text: pts.length + " pts"
+      }),
+      buildLensToggle()
+    ]);
+    controls.appendChild(headRight);
+    card.appendChild(controls);
+
+    var temps = [];
+    var vals = [];
+    pts.forEach(function (pt) {
+      if (typeof pt.temp_c === "number") temps.push(pt.temp_c);
+      if (typeof pt.pre_kwh === "number") vals.push(pt.pre_kwh);
+      if (typeof pt.post_kwh === "number") vals.push(pt.post_kwh);
+      if (!isExp && typeof pt.cf_kwh === "number") vals.push(pt.cf_kwh);
+    });
+    curve.forEach(function (cp) {
+      if (typeof cp.temp_c === "number") temps.push(cp.temp_c);
+      if (typeof cp.cf_kwh === "number") vals.push(cp.cf_kwh);
+    });
+    var minT = temps.length ? Math.min.apply(null, temps) - 1.5 : -20;
+    var maxT = temps.length ? Math.max.apply(null, temps) + 1.5 : 30;
+    if (maxT <= minT) maxT = minT + 5;
+    var minV = vals.length ? Math.min.apply(null, vals) * 0.92 : 0;
+    var maxV = vals.length ? Math.max.apply(null, vals) * 1.06 : 100;
+    if (maxV <= minV) maxV = minV + 10;
+
+    var xOf = function (tc) { return padL + ((tc - minT) / (maxT - minT)) * plotW; };
+    var yOf = function (v) { return padT + plotH - ((v - minV) / (maxV - minV)) * plotH; };
+
+    var svg = svgEl("svg", {
+      viewBox: "0 0 " + w + " " + h,
+      class: "ma-chart-svg",
+      role: "group",
+      "aria-label": "Energy versus temperature scatter diagnostic chart"
+    });
+    var stage = el("div", { className: "ma-chart-stage" });
+    var readout = el("div", { className: "ma-chart-readout", hidden: true });
+
+    // Subtle cool-tint zone & dashed line left of -15°C
+    if (minT < -15) {
+      var xCold = Math.min(padL + plotW, Math.max(padL, xOf(-15)));
+      svg.appendChild(svgEl("rect", {
+        x: padL, y: padT, width: Math.max(0, xCold - padL), height: plotH,
+        fill: "var(--ma-data-cold-fill)", "data-zone": "cold-minus-15"
+      }));
+      if (maxT > -15) {
+        svg.appendChild(svgEl("line", {
+          x1: xCold, y1: padT, x2: xCold, y2: padT + plotH,
+          stroke: "var(--ma-data-cold)", "stroke-width": "1.2", "stroke-dasharray": "4 3"
+        }));
+      }
+    }
+
+    // Y gridlines
+    appendYGrid(svg, padL, padT, plotW, plotH, minV, maxV, yOf);
+
+    // X temp ticks
+    for (var xt = 0; xt <= 5; xt++) {
+      var tv = minT + (xt / 5) * (maxT - minT);
+      var xl = svgEl("text", {
+        x: xOf(tv), y: h - 10, "text-anchor": "middle",
+        fill: "var(--ma-text-secondary)", "font-size": "10",
+        "font-family": "var(--ma-font-mono)"
+      });
+      xl.textContent = fmtNum(tv, 0) + "°C";
+      svg.appendChild(xl);
+    }
+
+    // OpenDSM counterfactual dashed curve (strictly omitted in exploratory mode)
+    if (!isExp && curve.length > 1) {
+      var cd = [];
+      curve.forEach(function (cp, ci) {
+        cd.push((ci === 0 ? "M" : "L") + xOf(cp.temp_c).toFixed(1) + "," +
+          yOf(cp.cf_kwh).toFixed(1));
+      });
+      svg.appendChild(svgEl("path", {
+        d: cd.join(" "), fill: "none", stroke: "var(--ma-data-counterfactual)",
+        "stroke-width": "2", "stroke-dasharray": "6 4", "data-series": "cf-curve"
+      }));
+    }
+
+    var formatPointReadout = function (pt) {
+      var bits = [fmtNum(pt.temp_c, 1) + "°C"];
+      if (typeof pt.pre_kwh === "number") bits.push("Pre: " + fmtNum(pt.pre_kwh, 0) + " kWh");
+      if (typeof pt.post_kwh === "number") bits.push("Post: " + fmtNum(pt.post_kwh, 0) + " kWh");
+      if (!isExp && typeof pt.cf_kwh === "number") {
+        bits.push("CF: " + fmtNum(pt.cf_kwh, 0) + " kWh");
+      }
+      if (pt.temp_c < -15) bits.push("< -15°C");
+      return bits.join(" · ");
+    };
+    var bindPt = function (node, pt) {
+      node.addEventListener("pointerenter", function () {
+        readout.textContent = formatPointReadout(pt);
+        readout.hidden = false;
+      });
+      node.addEventListener("pointerleave", function () { readout.hidden = true; });
+      node.addEventListener("click", function () {
+        state.focusedDate = pt.date;
+        state.chartLens = "time_series";
+        renderChartTab();
+      });
+      node.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          state.focusedDate = pt.date;
+          state.chartLens = "time_series";
+          renderChartTab();
+        }
+      });
+    };
+
+    pts.forEach(function (pt) {
+      if (typeof pt.temp_c !== "number") return;
+      var cx = xOf(pt.temp_c);
+      if (typeof pt.pre_kwh === "number") {
+        var preDot = svgEl("circle", {
+          cx: cx, cy: yOf(pt.pre_kwh), r: "4",
+          fill: "none", stroke: "var(--ma-text-secondary)", "stroke-width": "1.6",
+          class: "ma-scatter-pt", tabindex: "0", role: "button",
+          "aria-label": formatPointReadout(pt)
+        });
+        bindPt(preDot, pt);
+        svg.appendChild(preDot);
+      }
+      if (typeof pt.post_kwh === "number") {
+        var py = yOf(pt.post_kwh);
+        var postDia = svgEl("polygon", {
+          points: cx + "," + (py - 4.5) + " " + (cx + 4.5) + "," + py + " " +
+            cx + "," + (py + 4.5) + " " + (cx - 4.5) + "," + py,
+          fill: "var(--ma-data-actual)", class: "ma-scatter-pt", tabindex: "0", role: "button",
+          "aria-label": formatPointReadout(pt)
+        });
+        bindPt(postDia, pt);
+        svg.appendChild(postDia);
+      }
+    });
+
+    stage.appendChild(svg);
+    stage.appendChild(readout);
+    card.appendChild(stage);
+    card.appendChild(el("div", {
+      className: "ma-muted",
+      style: "margin-top:6px;font-size:11px;",
+      text: t("scatterHint")
+    }));
+    return card;
+  }
+
+  function renderChartTab() {
+    var panel = document.getElementById("panel-chart");
+    clearNode(panel);
+    var p = state.payload;
+    if (!p) return;
+
+    if (state.chartLens === "temp_scatter") {
+      panel.appendChild(buildTempScatterChart(p));
+      return;
+    }
+
+    var isExp = p.mode === "exploratory";
+    var series = p.series || [];
+    var savedChartEntries = [];
+    var previewMarquee = null;
+
+    var chart = buildTimeSeriesChart(p, {
+      w: 920,
+      h: 300,
+      padL: 58,
+      padR: 44,
+      padT: 28,
+      padB: 34,
+      tickMax: 8,
+      interactive: true,
+      patternId: "ma-gap-hatch",
+      hoverLineId: "ma-hover-line",
+      onBeforeCurves: function (ctx) {
+        var svg = ctx.svg;
+        var xOf = ctx.xOf;
+        var padL = ctx.padL;
+        var padT = ctx.padT;
+        var plotW = ctx.plotW;
+        var plotH = ctx.plotH;
+        var dateToIdx = ctx.dateToIdx;
+
+        // Focused date indicator jumped from Temp Scatter lens
+        if (state.focusedDate) {
+          var fIdx = resolveNearestSeriesIndex(state.focusedDate, series, dateToIdx, 14);
+          if (fIdx !== undefined) {
+            var focX = xOf(fIdx);
+            svg.appendChild(svgEl("line", {
+              x1: focX, y1: padT, x2: focX, y2: padT + plotH,
+              stroke: "var(--ma-data-actual)", "stroke-width": "1.6", "data-focus": "scatter-jump"
+            }));
+          }
+        }
+
+        // Saved persistent Bluebeam flags on the chart (supports multiple comments & ranges)
+        var savedPinBoxes = [];
+        state.flags.forEach(function (flag, fIdx) {
+          var span = resolveFlagSeriesIndices(flag, series, dateToIdx);
+          if (!span) return;
+          savedChartEntries.push({ flag: flag, num: fIdx + 1, lo: span.lo, hi: span.hi });
+          var isFocused = state.activeFlagId === flag.flag_id;
+          var fx1 = Math.min(xOf(span.lo), xOf(span.hi));
+          var fx2 = Math.max(xOf(span.lo), xOf(span.hi));
+          var fw = Math.max(fx2 - fx1, 8);
+          svg.appendChild(svgEl("rect", {
+            x: fx1, y: padT, width: fw, height: plotH,
+            fill: "var(--ma-markup-fill)",
+            "fill-opacity": isFocused ? "0.95" : "0.42",
+            stroke: "var(--ma-markup-accent)",
+            "stroke-width": isFocused ? "2" : "1",
+            "stroke-opacity": isFocused ? "1" : "0.65",
+            "pointer-events": "none"
+          }));
+          var pinW = 26;
+          var pinH = 16;
+          var pinX = Math.max(padL, Math.min(padL + plotW - pinW, fx1 + fw / 2 - pinW / 2));
+          var row = 0;
+          while (row < 4) {
+            var collides = false;
+            for (var pb = 0; pb < savedPinBoxes.length; pb++) {
+              var box = savedPinBoxes[pb];
+              if (box.row === row && Math.abs(box.x - pinX) < pinW + 4) {
+                collides = true;
+                break;
+              }
+            }
+            if (!collides) break;
+            row += 1;
+          }
+          var pinY = padT + 4 + row * (pinH + 3);
+          savedPinBoxes.push({ x: pinX, row: row });
+          var pinG = svgEl("g", {
+            class: "ma-chart-flag-pin",
+            role: "button",
+            tabindex: "0",
+            "aria-label": "Flag #" + (fIdx + 1) + ": " + flag.target_label + " — " + flag.note
+          });
+          pinG.appendChild(svgEl("rect", {
+            x: pinX, y: pinY, width: pinW, height: pinH, rx: "8", ry: "8",
+            fill: isFocused ? "var(--ma-markup-accent)" : "var(--ma-bg-elevated)",
+            stroke: "var(--ma-markup-accent)",
+            "stroke-width": isFocused ? "2" : "1.5"
+          }));
+          var pinTxt = svgEl("text", {
+            x: pinX + pinW / 2, y: pinY + 11.5,
+            "text-anchor": "middle",
+            fill: isFocused ? "var(--ma-bg-surface)" : "var(--ma-text-primary)",
+            "font-size": "9.5",
+            "font-weight": "700",
+            "font-family": "var(--ma-font-mono)"
+          });
+          pinTxt.textContent = "#" + (fIdx + 1);
+          pinG.appendChild(pinTxt);
+          pinG.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+          pinG.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            focusSavedFlag(flag);
+          });
+          svg.appendChild(pinG);
+        });
+
+        // Active Bluebeam selection marquee (index-based so both YYYY-MM-DD and MM-DD render)
+        var activeMarquee = svgEl("rect", {
+          id: "ma-active-marquee",
+          x: padL, y: padT, width: 0, height: plotH,
+          fill: "var(--ma-markup-fill)",
+          stroke: "var(--ma-markup-accent)",
+          "stroke-width": "2",
+          "pointer-events": "none",
+          hidden: "hidden"
+        });
+        if (state.selectedStartIdx !== null && state.selectedEndIdx !== null && series.length) {
+          var actLo = Math.max(0, Math.min(state.selectedStartIdx, state.selectedEndIdx));
+          var actHi = Math.min(
+            series.length - 1,
+            Math.max(state.selectedStartIdx, state.selectedEndIdx)
+          );
+          var sx = Math.min(xOf(actLo), xOf(actHi));
+          var ex = Math.max(xOf(actLo), xOf(actHi));
+          activeMarquee.setAttribute("x", String(sx));
+          activeMarquee.setAttribute("width", String(Math.max(ex - sx, 8)));
+          activeMarquee.removeAttribute("hidden");
+        } else if (state.selection && state.selection.start_date && state.selection.end_date) {
+          var sIdx = dateToIdx[state.selection.start_date];
+          var eIdx = dateToIdx[state.selection.end_date];
+          if (sIdx !== undefined && eIdx !== undefined) {
+            var sx2 = Math.min(xOf(sIdx), xOf(eIdx));
+            var ex2 = Math.max(xOf(sIdx), xOf(eIdx));
+            activeMarquee.setAttribute("x", String(sx2));
+            activeMarquee.setAttribute("width", String(Math.max(ex2 - sx2, 8)));
+            activeMarquee.removeAttribute("hidden");
+          }
+        }
+        svg.appendChild(activeMarquee);
+
+        // Live faint preview marquee (updates in real time on drag or Start/End dropdown change)
+        previewMarquee = svgEl("rect", {
+          id: "ma-preview-marquee",
+          x: padL, y: padT, width: 0, height: plotH,
+          fill: "var(--ma-markup-fill)",
+          "fill-opacity": "0.65",
+          stroke: "var(--ma-markup-accent)",
+          "stroke-width": "1.5",
+          "stroke-dasharray": "4 3",
+          "pointer-events": "none",
+          hidden: "hidden"
+        });
+        svg.appendChild(previewMarquee);
+      }
+    });
+
+    var card = chart.card;
+    var stage = chart.stage;
+    var readout = chart.readout;
+    var hoverLine = chart.hoverLine;
+    var xOf = chart.xOf;
+    var idxFromEvent = chart.idxFromEvent;
+    var nrePoints = chart.nrePoints;
+    var nreIdxMap = chart.nreIdxMap || {};
 
     var rangeTrackHighlight = null;
     var rangeMetaBadge = null;
@@ -2377,6 +2990,8 @@ _BOARD_JS = r"""
         if (!isExp && typeof pt.counterfactual_kwh === "number") {
           parts.push("CF: " + fmtNum(pt.counterfactual_kwh, 1));
         }
+        if (nreIdxMap[idx]) parts.push("NRE");
+        if (typeof pt.temperature_c === "number" && pt.temperature_c < -15) parts.push("< -15°C");
         readout.textContent = parts.join(" · ");
         readout.hidden = false;
       }
@@ -2401,9 +3016,6 @@ _BOARD_JS = r"""
       hoverLine.setAttribute("hidden", "hidden");
       updateRangePreviewVisuals(state.selectedStartIdx, state.selectedEndIdx, true);
     });
-    stage.appendChild(svg);
-    stage.appendChild(readout);
-    card.appendChild(stage);
 
     // Keyboard-accessible Bluebeam range selector with faint range-bar highlight preview
     if (series.length) {
@@ -2534,7 +3146,7 @@ _BOARD_JS = r"""
       } else if (state.previewStartIdx !== null && state.previewEndIdx !== null) {
         updateRangePreviewVisuals(state.previewStartIdx, state.previewEndIdx, false);
       } else {
-        updateRangePreviewVisuals(initLo, initHi, false);
+        updateRangePreviewVisuals(null, null, false);
       }
     }
 
@@ -2728,18 +3340,20 @@ _BOARD_JS = r"""
     var q = state.tableSearch.trim().toLowerCase();
     var sf = state.tableStatus;
     var rows = state.tableRows.filter(function (r) {
-      if (sf && r.status !== sf) return false;
+      var rowStatus = r.status || "ok";
+      var rowNote = r.source_note || "";
+      if (sf && rowStatus !== sf) return false;
       if (q) {
-        var hay = (r.period_start + " " + r.period_end + " " + r.status + " " +
-          (r.source_note || "") + " " + r.fuel_type).toLowerCase();
+        var hay = (r.period_start + " " + r.period_end + " " + rowStatus + " " +
+          rowNote + " " + r.fuel_type).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     });
 
     rows.sort(function (a, b) {
-      var av = a[state.sortBy];
-      var bv = b[state.sortBy];
+      var av = state.sortBy === "status" ? (a.status || "ok") : a[state.sortBy];
+      var bv = state.sortBy === "status" ? (b.status || "ok") : b[state.sortBy];
       if (av === null || av === undefined) return 1;
       if (bv === null || bv === undefined) return -1;
       var cmp = typeof av === "number" && typeof bv === "number"
@@ -2803,10 +3417,11 @@ _BOARD_JS = r"""
         }));
         tr.appendChild(el("td", { className: "ma-tabular", text: fmtNum(r.peak_kw, 1) }));
         tr.appendChild(el("td", { className: "ma-tabular", text: fmtNum(r.avg_temperature_c, 1) }));
-        var statusClass = r.status === "missing" || r.status === "dropout"
+        var rowStatus = r.status || "ok";
+        var statusClass = rowStatus === "missing" || rowStatus === "dropout"
           ? "ma-pill ma-pill-gap"
-          : (r.status === "outlier" ? "ma-pill ma-pill-nre" : "ma-pill");
-        tr.appendChild(el("td", {}, [el("span", { className: statusClass, text: r.status })]));
+          : (rowStatus === "outlier" ? "ma-pill ma-pill-nre" : "ma-pill");
+        tr.appendChild(el("td", {}, [el("span", { className: statusClass, text: rowStatus })]));
         tr.appendChild(el("td", { className: "ma-muted", text: r.source_note || "" }));
         tr.appendChild(el("td", {}, [
           el("button", {
@@ -2815,17 +3430,20 @@ _BOARD_JS = r"""
             text: t("flagRow"),
             onClick: function () {
               var isoDate = /^\d{4}-\d{2}-\d{2}$/;
+              var valTxt = r.consumption_value !== null && r.consumption_value !== undefined
+                ? String(r.consumption_value)
+                : "null";
               state.selection = {
                 target_type: "table_row",
                 target_id: r.row_id,
-                target_label: r.period_start + " (" + r.status + ")",
+                target_label: r.period_start + " (" + rowStatus + ")",
                 start_date: isoDate.test(r.period_start) ? r.period_start : null,
                 end_date: isoDate.test(r.period_end) ? r.period_end : null,
-                summary: "Row " + r.row_id + " status=" + r.status +
-                  " value=" + String(r.consumption_value),
-                suggested_category: r.status === "missing" || r.status === "dropout"
+                summary: "Row " + r.row_id + " status=" + rowStatus +
+                  " value=" + valTxt,
+                suggested_category: rowStatus === "missing" || rowStatus === "dropout"
                   ? "gap"
-                  : (r.status === "outlier" ? "outlier" : "billing")
+                  : (rowStatus === "outlier" ? "outlier" : "billing")
               };
               syncMarkupContext(state.selection);
               renderMarkupPopover("table");
@@ -2892,7 +3510,7 @@ _BOARD_JS = r"""
       summaryCard.appendChild(el("pre", {
         className: "ma-muted",
         style: "white-space:pre-wrap;margin:0;font-family:var(--ma-font-sans);",
-        text: p.executive_report.markdown_report.slice(0, 1200)
+        text: (p.executive_report.markdown_report || "").slice(0, 1200)
       }));
     } else if (p.audit_comparison && p.audit_comparison.savings) {
       var s = p.audit_comparison.savings;
@@ -2902,30 +3520,123 @@ _BOARD_JS = r"""
           " (" + fmtNum(s.savings_pct, 2) + "% ± " + fmtNum(s.uncertainty_pct, 2) + "%)."
       }));
     }
+    if (!isExp) {
+      var savMeta = getActiveSavings();
+      if (savMeta) {
+        var rKpis = getKpiItems();
+        var costItem = rKpis[2];
+        var co2Item = rKpis[3];
+        var assumpBar = el("div", { className: "ma-assumption-bar" });
+        var assumpText = t("assumptionsTitle") + ": " +
+          (costItem && costItem.sub ? costItem.sub : "—") + " · " +
+          (co2Item && co2Item.sub ? co2Item.sub : "—");
+        assumpBar.appendChild(el("span", { className: "ma-muted", text: assumpText }));
+        summaryCard.appendChild(assumpBar);
+      }
+    }
     grid.appendChild(summaryCard);
 
-    var checkCard = el("div", { className: "ma-card" }, [el("h3", { text: t("checklistTitle") })]);
-    var items = (p.executive_report && Array.isArray(p.executive_report.compliance_checklist))
-      ? p.executive_report.compliance_checklist
-      : [];
-    if (!items.length) {
-      checkCard.appendChild(el("p", {
-        className: "ma-muted",
-        text: isExp ? NOT_AUDIT_READY_BANNER : "ASHRAE Guideline 14 / IPMVP Option C verified."
-      }));
-    } else {
-      items.forEach(function (it) {
+    var reportGof = getActiveGof();
+    var reportVerdict = reportGof && reportGof.program_verdict ? reportGof.program_verdict : null;
+    var checkHeading = reportVerdict
+      ? (
+        t("programComplianceTitle") + " — " +
+        reportVerdict.profile_name + " (" + reportVerdict.vintage + ")"
+      )
+      : t("checklistTitle");
+    var checkCard = el("div", { className: "ma-card" }, [el("h3", { text: checkHeading })]);
+    if (reportVerdict && Array.isArray(reportVerdict.gates) && reportVerdict.gates.length) {
+      reportVerdict.gates.forEach(function (g) {
+        var pillCls = g.status === "fail"
+          ? "ma-pill ma-pill-fail"
+          : (g.status === "pass" ? "ma-pill ma-pill-pass" : "ma-pill ma-pill-nre");
+        var statusTxt = g.binding ? g.status : (g.status + " (" + t("informationalTag") + ")");
         checkCard.appendChild(el("div", { className: "ma-export-row" }, [
-          el("span", { text: it.standard + " · " + it.requirement_label }),
-          el("span", {
-            className: it.status === "fail" ? "ma-pill ma-pill-fail" : "ma-pill",
-            text: it.status
-          })
+          el("div", {}, [
+            el("div", { text: g.label }),
+            el("div", { className: "ma-muted ma-tabular", text: g.detail })
+          ]),
+          el("span", { className: pillCls, text: statusTxt })
         ]));
       });
+      if (Array.isArray(reportVerdict.routing_guidance) && reportVerdict.routing_guidance.length) {
+        reportVerdict.routing_guidance.forEach(function (guide) {
+          checkCard.appendChild(el("p", {
+            className: "ma-muted",
+            style: "margin:6px 0 0 0;font-size:11px;",
+            text: "• " + guide
+          }));
+        });
+      }
+    } else {
+      var items = (p.executive_report && Array.isArray(p.executive_report.compliance_checklist))
+        ? p.executive_report.compliance_checklist
+        : [];
+      if (!items.length) {
+        checkCard.appendChild(el("p", {
+          className: "ma-muted",
+          text: isExp ? NOT_AUDIT_READY_BANNER : "ASHRAE Guideline 14 / IPMVP Option C verified."
+        }));
+      } else {
+        items.forEach(function (it) {
+          checkCard.appendChild(el("div", { className: "ma-export-row" }, [
+            el("span", { text: it.standard + " · " + it.requirement_label }),
+            el("span", {
+              className: it.status === "fail"
+                ? "ma-pill ma-pill-fail"
+                : (it.status === "pass" ? "ma-pill ma-pill-pass" : "ma-pill"),
+              text: it.status
+            })
+          ]));
+        });
+      }
     }
     grid.appendChild(checkCard);
     panel.appendChild(grid);
+
+    var mds = reportGof && reportGof.mds_triage ? reportGof.mds_triage : null;
+    var nreFilter = (p.nre_result && p.nre_result.filtered_nre_summary)
+      ? p.nre_result.filtered_nre_summary
+      : null;
+    if (!isExp && (mds || nreFilter)) {
+      var triageCard = el("div", { className: "ma-card", style: "margin-top:10px" }, [
+        el("h3", { text: t("mdsTitle") })
+      ]);
+      if (mds) {
+        var mdsBits = [
+          "MDS: " + fmtNum(mds.mds_pct, 2) + "%",
+          "FSU <= " + fmtNum(mds.fsu_ceiling_pct, 1) + "% @ " +
+            fmtNum(mds.confidence_level * 100, 0) + "%",
+          "CV(RMSE): " + fmtNum(mds.cv_rmse_pct, 2) + "%",
+          "n' = " + fmtNum(mds.n_prime_effective, 1)
+        ];
+        if (typeof mds.upgrade_to_daily_mds_pct === "number") {
+          mdsBits.push("Daily upgrade MDS: " + fmtNum(mds.upgrade_to_daily_mds_pct, 2) + "%");
+        }
+        triageCard.appendChild(el("div", {
+          className: "ma-tabular",
+          style: "font-size:12px;",
+          text: mdsBits.join(" · ")
+        }));
+        if (mds.hourly_autocorr_caveat) {
+          triageCard.appendChild(el("p", {
+            className: "ma-muted",
+            style: "margin:6px 0 0 0;font-size:11px;",
+            text: mds.hourly_autocorr_caveat
+          }));
+        }
+      }
+      if (nreFilter) {
+        triageCard.appendChild(el("div", {
+          className: "ma-muted ma-tabular",
+          style: "margin-top:6px;font-size:11px;",
+          text: t("lbnlRule1Prefix") + " " + nreFilter.raw_pelt_break_count + " → " +
+            nreFilter.filtered_break_count + " (" + nreFilter.suppressed_break_count +
+            " suppressed)"
+        }));
+      }
+      panel.appendChild(triageCard);
+    }
 
     var expCard = el("div", { className: "ma-card", style: "margin-top:10px" }, [
       el("h3", { text: t("exportsTitle") })
@@ -2957,10 +3668,91 @@ _BOARD_JS = r"""
     panel.appendChild(expCard);
   }
 
+  function applyRailHeight(px) {
+    var rail = document.getElementById("ma-flags-rail");
+    var resizer = document.getElementById("ma-rail-resizer");
+    var minH = 110;
+    var maxH = 480;
+    if (px === null || px === undefined) {
+      state.railHeightPx = null;
+      if (rail) rail.style.height = "";
+      if (resizer) {
+        resizer.setAttribute("aria-valuemin", String(minH));
+        resizer.setAttribute("aria-valuemax", String(maxH));
+        resizer.setAttribute("aria-valuenow", "180");
+      }
+      return;
+    }
+    var clamped = Math.max(minH, Math.min(maxH, Math.round(px)));
+    state.railHeightPx = clamped;
+    if (rail) rail.style.height = clamped + "px";
+    if (resizer) {
+      resizer.setAttribute("aria-valuemin", String(minH));
+      resizer.setAttribute("aria-valuemax", String(maxH));
+      resizer.setAttribute("aria-valuenow", String(clamped));
+    }
+  }
+
+  function bindRailResizer() {
+    var resizer = document.getElementById("ma-rail-resizer");
+    var rail = document.getElementById("ma-flags-rail");
+    if (!resizer || !rail) return;
+    var dragging = false;
+    var startY = 0;
+    var startH = 180;
+
+    resizer.addEventListener("pointerdown", function (ev) {
+      if (ev.button !== 0 || !state.railOpen) return;
+      ev.preventDefault();
+      dragging = true;
+      startY = ev.clientY;
+      startH = rail.getBoundingClientRect().height || state.railHeightPx || 180;
+      resizer.setAttribute("data-dragging", "true");
+      if (typeof resizer.setPointerCapture === "function") {
+        try { resizer.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      }
+    });
+    resizer.addEventListener("pointermove", function (ev) {
+      if (!dragging) return;
+      var deltaY = ev.clientY - startY;
+      applyRailHeight(startH - deltaY);
+    });
+    var endDrag = function (ev) {
+      if (!dragging) return;
+      dragging = false;
+      resizer.setAttribute("data-dragging", "false");
+      if (typeof resizer.releasePointerCapture === "function" && ev && ev.pointerId !== undefined) {
+        try { resizer.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      }
+    };
+    resizer.addEventListener("pointerup", endDrag);
+    resizer.addEventListener("pointercancel", endDrag);
+    resizer.addEventListener("dblclick", function () {
+      applyRailHeight(null);
+    });
+    resizer.addEventListener("keydown", function (ev) {
+      if (!state.railOpen) return;
+      var curH = state.railHeightPx || rail.getBoundingClientRect().height || 180;
+      if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        applyRailHeight(curH + 24);
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        applyRailHeight(curH - 24);
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        applyRailHeight(null);
+      }
+    });
+  }
+
   function renderFlagsRail() {
     var rail = document.getElementById("ma-flags-rail");
+    var resizer = document.getElementById("ma-rail-resizer");
     if (!rail) return;
     rail.hidden = !state.railOpen;
+    if (resizer) resizer.hidden = !state.railOpen;
+    if (state.railOpen) applyRailHeight(state.railHeightPx);
     clearNode(rail);
     rail.appendChild(el("div", { className: "ma-topbar-group" }, [
       el("strong", { text: t("flags") + " (" + state.flags.length + ")" })
@@ -2974,6 +3766,7 @@ _BOARD_JS = r"""
       rail.appendChild(el("p", { className: "ma-muted", text: t("noFlags") }));
       return;
     }
+    var grid = el("div", { className: "ma-flags-grid" });
     state.flags.forEach(function (f, idx) {
       var isFocused = state.activeFlagId === f.flag_id;
       var isEditing = state.editingFlagId === f.flag_id;
@@ -3038,7 +3831,10 @@ _BOARD_JS = r"""
           ]),
           el("div", { text: f.note }),
           el("div", { className: "ma-flag-actions" }, [
-            el("span", { className: "ma-muted ma-tabular", text: f.source_file }),
+            el("span", {
+              className: "ma-muted ma-tabular",
+              text: f.source_file || "logs/pre_audit_flags.json"
+            }),
             el("div", { className: "ma-topbar-group" }, [
               el("button", {
                 type: "button",
@@ -3075,40 +3871,33 @@ _BOARD_JS = r"""
         "data-flag-id": f.flag_id,
         onClick: function () { focusSavedFlag(f); }
       }, cardChildren);
-      rail.appendChild(card);
+      grid.appendChild(card);
     });
+    rail.appendChild(grid);
   }
 
   function render() {
     var shell = document.getElementById("ma-shell");
     var skel = document.getElementById("ma-skeleton");
-    var inlineView = document.getElementById("ma-inline-view");
     var fsView = document.getElementById("ma-fullscreen-view");
     shell.setAttribute("data-display-mode", state.displayMode);
     renderError();
 
     if (!state.payload) {
       skel.hidden = false;
-      inlineView.hidden = true;
       fsView.hidden = true;
       var skelText = document.getElementById("ma-skeleton-text");
       if (skelText) skelText.textContent = t("noData");
       return;
     }
     skel.hidden = true;
-    if (state.displayMode === "inline") {
-      inlineView.hidden = false;
-      fsView.hidden = true;
-      renderInlineShell();
-    } else {
-      inlineView.hidden = true;
-      fsView.hidden = false;
-      renderFullscreenChrome();
-      renderChartTab();
-      renderTableTab();
-      renderReportTab();
-      renderFlagsRail();
-    }
+    fsView.hidden = false;
+    renderFullscreenChrome();
+    renderKpiStrip();
+    renderChartTab();
+    renderTableTab();
+    renderReportTab();
+    renderFlagsRail();
   }
 
   function wireTabs() {
@@ -3189,6 +3978,7 @@ _BOARD_JS = r"""
     }
   }
 
+  bindRailResizer();
   var payloadEl = document.getElementById("ma-initial-payload");
   if (payloadEl && payloadEl.textContent && payloadEl.textContent.trim() !== "null") {
     try {
@@ -3216,10 +4006,176 @@ _BOARD_JS = r"""
 """
 
 
+def _compact_css(css: str) -> str:
+    """Strip CSS comments and insignificant whitespace safely at render time."""
+
+    def _compact_css_code(segment: str) -> str:
+        compacted = _CSS_WHITESPACE_RE.sub(" ", segment)
+        compacted = _CSS_COLON_SPACE_RE.sub(":", compacted)
+        compacted = _CSS_PUNCT_SPACE_RE.sub(r"\1", compacted)
+        return _CSS_TRAILING_SEMI_RE.sub("}", compacted)
+
+    no_comments = _CSS_STRING_OR_COMMENT_RE.sub(
+        lambda m: "" if m.group(0).startswith("/*") else m.group(0),
+        css,
+    )
+    parts: list[str] = []
+    last = 0
+    for match in _CSS_STRING_RE.finditer(no_comments):
+        parts.append(_compact_css_code(no_comments[last : match.start()]))
+        parts.append(match.group(0))
+        last = match.end()
+    parts.append(_compact_css_code(no_comments[last:]))
+    return "".join(parts).strip()
+
+
+def _compact_js_code_segment(segment: str) -> str:
+    """Safely strip insignificant whitespace in a pure JS code segment (outside strings/regex)."""
+    seg = _JS_WHITESPACE_RE.sub(" ", segment)
+    # Preserve one separator where collapsing whitespace would form a new operator token.
+    seg = _JS_GUARDED_PLUS_RE.sub(
+        lambda m: m.group(1) + _JS_GUARD_SENTINEL + m.group(2), seg
+    )
+    seg = _JS_GUARDED_MINUS_RE.sub(
+        lambda m: m.group(1) + _JS_GUARD_SENTINEL + m.group(2), seg
+    )
+    seg = _JS_GUARDED_SLASH_RE.sub(
+        lambda m: m.group(1) + _JS_GUARD_SENTINEL + m.group(2), seg
+    )
+    seg = _JS_PUNCT_SPACE_RE.sub(r"\1", seg)
+    return seg.replace(_JS_GUARD_SENTINEL, " ")
+
+
+def _scan_js_line(line: str) -> tuple[str, bool]:
+    """Strip inline /* ... */ comments and safe operator/brace spaces outside strings/regexes.
+
+    Returns ``(cleaned_line, unsafe_to_join)`` where ``unsafe_to_join`` is True if the line
+    contains an unquoted ``//`` comment or unclosed ``/*`` block comment.
+    """
+    out: list[str] = []
+    code_buf: list[str] = []
+    i = 0
+    n = len(line)
+    in_quote: str | None = None
+    in_regex = False
+    in_regex_class = False
+    regex_allowed = True
+    unsafe_to_join = False
+    word_buf: list[str] = []
+
+    def _flush_code() -> None:
+        if code_buf:
+            out.append(_compact_js_code_segment("".join(code_buf)))
+            code_buf.clear()
+
+    while i < n:
+        ch = line[i]
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+                regex_allowed = False
+            i += 1
+            continue
+
+        if in_regex:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if ch == "[":
+                in_regex_class = True
+            elif ch == "]":
+                in_regex_class = False
+            elif ch == "/" and not in_regex_class:
+                in_regex = False
+                regex_allowed = False
+            i += 1
+            continue
+
+        if ch in ('"', "'"):
+            _flush_code()
+            in_quote = ch
+            word_buf.clear()
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            end = line.find("*/", i + 2)
+            if end == -1:
+                _flush_code()
+                out.append(line[i:])
+                unsafe_to_join = True
+                break
+            if code_buf and code_buf[-1] == " " and end + 2 < n and line[end + 2] == " ":
+                code_buf.pop()
+            i = end + 2
+            continue
+
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            _flush_code()
+            out.append(line[i:])
+            unsafe_to_join = True
+            break
+
+        if ch == "/" and regex_allowed:
+            _flush_code()
+            in_regex = True
+            in_regex_class = False
+            word_buf.clear()
+            out.append(ch)
+            i += 1
+            continue
+
+        code_buf.append(ch)
+        if ch.isalnum() or ch in ("_", "$"):
+            word_buf.append(ch)
+            regex_allowed = False
+        else:
+            if word_buf:
+                if "".join(word_buf) in _JS_REGEX_PREFIX_KEYWORDS:
+                    regex_allowed = True
+                word_buf.clear()
+            if ch in _JS_REGEX_PREFIX_TOKENS:
+                regex_allowed = True
+            elif not ch.isspace():
+                regex_allowed = False
+        i += 1
+
+    _flush_code()
+    return "".join(out).strip(), unsafe_to_join
+
+
+def _compact_js(js: str) -> str:
+    """Strip leading indentation, blank lines, comments, and safe trailing newlines in JS."""
+    entries: list[tuple[str, bool]] = []
+    for raw_line in js.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        cleaned, unsafe_to_join = _scan_js_line(stripped)
+        if cleaned:
+            entries.append((cleaned, unsafe_to_join))
+    chunks: list[str] = []
+    for idx, (line, unsafe_to_join) in enumerate(entries):
+        chunks.append(line)
+        if idx + 1 < len(entries):
+            if not unsafe_to_join and line[-1] in ",{([;":
+                continue
+            chunks.append("\n")
+    return "".join(chunks)
+
+
 def render_review_board_html(*, initial_payload: ReviewBoardPayload | None = None) -> str:
     """Render the self-contained, zero-CDN SEP-1865 MCP App review board HTML document."""
     if initial_payload is not None:
-        raw_json = initial_payload.model_dump_json()
+        raw_json = initial_payload.model_dump_json(exclude_defaults=True)
         raw_bytes = len(raw_json.encode("utf-8"))
         if raw_bytes >= MAX_INITIAL_PAYLOAD_BYTES:
             raise ValueError(
@@ -3230,6 +4186,9 @@ def render_review_board_html(*, initial_payload: ReviewBoardPayload | None = Non
     else:
         escaped_json = "null"
 
+    compacted_css = _compact_css(_BOARD_CSS)
+    compacted_js = _compact_js(_BOARD_JS)
+
     return (
         "<!doctype html>\n"
         '<html lang="en">\n'
@@ -3238,54 +4197,60 @@ def render_review_board_html(*, initial_payload: ReviewBoardPayload | None = Non
         '<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
         '<meta name="color-scheme" content="light dark" />\n'
         "<title>meter-audit Review Board</title>\n"
-        f"<style>{_BOARD_CSS}</style>\n"
+        f"<style>{compacted_css}</style>\n"
         "</head>\n"
         "<body>\n"
         '<svg id="ma-svg-ns" aria-hidden="true" hidden="hidden" width="0" height="0"></svg>\n'
         '<div id="ma-live-region" class="ma-sr-only" aria-live="polite"></div>\n'
-        '<main id="ma-shell" class="ma-shell" data-display-mode="inline" '
+        '<main id="ma-shell" class="ma-shell" data-display-mode="fullscreen" '
         'aria-label="meter-audit Pre-Audit Review Board">\n'
-        '  <div id="ma-error-box" class="ma-error-box" role="alert" hidden="hidden">\n'
-        '    <span id="ma-error-msg"></span>\n'
-        '    <button id="ma-error-dismiss" type="button" class="ma-btn">Dismiss</button>\n'
-        "  </div>\n"
-        '  <section id="ma-skeleton" class="ma-skeleton" aria-live="polite" '
+        '<div id="ma-error-box" class="ma-error-box" role="alert" hidden="hidden">\n'
+        '<span id="ma-error-msg"></span>\n'
+        '<button id="ma-error-dismiss" type="button" class="ma-btn">Dismiss</button>\n'
+        "</div>\n"
+        '<section id="ma-skeleton" class="ma-skeleton" aria-live="polite" '
         'aria-label="Loading review board">\n'
-        '    <div class="ma-skel-bar" style="width:45%"></div>\n'
-        '    <div class="ma-skel-bar" style="width:100%;height:38px"></div>\n'
-        '    <div id="ma-skeleton-text" class="ma-muted">'
+        '<div class="ma-skel-bar" style="width:45%"></div>\n'
+        '<div class="ma-skel-bar" style="width:100%;height:38px"></div>\n'
+        '<div id="ma-skeleton-text" class="ma-muted">'
         "Waiting for structured review payload from host...</div>\n"
-        "  </section>\n"
-        '  <section id="ma-inline-view" hidden="hidden"></section>\n'
-        '  <section id="ma-fullscreen-view" hidden="hidden">\n'
-        f'    <div id="ma-fs-banner" data-fail-banner="{NOT_AUDIT_READY_BANNER}"></div>\n'
-        '    <header id="ma-topbar" class="ma-topbar"></header>\n'
-        '    <div class="ma-workspace">\n'
-        '      <div class="ma-main-pane">\n'
-        '        <div class="ma-tablist" role="tablist" aria-label="Review Board Sections">\n'
-        '          <button id="tab-chart" type="button" class="ma-tab" role="tab" '
+        "</section>\n"
+        '<section id="ma-fullscreen-view" hidden="hidden">\n'
+        f'<div id="ma-fs-banner" data-fail-banner="{NOT_AUDIT_READY_BANNER}" '
+        'hidden="hidden"></div>\n'
+        '<header id="ma-topbar" class="ma-island-wrap"></header>\n'
+        '<div id="ma-kpi-strip-wrap" class="ma-kpi-wrap"></div>\n'
+        '<div class="ma-workspace">\n'
+        '<div class="ma-main-pane">\n'
+        '<div class="ma-tablist" role="tablist" aria-label="Review Board Sections">\n'
+        '<button id="tab-chart" type="button" class="ma-tab" role="tab" '
         'aria-selected="true" aria-controls="panel-chart">'
         "Time-Series &amp; Anomaly Board</button>\n"
-        '          <button id="tab-table" type="button" class="ma-tab" role="tab" '
+        '<button id="tab-table" type="button" class="ma-tab" role="tab" '
         'aria-selected="false" aria-controls="panel-table" tabindex="-1">'
         "Bill / Interval Table Inspector</button>\n"
-        '          <button id="tab-report" type="button" class="ma-tab" role="tab" '
+        '<button id="tab-report" type="button" class="ma-tab" role="tab" '
         'aria-selected="false" aria-controls="panel-report" tabindex="-1">'
         "Report &amp; Export Preview</button>\n"
-        "        </div>\n"
-        '        <div id="panel-chart" class="ma-tabpanel" role="tabpanel" '
+        "</div>\n"
+        '<div id="panel-chart" class="ma-tabpanel" role="tabpanel" '
         'aria-labelledby="tab-chart"></div>\n'
-        '        <div id="panel-table" class="ma-tabpanel" role="tabpanel" '
+        '<div id="panel-table" class="ma-tabpanel" role="tabpanel" '
         'aria-labelledby="tab-table" hidden="hidden"></div>\n'
-        '        <div id="panel-report" class="ma-tabpanel" role="tabpanel" '
+        '<div id="panel-report" class="ma-tabpanel" role="tabpanel" '
         'aria-labelledby="tab-report" hidden="hidden"></div>\n'
-        "      </div>\n"
-        '      <aside id="ma-flags-rail" class="ma-rail" aria-label="Pre-Audit Flags"></aside>\n'
-        "    </div>\n"
-        "  </section>\n"
+        "</div>\n"
+        '<div id="ma-rail-resizer" class="ma-rail-resizer" role="separator" '
+        'aria-orientation="horizontal" aria-label="Resize Pre-Audit Flags height" '
+        'aria-valuemin="110" aria-valuemax="480" aria-valuenow="180" tabindex="0" '
+        'title="Drag vertically to resize Pre-Audit Flags height '
+        '(double-click to reset)"></div>\n'
+        '<aside id="ma-flags-rail" class="ma-rail" aria-label="Pre-Audit Flags"></aside>\n'
+        "</div>\n"
+        "</section>\n"
         "</main>\n"
         f'<script type="application/json" id="ma-initial-payload">{escaped_json}</script>\n'
-        f"<script>{_BOARD_JS}</script>\n"
+        f"<script>{compacted_js}</script>\n"
         "</body>\n"
         "</html>\n"
     )

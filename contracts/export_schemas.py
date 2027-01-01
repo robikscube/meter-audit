@@ -16,6 +16,8 @@ from contracts.mcp_app import (
     PreAuditFlag,
     PreAuditFlagsLog,
     ReviewBoardPayload,
+    TempCounterfactualCurvePoint,
+    TempScatterPoint,
     TimeSeriesPlotPoint,
 )
 from contracts.meter import MeterProfile, MeterSeries, PiiRedactionSummary
@@ -139,6 +141,8 @@ SCHEMA_MODELS: Final[dict[str, type[BaseModel]]] = {
     "pre_audit_flag": PreAuditFlag,
     "pre_audit_flags_log": PreAuditFlagsLog,
     "time_series_plot_point": TimeSeriesPlotPoint,
+    "temp_scatter_point": TempScatterPoint,
+    "temp_counterfactual_curve_point": TempCounterfactualCurvePoint,
     "bill_table_row": BillTableRow,
     "export_artifact_status": ExportArtifactStatus,
     "review_board_payload": ReviewBoardPayload,

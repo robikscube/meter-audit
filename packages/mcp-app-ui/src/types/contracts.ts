@@ -296,6 +296,19 @@ export interface TimeSeriesPlotPoint {
   zero_classification?: ZeroDropoutClassification | null;
 }
 
+export interface TempScatterPoint {
+  date: string;
+  temp_c: number;
+  pre_kwh?: number | null;
+  post_kwh?: number | null;
+  cf_kwh?: number | null;
+}
+
+export interface TempCounterfactualCurvePoint {
+  temp_c: number;
+  cf_kwh: number;
+}
+
 export interface BillTableRow {
   row_id: string;
   period_start: string;
@@ -324,6 +337,8 @@ export interface AuditReadyFixture {
   report: ExecutiveReportPayload;
   nre_result: NreDetectionResult;
   series: readonly TimeSeriesPlotPoint[];
+  temp_scatter_points?: readonly TempScatterPoint[];
+  temp_cf_curve?: readonly TempCounterfactualCurvePoint[];
   bill_rows: readonly BillTableRow[];
   exports: readonly ExportArtifactStatus[];
 }

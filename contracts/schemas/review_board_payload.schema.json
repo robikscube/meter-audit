@@ -3545,6 +3545,87 @@
       "title": "StaticFactorResponse",
       "type": "object"
     },
+    "TempCounterfactualCurvePoint": {
+      "additionalProperties": false,
+      "description": "Deterministic OpenDSM counterfactual curve vertex sorted by outdoor temperature.",
+      "properties": {
+        "cf_kwh": {
+          "title": "Cf Kwh",
+          "type": "number"
+        },
+        "temp_c": {
+          "ge": -90.0,
+          "le": 70.0,
+          "title": "Temp C",
+          "type": "number"
+        }
+      },
+      "required": [
+        "temp_c",
+        "cf_kwh"
+      ],
+      "title": "TempCounterfactualCurvePoint",
+      "type": "object"
+    },
+    "TempScatterPoint": {
+      "additionalProperties": false,
+      "description": "Pre-computed Energy-vs-Temperature point/bin for the read-only Temp Scatter lens.",
+      "properties": {
+        "cf_kwh": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cf Kwh"
+        },
+        "date": {
+          "minLength": 1,
+          "title": "Date",
+          "type": "string"
+        },
+        "post_kwh": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Post Kwh"
+        },
+        "pre_kwh": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pre Kwh"
+        },
+        "temp_c": {
+          "ge": -90.0,
+          "le": 70.0,
+          "title": "Temp C",
+          "type": "number"
+        }
+      },
+      "required": [
+        "date",
+        "temp_c"
+      ],
+      "title": "TempScatterPoint",
+      "type": "object"
+    },
     "TimeSeriesPlotPoint": {
       "additionalProperties": false,
       "description": "Single read-only time-series point rendered in Tab 1 of the MCP App review board.",
@@ -3948,6 +4029,22 @@
       "minLength": 1,
       "title": "Site Id",
       "type": "string"
+    },
+    "temp_cf_curve": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TempCounterfactualCurvePoint"
+      },
+      "title": "Temp Cf Curve",
+      "type": "array"
+    },
+    "temp_scatter_points": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TempScatterPoint"
+      },
+      "title": "Temp Scatter Points",
+      "type": "array"
     },
     "total_row_count": {
       "default": 0,

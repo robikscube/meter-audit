@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic OpenDSM counterfactual curve vertex sorted by outdoor temperature.",
+  "properties": {
+    "cf_kwh": {
+      "title": "Cf Kwh",
+      "type": "number"
+    },
+    "temp_c": {
+      "ge": -90.0,
+      "le": 70.0,
+      "title": "Temp C",
+      "type": "number"
+    }
+  },
+  "required": [
+    "temp_c",
+    "cf_kwh"
+  ],
+  "title": "TempCounterfactualCurvePoint",
+  "type": "object"
+}

@@ -31,6 +31,13 @@ from modules.mv_engine.mds import (
     get_profile_mds_defaults,
 )
 from modules.mv_engine.nre import apply_lbnl_rule_1_filter, detect_nre
+from modules.mv_engine.scatter import (
+    DEFAULT_CURVE_BINS,
+    DEFAULT_MAX_SCATTER_POINTS,
+    build_temp_scatter_from_model,
+    build_temp_scatter_from_series,
+    build_temp_scatter_series,
+)
 from modules.mv_engine.tariffs import (
     TariffCostBreakdown,
     calculate_tariff_breakdown,
@@ -40,12 +47,17 @@ from modules.mv_engine.tariffs import (
 )
 
 __all__ = [
+    "DEFAULT_CURVE_BINS",
+    "DEFAULT_MAX_SCATTER_POINTS",
     "HOURLY_AUTOCORR_CAVEAT",
     "PROGRAM_PROFILES",
     "ProgramProfileSpec",
     "TariffCostBreakdown",
     "apply_lbnl_rule_1_filter",
     "build_mds_triage",
+    "build_temp_scatter_from_model",
+    "build_temp_scatter_from_series",
+    "build_temp_scatter_series",
     "calculate_dual_fuel_savings",
     "calculate_savings",
     "calculate_tariff_breakdown",

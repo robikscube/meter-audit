@@ -18,6 +18,7 @@ from contracts.mcp_app import (
     NOT_AUDIT_READY_BANNER,
     BillTableRow,
     PreAuditFlag,
+    ReviewBoardPayload,
     TimeSeriesPlotPoint,
 )
 from contracts.meter import (
@@ -56,6 +57,7 @@ from modules.mcp_app import (
     render_review_board_html,
     verify_html_csp_and_design_invariants,
 )
+from modules.mcp_app.html_template import _BOARD_CSS, _BOARD_JS, _compact_css, _compact_js
 
 _PAYLOAD_SCRIPT_RE = re.compile(
     r'<script\s+type="application/json"\s+id="ma-initial-payload">(.*?)</script>',
@@ -527,11 +529,11 @@ def test_verify_html_csp_and_design_invariants_detects_violations(
 
 def test_hidden_attribute_and_sparkline_scaling_css_regression() -> None:
     html = render_review_board_html()
-    assert "[hidden] {\n  display: none !important;\n}" in html
-    assert ".ma-skeleton[hidden] {\n  display: none;\n}" in html
-    assert ".ma-sparkline-wrap .ma-chart-svg {\n  width: 100%;\n  height: 100%;\n}" in html
-    assert 'preserveAspectRatio: "none"' in html
-    assert '"vector-effect": "non-scaling-stroke"' in html
+    assert "[hidden]{display:none !important}" in html
+    assert ".ma-skeleton[hidden]{display:none}" in html
+    assert ".ma-sparkline-wrap .ma-chart-svg{width:100%;height:100%}" in html
+    assert 'preserveAspectRatio:"none"' in html
+    assert '"vector-effect":"non-scaling-stroke"' in html
     assert verify_html_csp_and_design_invariants(html) == []
 
 
@@ -542,7 +544,7 @@ def test_autodetected_four_host_themes_contract() -> None:
     assert "function detectHostFamily(" in html
     assert "function detectColorScheme(" in html
     assert "prefers-color-scheme: dark" in html
-    assert "applyHostContext(res.hostContext, res.hostInfo)" in html
+    assert "applyHostContext(res.hostContext,res.hostInfo)" in html
     assert "vscode-dark" not in html
     assert "chatgpt-light" not in html
     assert "theme-select" not in html
@@ -558,7 +560,7 @@ def test_range_selection_preview_and_hover_ux_contract() -> None:
     assert "ma-range-track-highlight" in html
     assert "ma-chart-readout" in html
     assert 'addEventListener("pointermove"' in html
-    assert "cursor: crosshair;" in html
+    assert "cursor:crosshair" in html
     assert verify_html_csp_and_design_invariants(html) == []
 
 
@@ -578,7 +580,7 @@ def test_multiple_flags_and_chart_pin_ux_contract() -> None:
     assert "addComment" not in html
     assert "Enregistrer et ajouter" not in html
     assert "Ajouter un commentaire" not in html
-    assert "function invokeSaveFlag(selection, category, note)" in html
+    assert "function invokeSaveFlag(selection,category,note)" in html
     assert "keepSelection" not in html
     assert verify_html_csp_and_design_invariants(html) == []
 
@@ -586,14 +588,14 @@ def test_multiple_flags_and_chart_pin_ux_contract() -> None:
 def test_v2_7_2_flag_card_inline_edit_and_immediate_delete_ux_contract() -> None:
     html = render_review_board_html()
     # App-only delete tool is allowlisted in JS and Python CSP review constants.
-    assert "delete_pre_audit_flag: true" in html
+    assert "delete_pre_audit_flag:true" in html
     assert "delete_pre_audit_flag" in ALLOWED_APP_ONLY_TOOLS
     # Inline edit handlers call the existing upsert save tool with the same flag id.
     assert "function invokeUpdateFlag(" in html
     assert "flag.flag_id," in html
-    assert "state.editingFlagId = f.flag_id;" in html
-    assert '"data-action": "edit-flag"' in html
-    assert '"data-action": "save-edit-flag"' in html
+    assert "state.editingFlagId=f.flag_id;" in html
+    assert '"data-action":"edit-flag"' in html
+    assert '"data-action":"save-edit-flag"' in html
     assert 't("saveEdit")' in html
     # Immediate red × delete button with no confirmation prompt.
     assert "function invokeDeleteFlag(" in html
@@ -601,18 +603,288 @@ def test_v2_7_2_flag_card_inline_edit_and_immediate_delete_ux_contract() -> None
     assert "delete_pre_audit_flag" in html
     assert "ma-flag-delete" in html
     assert "×" in html
-    assert '"data-action": "delete-flag"' in html
+    assert '"data-action":"delete-flag"' in html
     assert "window.confirm" not in html
     # Arrow function absent in ES5-compatible inline template; no browser confirm.
     assert "confirm(" not in html
     # EN/FR strings populated for edit/delete actions.
     for label in (
-        'editFlag: "Edit"',
-        'editFlag: "Modifier"',
-        'deleteFlagAria: "Delete pre-audit flag"',
-        'deleteFlagAria: "Supprimer le marqueur pré-audit"',
-        'flagUpdated: "Pre-audit flag updated."',
-        'flagDeleted: "Marqueur pré-audit supprimé."',
+        'editFlag:"Edit"',
+        'editFlag:"Modifier"',
+        'deleteFlagAria:"Delete pre-audit flag"',
+        'deleteFlagAria:"Supprimer le marqueur pré-audit"',
+        'flagUpdated:"Pre-audit flag updated."',
+        'flagDeleted:"Marqueur pré-audit supprimé."',
     ):
         assert label in html
     assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_v2_8_readonly_cost_and_co2_assumption_provenance() -> None:
+    html = render_review_board_html()
+    assert ".ma-kpi-sub" in html
+    assert ".ma-assumption-bar" in html
+    assert "sendAssumptionPromptMessage" not in html
+    assert '"data-action":"ask-assumptions"' not in html
+    for label in (
+        'notSetHint:"Not set — specify in chat"',
+        'notSetHint:"Non défini — préciser dans le chat"',
+        'assumptionsTitle:"Rate & CO2e Assumptions"',
+        'assumptionsTitle:"Hypothèses tarifaires et CO2e"',
+    ):
+        assert label in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_v2_7_2_regional_compliance_verdict_and_mds_triage_rendering_contract() -> None:
+    html = render_review_board_html()
+    assert ".ma-pill-pass" in html
+    assert '"ma-pill ma-pill-pass"' in html
+    assert 'id="ma-rail-resizer"' in html
+    assert "function bindRailResizer(" in html
+    assert "gof.program_verdict" in html
+    assert "reportGof.mds_triage" in html
+    assert "filtered_nre_summary" in html
+    assert '"data-program-profile"' in html
+    for label in (
+        'programComplianceTitle:"Regional Program Compliance"',
+        'programComplianceTitle:"Conformité au programme régional"',
+        'mdsTitle:"ASHRAE Annex B MDS Triage"',
+        'mdsTitle:"Triage MDS (Annexe B ASHRAE)"',
+    ):
+        assert label in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_v2_7_3_compacted_base_html_size_and_invariants() -> None:
+    html = render_review_board_html()
+    size_bytes = len(html.encode("utf-8"))
+    # Compacted base ui:// template stays < 102,000 B while SEP-1865 data payloads stay < 98,000 B.
+    assert size_bytes < 102_000, f"Expected compacted base HTML < 102,000 B, got {size_bytes} B"
+    assert verify_html_csp_and_design_invariants(html) == []
+
+    # Source constants remain formatted and legible while render-time helpers compact them.
+    assert "/* Layer 1:" in _BOARD_CSS
+    assert "/* Layer 1:" not in html
+    assert "  // NRE change points" in _BOARD_JS
+    assert "// NRE change points" not in html
+
+    # Pure-stdlib compactors preserve strings and regex literals verbatim.
+    sample_css = '/* comment */\n.a {\n  content: "/* keep */";\n}\n\n'
+    assert _compact_css(sample_css) == '.a{content:"/* keep */"}'
+
+    sample_js = (
+        "  // full-line comment\n"
+        '  var urlLike = "keep // and /* inside */ string";\n'
+        "  var rx = /^\\d{4}-\\d{2}-\\d{2}$/;\n"
+        "  var rx2 = /\\/\\*keep\\*\\//;\n"
+        "  try { x(); } catch (e) { /* ignore */ }\n"
+    )
+    compacted_js = _compact_js(sample_js)
+    assert "full-line comment" not in compacted_js
+    assert '"keep // and /* inside */ string"' in compacted_js
+    assert "/^\\d{4}-\\d{2}-\\d{2}$/" in compacted_js
+    assert "/\\/\\*keep\\*\\//" in compacted_js
+    assert "/* ignore */" not in compacted_js
+    assert 'var urlLike="keep // and /* inside */ string";' in compacted_js
+    assert "try{x();}catch(e){}" in compacted_js
+    assert "\n" not in compacted_js
+    # Preserve separators that would otherwise collapse into ++ / -- tokens.
+    assert (
+        _compact_js("var sum = a + +b; var gap = c - -d;")
+        == "var sum=a+ +b;var gap=c- -d;"
+    )
+
+
+def test_v2_7_3_nearest_bucket_nre_diamond_marker_and_default_fallbacks() -> None:
+    html = render_review_board_html()
+    assert "function parseIsoDateMs(" in html
+    assert "function resolveNearestSeriesIndex(" in html
+    assert "resolveNearestSeriesIndex(cp.change_date,series,dateToIdx,14)" in html
+    assert 'svgEl("polygon"' in html
+    # Contract-default fallbacks in JS when exclude_defaults=True omits default keys.
+    assert 'if(!raw.locale)raw.locale="en";' in html
+    assert 'if(!raw.aggregation_level)raw.aggregation_level="raw";' in html
+    assert 'if(!r.status)r.status="ok";' in html
+    assert 'var rowStatus=r.status||"ok";' in html
+    assert 'r.source_note||""' in html
+    assert 'f.source_file||"logs/pre_audit_flags.json"' in html
+    assert verify_html_csp_and_design_invariants(html) == []
+
+
+def test_v2_7_3_compact_initial_payload_round_trips_and_satisfies_csp() -> None:
+    report = _make_executive_report()
+    nre = _make_nre_result(report.goodness_of_fit.baseline_model_id)
+    rows = [
+        BillTableRow(
+            row_id="row-default-0",
+            period_start="2025-01-01",
+            period_end="2025-01-31",
+            fuel_type=FuelType.ELECTRICITY,
+            consumption_value=950.0,
+            unit=EnergyUnit.KWH,
+            avg_temperature_c=-17.5,
+            status="ok",
+            source_note="",
+        ),
+    ]
+    audit_payload = build_review_board_payload(
+        executive_report=report,
+        nre_result=nre,
+        initial_rows=rows,
+        total_row_count=1,
+    )
+    audit_html = render_review_board_html(initial_payload=audit_payload)
+    assert verify_html_csp_and_design_invariants(audit_html) == []
+    match = _PAYLOAD_SCRIPT_RE.search(audit_html)
+    assert match is not None
+    embedded_audit_json = match.group(1)
+    assert '"is_gap":false' not in embedded_audit_json
+    assert '"zero_classification":null' not in embedded_audit_json
+    assert '"aggregation_level":"raw"' not in embedded_audit_json
+    assert '"locale":"en"' not in embedded_audit_json
+    assert '"status":"ok"' not in embedded_audit_json
+    assert '"source_note":""' not in embedded_audit_json
+    parsed_audit = ReviewBoardPayload.model_validate_json(embedded_audit_json)
+    assert parsed_audit == audit_payload
+
+    # Exploratory payload with observed_value=None must also round-trip cleanly.
+    exp_payload = build_review_board_payload(exploratory_trend=_make_exploratory_trend())
+    exp_html = render_review_board_html(initial_payload=exp_payload)
+    assert verify_html_csp_and_design_invariants(exp_html) == []
+    exp_match = _PAYLOAD_SCRIPT_RE.search(exp_html)
+    assert exp_match is not None
+    parsed_exp = ReviewBoardPayload.model_validate_json(exp_match.group(1))
+    assert parsed_exp == exp_payload
+    assert parsed_exp.mode == "exploratory"
+    assert parsed_exp.warning_banner == NOT_AUDIT_READY_BANNER
+
+
+def test_v2_7_3_unified_dashboard_kpi_strip_island_bar_and_bottom_flags() -> None:
+    html = render_review_board_html()
+    assert len(html.encode("utf-8")) < 102_000
+    assert verify_html_csp_and_design_invariants(html) == []
+
+    # Single unified dashboard: KPI strip + 3 tabs + full-width interactive chart in one view.
+    assert "max-height:320px" not in html
+    assert 'id="ma-inline-view"' not in html
+    assert "renderInlineShell" not in html
+    assert 'id="ma-kpi-strip-wrap"' in html
+    assert "function renderKpiStrip(" in html
+    assert "function buildTimeSeriesChart(" in html
+    assert "w:920," in html
+    assert "h:300," in html
+    assert 'id="tab-chart"' in html
+    assert 'id="tab-table"' in html
+    assert 'id="tab-report"' in html
+
+    # Outdated view-switching buttons completely removed (EN & FR).
+    for removed in (
+        "Detailed View",
+        "Chart View",
+        "Vue détaillée",
+        "Vue graphique",
+        "Expand Review Board",
+        "Exit Fullscreen",
+    ):
+        assert removed not in html
+
+    # Floating top island bar (Site ID, Regional Standard pill, EN/FR, Pre-Audit Flags).
+    assert ".ma-island-bar" in html
+    assert "function buildIslandBar(" in html
+    assert "topbar.appendChild(buildIslandBar())" in html
+
+    # Audit-ready banner removed; fail-closed exploratory banner strictly preserved.
+    assert "● AUDIT-READY" not in html
+    assert "PRÊT POUR AUDIT" not in html
+    assert "ma-banner-ok" not in html
+    assert "ma-banner-fail" in html
+    assert NOT_AUDIT_READY_BANNER in html
+    assert "FAIL-CLOSED" in html
+
+    # Stacked full-width workspace with bottom Pre-Audit Flags grid & horizontal resizer.
+    assert ".ma-workspace{display:flex;flex-direction:column;" in html
+    assert ".ma-flags-grid" in html
+    assert 'className:"ma-flags-grid"' in html
+    assert "cursor:row-resize;" in html
+    assert 'aria-orientation="horizontal"' in html
+    assert 'aria-valuemin="110"' in html
+    assert 'aria-valuemax="480"' in html
+    assert 'aria-valuenow="180"' in html
+    assert "function applyRailHeight(" in html
+
+
+def test_v2_7_4_unified_lens_toggle_anomaly_clarity_and_temp_scatter() -> None:
+    html = render_review_board_html()
+    assert verify_html_csp_and_design_invariants(html) == []
+
+    # Single-card segmented toggle (Time Series | Temp Scatter) inside Tab 1 header.
+    assert "function buildLensToggle(" in html
+    assert "ma-seg-toggle" in html
+    assert 'data-chart-lens' in html
+    assert 'lensTimeSeries:"Time Series"' in html
+    assert 'lensTempScatter:"Temp Scatter"' in html
+    assert 'lensTimeSeries:"Séries temporelles"' in html
+    assert 'lensTempScatter:"Nuage temp."' in html
+    assert 'chartLens:"time_series"' in html
+
+    # Separated NRE vs < -15°C cold-snap band & unclipped diamond marker.
+    assert "--ma-data-cold:" in html
+    assert "--ma-data-cold-fill:" in html
+    assert ".ma-swatch-cold" in html
+    assert '"data-band":"cold-snap"' in html
+    assert '"data-marker":"nre-diamond"' in html
+    assert "padT:28" in html
+
+    # Terse hover tags & tightened legend (no redundant shape parentheticals).
+    assert 'parts.push("NRE")' in html
+    assert 'parts.push("< -15°C")' in html
+    for removed in ("(solid)", "(dashed)", "(diamond)", "(continu)", "(pointillé)", "(losange)"):
+        assert removed not in html
+    assert 'coldLegend:"< -15°C regime"' in html
+    assert 'nreLegend:"NRE"' in html
+
+    # Temp Scatter diagnostic lens: host-adaptive tokens, 3 series, -15°C zone, click-to-focus.
+    assert "function buildTempScatterChart(" in html
+    assert 'role:"group"' in html
+    assert 'preLegend:"Pre Observed"' in html
+    assert 'postLegend:"Post Observed"' in html
+    assert 'cfCurveLegend:"OpenDSM Counterfactual"' in html
+    assert '"data-zone":"cold-minus-15"' in html
+    assert '"data-series":"cf-curve"' in html
+    assert '"data-focus":"scatter-jump"' in html
+    assert "state.focusedDate=pt.date;" in html
+    assert 'state.chartLens="time_series";' in html
+
+    # Audit-ready payload auto-populates compact scatter & CF curve well under 98 KB.
+    report = _make_executive_report()
+    nre = _make_nre_result(report.goodness_of_fit.baseline_model_id)
+    series = (
+        TimeSeriesPlotPoint(
+            date="2025-01-15",
+            label="Jan 15",
+            actual_kwh=950.0,
+            counterfactual_kwh=1200.0,
+            temperature_c=-17.5,
+        ),
+        TimeSeriesPlotPoint(
+            date="2025-02-15",
+            label="Feb 15",
+            actual_kwh=900.0,
+            counterfactual_kwh=1100.0,
+            temperature_c=-8.0,
+        ),
+    )
+    audit_payload = build_review_board_payload(
+        executive_report=report, nre_result=nre, series=series
+    )
+    assert len(audit_payload.temp_scatter_points) == 2
+    assert len(audit_payload.temp_cf_curve) == 2
+    assert len(audit_payload.model_dump_json(exclude_defaults=True).encode("utf-8")) < (
+        MAX_INITIAL_PAYLOAD_BYTES
+    )
+
+    # Exploratory payload stays fail-closed (no CF curve, no cf_kwh).
+    exp_payload = build_review_board_payload(exploratory_trend=_make_exploratory_trend())
+    assert exp_payload.temp_cf_curve == ()
+    assert all(pt.cf_kwh is None for pt in exp_payload.temp_scatter_points)

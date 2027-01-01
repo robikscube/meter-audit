@@ -116,6 +116,23 @@ class TimeSeriesPlotPoint(ContractModel):
     zero_classification: ZeroDropoutClassification | None = None
 
 
+class TempScatterPoint(ContractModel):
+    """Pre-computed Energy-vs-Temperature point/bin for the read-only Temp Scatter lens."""
+
+    date: StrictNonEmptyStr
+    temp_c: TemperatureC
+    pre_kwh: FiniteFloat | None = None
+    post_kwh: FiniteFloat | None = None
+    cf_kwh: FiniteFloat | None = None
+
+
+class TempCounterfactualCurvePoint(ContractModel):
+    """Deterministic OpenDSM counterfactual curve vertex sorted by outdoor temperature."""
+
+    temp_c: TemperatureC
+    cf_kwh: FiniteFloat
+
+
 class BillTableRow(ContractModel):
     """Single read-only normalized bill or AMI interval row rendered in Tab 2."""
 
@@ -158,6 +175,8 @@ class ReviewBoardPayload(ContractModel):
     audit_comparison: AuditComparisonPayload | None = None
     nre_result: NreDetectionResult | None = None
     series: tuple[TimeSeriesPlotPoint, ...] = ()
+    temp_scatter_points: tuple[TempScatterPoint, ...] = ()
+    temp_cf_curve: tuple[TempCounterfactualCurvePoint, ...] = ()
     total_row_count: NonNegativeInt = 0
     initial_rows: tuple[BillTableRow, ...] = ()
     exports: tuple[ExportArtifactStatus, ...] = ()
@@ -191,6 +210,14 @@ class ReviewBoardPayload(ContractModel):
             if any(pt.counterfactual_kwh is not None for pt in self.series):
                 raise ValueError(
                     "counterfactual_kwh must be None on all series points in 'exploratory' mode."
+                )
+            if any(pt.cf_kwh is not None for pt in self.temp_scatter_points):
+                raise ValueError(
+                    "cf_kwh must be None on all temp_scatter_points in 'exploratory' mode."
+                )
+            if self.temp_cf_curve:
+                raise ValueError(
+                    "temp_cf_curve must be empty in 'exploratory' mode."
                 )
         else:
             if not self.audit_ready:

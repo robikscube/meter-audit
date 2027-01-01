@@ -57,6 +57,8 @@ from contracts import (
     StaticFactorChecklist,
     StaticFactorResponse,
     TariffSchedule,
+    TempCounterfactualCurvePoint,
+    TempScatterPoint,
     TimeSeriesPlotPoint,
     TouPeriodRate,
     TransformationRecord,
@@ -803,6 +805,20 @@ def make_time_series_plot_point(*, with_counterfactual: bool = True) -> TimeSeri
     )
 
 
+def make_temp_scatter_point(*, with_counterfactual: bool = True) -> TempScatterPoint:
+    return TempScatterPoint(
+        date="2024-01-15",
+        temp_c=-2.0,
+        pre_kwh=48.0,
+        post_kwh=36.5,
+        cf_kwh=45.0 if with_counterfactual else None,
+    )
+
+
+def make_temp_counterfactual_curve_point() -> TempCounterfactualCurvePoint:
+    return TempCounterfactualCurvePoint(temp_c=-2.0, cf_kwh=45.0)
+
+
 def make_bill_table_row(*, row_id: str = "row-001") -> BillTableRow:
     return BillTableRow(
         row_id=row_id,
@@ -1002,3 +1018,4 @@ def make_pii_redaction_summary(*, applied: bool = True) -> PiiRedactionSummary:
         },
         token_map_rel_path="logs/pii_token_map.json",
     )
+

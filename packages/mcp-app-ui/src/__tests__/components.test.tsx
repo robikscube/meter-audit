@@ -96,6 +96,48 @@ describe("TimeSeriesMarkupBoard", () => {
     expect(onAskAi).toHaveBeenCalledTimes(1);
     expect(onAskAi.mock.calls[0]?.[0]?.context_json.audit_status).toBe("AUDIT_READY");
   });
+
+  it("switches cleanly between Time Series and Temp Scatter and focuses clicked dates", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <TimeSeriesMarkupBoard
+        mode="audit_ready"
+        siteId="MTL-OFFICE-001"
+        series={auditReadyDualFuelFixture.series}
+        tempScatterPoints={auditReadyDualFuelFixture.temp_scatter_points}
+        tempCfCurve={auditReadyDualFuelFixture.temp_cf_curve}
+        nreChangePoints={auditReadyDualFuelFixture.nre_result.change_points}
+        slopeBreak={auditReadyDualFuelFixture.report.slope_break_diagnostic}
+        onAskAi={vi.fn()}
+        onSaveFlag={vi.fn()}
+      />,
+    );
+
+    // Merged consecutive < -15°C days produce 1 cold-snap band; tight legend drops shape words.
+    expect(screen.getAllByTestId("cold-snap-band")).toHaveLength(1);
+    expect(screen.getByText("< -15°C regime")).toBeInTheDocument();
+    expect(screen.getByText("NRE")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\(solid\)|\(dashed\)|\(diamond\)/i);
+
+    // Switch to Temp Scatter diagnostic lens.
+    await user.click(screen.getByTestId("lens-temp-scatter"));
+    expect(screen.getByTestId("temp-scatter-svg")).toBeInTheDocument();
+    expect(screen.getByTestId("scatter-cold-zone")).toBeInTheDocument();
+    expect(container.querySelector('[data-series="cf-curve"]')).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /markup range/i })).not.toBeInTheDocument();
+
+    // Hover displays temperature point readout, click jumps back to Time Series with focus line.
+    const postPoints = screen.getAllByTestId("scatter-post-point");
+    const firstPost = postPoints[0];
+    expect(firstPost).toBeDefined();
+    if (firstPost) {
+      await user.hover(firstPost);
+      expect(screen.getByTestId("chart-hover-readout")).toHaveTextContent("°C");
+      await user.click(firstPost);
+    }
+    expect(screen.getByTestId("time-series-svg")).toBeInTheDocument();
+    expect(screen.getByTestId("scatter-focused-date-line")).toBeInTheDocument();
+  });
 });
 
 describe("BillTableInspector", () => {

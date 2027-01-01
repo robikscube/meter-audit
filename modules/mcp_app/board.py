@@ -30,6 +30,8 @@ from contracts.mcp_app import (
     ReviewBoardAggregationLevel,
     ReviewBoardMode,
     ReviewBoardPayload,
+    TempCounterfactualCurvePoint,
+    TempScatterPoint,
     TimeSeriesPlotPoint,
 )
 from contracts.meter import MeterProfile, ZeroDropoutClassification
@@ -48,6 +50,10 @@ MAX_INITIAL_ROWS: Final[int] = 100
 MAX_DAILY_POINTS: Final[int] = 366
 MAX_WEEKLY_POINTS: Final[int] = 105
 MAX_TEMP_BINS_PER_PERIOD: Final[int] = 30
+MAX_SCATTER_POINTS: Final[int] = 60
+MAX_CF_CURVE_POINTS: Final[int] = 24
+MAX_VIEW_MARKDOWN_CHARS: Final[int] = 1_500
+OMITTED_VIEW_HTML_PLACEHOLDER: Final[str] = "<!-- omitted in view -->"
 HARD_SEP1865_LIMIT_BYTES: Final[int] = 102_400
 
 _AGGREGATION_ORDER: Final[tuple[ReviewBoardAggregationLevel, ...]] = (
@@ -103,6 +109,253 @@ def strip_meter_profile_for_view(profile: MeterProfile) -> MeterProfile:
     if profile.normalized_series is None:
         return profile
     return profile.model_copy(update={"normalized_series": None})
+
+
+def _truncate_markdown_for_view(
+    markdown: str, *, max_chars: int = MAX_VIEW_MARKDOWN_CHARS
+) -> str:
+    if len(markdown) <= max_chars:
+        return markdown
+    prefix = markdown[: max(0, max_chars - 3)].rstrip()
+    return f"{prefix}..." if prefix else "..."
+
+
+def sanitize_executive_report_for_view(
+    report: ExecutiveReportPayload,
+) -> ExecutiveReportPayload:
+    """Trim large HTML/Markdown/claim/chart payloads on ``ExecutiveReportPayload`` for view size.
+
+    Retains ``goodness_of_fit`` (including ``program_verdict`` and ``mds_triage``), ``savings``,
+    ``compliance_checklist``, ``slope_break_diagnostic``, and stripped ``meter_profile`` verbatim.
+    """
+    if report.grounding_passed:
+        kept_claim = next(
+            (claim for claim in report.grounded_claims if claim.verified),
+            report.grounded_claims[0],
+        )
+    else:
+        kept_claim = next(
+            (claim for claim in report.grounded_claims if not claim.verified),
+            report.grounded_claims[0],
+        )
+    return report.model_copy(
+        update={
+            "meter_profile": strip_meter_profile_for_view(report.meter_profile),
+            "html_report": OMITTED_VIEW_HTML_PLACEHOLDER,
+            "markdown_report": _truncate_markdown_for_view(report.markdown_report),
+            "grounded_claims": (kept_claim,),
+            "charts": (),
+        }
+    )
+
+
+def _round_plot_point_for_view(point: TimeSeriesPlotPoint) -> TimeSeriesPlotPoint:
+    """Round view-only chart floats (energy to 2 decimals, temperature to 1 decimal)."""
+    actual = round(point.actual_kwh, 2) + 0.0 if point.actual_kwh is not None else None
+    cf = (
+        round(point.counterfactual_kwh, 2) + 0.0
+        if point.counterfactual_kwh is not None
+        else None
+    )
+    temp = round(point.temperature_c, 1) + 0.0 if point.temperature_c is not None else None
+    if (
+        actual == point.actual_kwh
+        and cf == point.counterfactual_kwh
+        and temp == point.temperature_c
+    ):
+        return point
+    return point.model_copy(
+        update={
+            "actual_kwh": actual,
+            "counterfactual_kwh": cf,
+            "temperature_c": temp,
+        }
+    )
+
+
+def _round_series_for_view(
+    points: Sequence[TimeSeriesPlotPoint],
+) -> tuple[TimeSeriesPlotPoint, ...]:
+    return tuple(_round_plot_point_for_view(pt) for pt in points)
+
+
+def _round_scatter_point_for_view(pt: TempScatterPoint) -> TempScatterPoint:
+    temp = round(pt.temp_c, 1) + 0.0
+    pre = round(pt.pre_kwh, 2) + 0.0 if pt.pre_kwh is not None else None
+    post = round(pt.post_kwh, 2) + 0.0 if pt.post_kwh is not None else None
+    cf = round(pt.cf_kwh, 2) + 0.0 if pt.cf_kwh is not None else None
+    if temp == pt.temp_c and pre == pt.pre_kwh and post == pt.post_kwh and cf == pt.cf_kwh:
+        return pt
+    return pt.model_copy(update={"temp_c": temp, "pre_kwh": pre, "post_kwh": post, "cf_kwh": cf})
+
+
+def _round_cf_curve_point_for_view(
+    pt: TempCounterfactualCurvePoint,
+) -> TempCounterfactualCurvePoint:
+    temp = round(pt.temp_c, 1) + 0.0
+    cf = round(pt.cf_kwh, 2) + 0.0
+    if temp == pt.temp_c and cf == pt.cf_kwh:
+        return pt
+    return pt.model_copy(update={"temp_c": temp, "cf_kwh": cf})
+
+
+def _build_cf_curve_from_samples(
+    samples: Sequence[tuple[float, float]],
+    *,
+    max_bins: int = MAX_CF_CURVE_POINTS,
+) -> tuple[TempCounterfactualCurvePoint, ...]:
+    if not samples or max_bins <= 0:
+        return ()
+    ordered = sorted(samples, key=lambda item: item[0])
+    min_t = ordered[0][0]
+    max_t = ordered[-1][0]
+    span_t = max_t - min_t
+    if span_t <= 1e-9 or len(ordered) <= max_bins:
+        by_temp: dict[float, list[float]] = defaultdict(list)
+        for temp_c, cf_kwh in ordered:
+            by_temp[round(temp_c, 1) + 0.0].append(cf_kwh)
+        return tuple(
+            TempCounterfactualCurvePoint(
+                temp_c=temp_key,
+                cf_kwh=round(sum(vals) / len(vals), 2) + 0.0,
+            )
+            for temp_key, vals in sorted(by_temp.items())
+        )
+    width = span_t / max_bins
+    buckets: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    for temp_c, cf_kwh in ordered:
+        idx = min(max_bins - 1, int((temp_c - min_t) / width))
+        buckets[idx].append((temp_c, cf_kwh))
+    curve: list[TempCounterfactualCurvePoint] = []
+    for idx in sorted(buckets):
+        grp = buckets[idx]
+        curve.append(
+            TempCounterfactualCurvePoint(
+                temp_c=round(sum(t for t, _ in grp) / len(grp), 1) + 0.0,
+                cf_kwh=round(sum(c for _, c in grp) / len(grp), 2) + 0.0,
+            )
+        )
+    curve.sort(key=lambda pt: pt.temp_c)
+    return tuple(curve)
+
+
+def _derive_scatter_from_energy_temp_points(
+    points: Sequence[EnergyTempPoint],
+    *,
+    max_points: int = MAX_SCATTER_POINTS,
+    max_curve_points: int = MAX_CF_CURVE_POINTS,
+) -> tuple[tuple[TempScatterPoint, ...], tuple[TempCounterfactualCurvePoint, ...]]:
+    valid = [pt for pt in points if pt.temperature_c is not None]
+    if not valid:
+        return (), ()
+    cf_samples = [
+        (pt.temperature_c, pt.counterfactual_value)
+        for pt in valid
+        if (
+            pt.period == "post"
+            and pt.temperature_c is not None
+            and pt.counterfactual_value is not None
+        )
+    ]
+    min_t = min(pt.temperature_c for pt in valid if pt.temperature_c is not None)
+    max_t = max(pt.temperature_c for pt in valid if pt.temperature_c is not None)
+    span_t = max_t - min_t
+    buckets: dict[int | float, list[EnergyTempPoint]] = defaultdict(list)
+    if span_t <= 1e-9:
+        for pt in valid:
+            buckets[0].append(pt)
+    elif len(valid) <= max_points:
+        for pt in valid:
+            assert pt.temperature_c is not None
+            buckets[round(pt.temperature_c, 1) + 0.0].append(pt)
+    else:
+        width = span_t / max_points
+        for pt in valid:
+            assert pt.temperature_c is not None
+            idx = min(max_points - 1, int((pt.temperature_c - min_t) / width))
+            buckets[idx].append(pt)
+
+    scatter: list[TempScatterPoint] = []
+    for key in sorted(buckets):
+        grp = buckets[key]
+        temps = [p.temperature_c for p in grp if p.temperature_c is not None]
+        pre_vals = [
+            p.observed_value for p in grp if p.period == "pre" and p.observed_value is not None
+        ]
+        post_vals = [
+            p.observed_value for p in grp if p.period == "post" and p.observed_value is not None
+        ]
+        cf_vals = [
+            p.counterfactual_value
+            for p in grp
+            if p.period == "post" and p.counterfactual_value is not None
+        ]
+        post_pts = [p for p in grp if p.period == "post"]
+        rep_source = post_pts if post_pts else grp
+        rep_date = min(p.timestamp for p in rep_source).date().isoformat()
+        scatter.append(
+            TempScatterPoint(
+                date=rep_date,
+                temp_c=round(sum(temps) / len(temps), 1) + 0.0,
+                pre_kwh=round(sum(pre_vals) / len(pre_vals), 2) + 0.0 if pre_vals else None,
+                post_kwh=round(sum(post_vals) / len(post_vals), 2) + 0.0 if post_vals else None,
+                cf_kwh=round(sum(cf_vals) / len(cf_vals), 2) + 0.0 if cf_vals else None,
+            )
+        )
+    scatter.sort(key=lambda pt: (pt.temp_c, pt.date))
+    return tuple(scatter), _build_cf_curve_from_samples(cf_samples, max_bins=max_curve_points)
+
+
+def _derive_scatter_from_plot_series(
+    series: Sequence[TimeSeriesPlotPoint],
+    *,
+    max_points: int = MAX_SCATTER_POINTS,
+    max_curve_points: int = MAX_CF_CURVE_POINTS,
+) -> tuple[tuple[TempScatterPoint, ...], tuple[TempCounterfactualCurvePoint, ...]]:
+    valid = [pt for pt in series if pt.temperature_c is not None]
+    if not valid:
+        return (), ()
+    cf_samples = [
+        (pt.temperature_c, pt.counterfactual_kwh)
+        for pt in valid
+        if pt.temperature_c is not None and pt.counterfactual_kwh is not None
+    ]
+    min_t = min(pt.temperature_c for pt in valid if pt.temperature_c is not None)
+    max_t = max(pt.temperature_c for pt in valid if pt.temperature_c is not None)
+    span_t = max_t - min_t
+    buckets: dict[int | float, list[TimeSeriesPlotPoint]] = defaultdict(list)
+    if span_t <= 1e-9:
+        for pt in valid:
+            buckets[0].append(pt)
+    elif len(valid) <= max_points:
+        for pt in valid:
+            assert pt.temperature_c is not None
+            buckets[round(pt.temperature_c, 1) + 0.0].append(pt)
+    else:
+        width = span_t / max_points
+        for pt in valid:
+            assert pt.temperature_c is not None
+            idx = min(max_points - 1, int((pt.temperature_c - min_t) / width))
+            buckets[idx].append(pt)
+
+    scatter: list[TempScatterPoint] = []
+    for key in sorted(buckets):
+        grp = buckets[key]
+        temps = [p.temperature_c for p in grp if p.temperature_c is not None]
+        post_vals = [p.actual_kwh for p in grp if p.actual_kwh is not None]
+        cf_vals = [p.counterfactual_kwh for p in grp if p.counterfactual_kwh is not None]
+        rep_date = min(p.date for p in grp)
+        scatter.append(
+            TempScatterPoint(
+                date=rep_date,
+                temp_c=round(sum(temps) / len(temps), 1) + 0.0,
+                pre_kwh=None,
+                post_kwh=round(sum(post_vals) / len(post_vals), 2) + 0.0 if post_vals else None,
+                cf_kwh=round(sum(cf_vals) / len(cf_vals), 2) + 0.0 if cf_vals else None,
+            )
+        )
+    scatter.sort(key=lambda pt: (pt.temp_c, pt.date))
+    return tuple(scatter), _build_cf_curve_from_samples(cf_samples, max_bins=max_curve_points)
 
 
 def _parse_bucket_date(raw_key: str, *, anchor: date | None = None) -> date | None:
@@ -685,8 +938,20 @@ def _rows_from_audit_ready(
     )
 
 
+def serialize_review_board_payload(payload: ReviewBoardPayload) -> str:
+    """Serialize ``ReviewBoardPayload`` as compact, lossless JSON omitting default values.
+
+    Uses ``exclude_defaults=True`` (without ``exclude_none=True``) so every optional
+    ``= None`` / default field is omitted while required-nullable fields without defaults
+    (e.g. ``ExploratoryDataPoint.observed_value``, ``EnergyTempPoint.observed_value``)
+    preserve explicit ``null`` and round-trip cleanly via
+    ``ReviewBoardPayload.model_validate_json(...)``.
+    """
+    return payload.model_dump_json(exclude_defaults=True)
+
+
 def _payload_byte_size(payload: ReviewBoardPayload) -> int:
-    return len(payload.model_dump_json().encode("utf-8"))
+    return len(serialize_review_board_payload(payload).encode("utf-8"))
 
 
 def build_review_board_payload(
@@ -698,6 +963,8 @@ def build_review_board_payload(
     exploratory_trend: ExploratoryTrendPayload | None = None,
     nre_result: NreDetectionResult | None = None,
     series: Sequence[TimeSeriesPlotPoint] | None = None,
+    temp_scatter_points: Sequence[TempScatterPoint] | None = None,
+    temp_cf_curve: Sequence[TempCounterfactualCurvePoint] | None = None,
     initial_rows: Sequence[BillTableRow] | None = None,
     total_row_count: int | None = None,
     exports: Sequence[ExportArtifactStatus] | None = None,
@@ -773,16 +1040,27 @@ def build_review_board_payload(
             )
             full_res_available = agg_level != "raw"
 
-        clean_exp, exp_level = sanitize_exploratory_trend_for_view(
-            exploratory_trend,
-            max_bytes=max(1, max_payload_bytes // 2),
-            force_level=agg_level if agg_level != "raw" else None,
+        stripped_pre = strip_meter_profile_for_view(exploratory_trend.meter_profile)
+        stripped_post = (
+            strip_meter_profile_for_view(exploratory_trend.post_meter_profile)
+            if exploratory_trend.post_meter_profile is not None
+            else None
         )
-        if exp_level != "raw":
-            agg_level = _max_level(agg_level, exp_level)
-            full_res_available = True
+        # Deduplicate inside ReviewBoardPayload: `series` carries all chart points, so keep
+        # only a single anchor point in `raw_points` (`Field(min_length=1)`), drop
+        # `post_raw_points`, and omit `chart` while preserving `post_meter_profile` and
+        # `comparison_disclaimer` invariants.
+        clean_exp = exploratory_trend.model_copy(
+            update={
+                "meter_profile": stripped_pre,
+                "post_meter_profile": stripped_post,
+                "raw_points": (exploratory_trend.raw_points[0],),
+                "post_raw_points": (),
+                "chart": None,
+            }
+        )
 
-        resolved_series = (
+        resolved_series = _round_series_for_view(
             aggregate_time_series_points(raw_series, agg_level)
             if agg_level != "raw"
             else raw_series
@@ -843,18 +1121,14 @@ def build_review_board_payload(
             )
             full_res_available = agg_level != "raw"
 
-        resolved_series = (
+        resolved_series = _round_series_for_view(
             aggregate_time_series_points(raw_series, agg_level)
             if agg_level != "raw"
             else raw_series
         )
 
         if executive_report is not None:
-            clean_exec = executive_report.model_copy(
-                update={
-                    "meter_profile": strip_meter_profile_for_view(executive_report.meter_profile)
-                }
-            )
+            clean_exec = sanitize_executive_report_for_view(executive_report)
         if audit_comparison is not None:
             # Deduplicate: `series` carries the chart points so clear `calendar_aligned_series`.
             clean_cmp, _ = sanitize_audit_comparison_for_view(
@@ -885,9 +1159,37 @@ def build_review_board_payload(
     # Build progressively more compact payloads until strictly under max_payload_bytes.
     level_idx = _rank_level(agg_level)
     current_series = resolved_series
-    current_exp = clean_exp
     current_level: ReviewBoardAggregationLevel = agg_level
     current_full_res = full_res_available
+
+    if exploratory_trend is not None:
+        resolved_scatter: tuple[TempScatterPoint, ...] = (
+            tuple(_round_scatter_point_for_view(pt) for pt in temp_scatter_points)
+            if temp_scatter_points is not None
+            else ()
+        )
+        resolved_cf_curve: tuple[TempCounterfactualCurvePoint, ...] = (
+            tuple(_round_cf_curve_point_for_view(pt) for pt in temp_cf_curve)
+            if temp_cf_curve is not None
+            else ()
+        )
+    elif temp_scatter_points is not None or temp_cf_curve is not None:
+        resolved_scatter = (
+            tuple(_round_scatter_point_for_view(pt) for pt in temp_scatter_points)
+            if temp_scatter_points is not None
+            else ()
+        )
+        resolved_cf_curve = (
+            tuple(_round_cf_curve_point_for_view(pt) for pt in temp_cf_curve)
+            if temp_cf_curve is not None
+            else ()
+        )
+    elif audit_comparison is not None and audit_comparison.energy_vs_temp_points:
+        resolved_scatter, resolved_cf_curve = _derive_scatter_from_energy_temp_points(
+            audit_comparison.energy_vs_temp_points
+        )
+    else:
+        resolved_scatter, resolved_cf_curve = _derive_scatter_from_plot_series(resolved_series)
 
     while True:
         payload = ReviewBoardPayload(
@@ -898,10 +1200,12 @@ def build_review_board_payload(
             warning_banner=warning_banner,
             export_certified_report_allowed=export_certified_allowed,
             executive_report=clean_exec,
-            exploratory_trend=current_exp,
+            exploratory_trend=clean_exp,
             audit_comparison=clean_cmp,
             nre_result=resolved_nre,
             series=current_series,
+            temp_scatter_points=resolved_scatter,
+            temp_cf_curve=resolved_cf_curve,
             total_row_count=resolved_total,
             initial_rows=derived_rows[:row_cap],
             exports=resolved_exports,
@@ -923,20 +1227,9 @@ def build_review_board_payload(
             next_level = _AGGREGATION_ORDER[level_idx]
             current_level = next_level
             current_full_res = True
-            current_series = aggregate_time_series_points(raw_series, next_level)
-            if exploratory_trend is not None:
-                agg_raw, _ = _aggregate_exploratory_points(
-                    exploratory_trend.raw_points, next_level
-                )
-                agg_post: tuple[ExploratoryDataPoint, ...] = ()
-                if exploratory_trend.post_raw_points and next_level != "biweekly":
-                    agg_post, _ = _aggregate_exploratory_points(
-                        exploratory_trend.post_raw_points, next_level
-                    )
-                assert current_exp is not None
-                current_exp = current_exp.model_copy(
-                    update={"raw_points": agg_raw, "post_raw_points": agg_post}
-                )
+            current_series = _round_series_for_view(
+                aggregate_time_series_points(raw_series, next_level)
+            )
             continue
 
         raise ValueError(
@@ -951,10 +1244,14 @@ __all__ = [
     "MAX_INITIAL_PAYLOAD_BYTES",
     "MAX_INITIAL_ROWS",
     "MAX_TEMP_BINS_PER_PERIOD",
+    "MAX_VIEW_MARKDOWN_CHARS",
+    "OMITTED_VIEW_HTML_PLACEHOLDER",
     "aggregate_time_series_points",
     "bin_energy_vs_temp_points",
     "build_review_board_payload",
     "sanitize_audit_comparison_for_view",
+    "sanitize_executive_report_for_view",
     "sanitize_exploratory_trend_for_view",
+    "serialize_review_board_payload",
     "strip_meter_profile_for_view",
 ]

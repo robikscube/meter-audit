@@ -186,9 +186,7 @@ def verify_html_csp_and_design_invariants(html: str) -> list[str]:
         violations.append(f"Unsafe DOM/JS sink detected: {sink_match.group(0).strip()}.")
 
     # Layer 1 host-adaptive chrome invariants.
-    if "background: transparent" not in template_lower and "--ma-bg-canvas: transparent" not in (
-        template_lower
-    ):
+    if not re.search(r"(?:background|--ma-bg-canvas):\s*transparent", template_lower):
         violations.append("Missing transparent body/canvas background for host-adaptive chrome.")
     if "--ma-font-mono" not in template_only:
         violations.append("Missing --ma-font-mono token.")

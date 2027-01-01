@@ -87,6 +87,8 @@ from contracts.tests.factories import (
     make_slope_break_diagnostic,
     make_static_factor_checklist,
     make_tariff_schedule,
+    make_temp_counterfactual_curve_point,
+    make_temp_scatter_point,
     make_time_series_plot_point,
     make_weather_comparison_summary,
     make_weather_series,
@@ -246,6 +248,8 @@ EXPECTED_SAMPLE_INSTANCES: dict[str, object] = {
     "pre_audit_flag": make_pre_audit_flag(),
     "pre_audit_flags_log": make_pre_audit_flags_log(),
     "time_series_plot_point": make_time_series_plot_point(),
+    "temp_scatter_point": make_temp_scatter_point(),
+    "temp_counterfactual_curve_point": make_temp_counterfactual_curve_point(),
     "bill_table_row": make_bill_table_row(),
     "export_artifact_status": make_export_artifact_status(),
     "review_board_payload": make_review_board_payload(),
@@ -327,7 +331,7 @@ def test_all_expected_schema_files_exist() -> None:
     expected = {f"{name}.schema.json" for name in SCHEMA_MODELS}
     actual = {path.name for path in SCHEMA_DIR.glob("*.schema.json")}
     assert actual == expected
-    assert len(SCHEMA_MODELS) == 73
+    assert len(SCHEMA_MODELS) == 75
 
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_MODELS))

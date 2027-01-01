@@ -60,6 +60,8 @@ from contracts.mcp_app import (
     ReviewBoardAggregationLevel,
     ReviewBoardMode,
     ReviewBoardPayload,
+    TempCounterfactualCurvePoint,
+    TempScatterPoint,
     TimeSeriesPlotPoint,
 )
 from contracts.meter import (
@@ -304,6 +306,8 @@ __all__ = [
     "StrictInt",
     "StrictNonEmptyStr",
     "TariffSchedule",
+    "TempCounterfactualCurvePoint",
+    "TempScatterPoint",
     "TemperatureC",
     "TemperatureUnit",
     "TimeSeriesPlotPoint",
