@@ -1,0 +1,1806 @@
+<!doctype html>
+<html lang="en">
+<!-- SUPERSEDED GATE 2.2 UI (index_v2.2_outdated.html): kept only for local reference; superseded by the Gate 2.5-2.7 review-board preview (apps/demo_ui/index.html) and scheduled for removal in Gate 3.0. The canonical MCP App UI source is modules/mcp_app/html_template.py. -->
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>meter-audit — Automated M&amp;V 2.0 Verifier</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --card-alt: #162033; --muted: #94a3b8; --text: #f1f5f9;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --teal: #14b8a6;
+      --err-dark: #991b1b; --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45;
+    }
+    header {
+      padding: 16px 24px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .badge { font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; background: #0ea5e922; color: var(--accent); border: 1px solid #38bdf844; }
+    .locale-toggle {
+      display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+      background: #0f172a;
+    }
+    .locale-toggle button {
+      width: auto; padding: 5px 12px; border: none; border-radius: 0; font-size: 0.8rem;
+      background: transparent; color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .locale-toggle button.active { background: var(--accent); color: #082f49; }
+    main { max-width: 1160px; margin: 0 auto; padding: 20px 24px 56px; display: grid; gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-top: 12px; }
+    .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .kpi .label { font-size: 0.75rem; color: var(--muted); }
+    .kpi .val { font-size: 1.18rem; font-weight: 700; margin-top: 4px; }
+    .kpi .sub { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    select, input, textarea, button {
+      width: 100%; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.88rem; font-family: inherit;
+    }
+    input[type="color"] { padding: 3px 6px; height: 38px; }
+    button { background: var(--accent); color: #082f49; font-weight: 700; border: none; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; color: var(--text); border: 1px solid #475569; }
+    button.danger-outline { background: transparent; color: #fca5a5; border: 1px solid #ef444488; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn-row button { width: auto; padding: 8px 14px; font-size: 0.84rem; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
+    .pill.pass { background: #22c55e22; color: var(--ok); }
+    .pill.fail { background: #ef444422; color: var(--err); }
+    .pill.warn { background: #f59e0b22; color: var(--warn); }
+    .pill.low { background: #f59e0b22; color: #fbbf24; }
+    .pill.moderate { background: #f9731622; color: #fb923c; }
+    .pill.high { background: #ef444422; color: #f87171; }
+    .pill.info { background: #14b8a622; color: #2dd4bf; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 8px; }
+    th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th:first-child, td:first-child { text-align: left; }
+    pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 0.78rem; }
+    svg { width: 100%; height: auto; background: #0f172a; border-radius: 8px; border: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 0.83rem; }
+    .error { color: #fca5a5; background: #7f1d1d44; border: 1px solid #ef444466; padding: 10px 12px; border-radius: 8px; }
+    .not-audit-banner {
+      background: #991b1b; color: #ffffff; border: 2px solid #f87171;
+      border-radius: 10px; padding: 14px 18px; font-weight: 800; font-size: 1rem;
+      letter-spacing: 0.04em; text-align: center; text-transform: uppercase;
+    }
+    .remediation-box {
+      background: #450a0a66; border: 1px solid #dc262688; border-radius: 8px;
+      padding: 12px 14px; font-size: 0.86rem; margin-top: 12px;
+    }
+    .dropout-box {
+      background: #1c191788; border: 1px solid #f59e0b88; border-radius: 8px;
+      padding: 12px 14px; font-size: 0.85rem; margin-top: 10px;
+    }
+    .gap-chip {
+      display: inline-block; background: #991b1b; color: #fecaca; border: 1px solid #f8717166;
+      padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600; margin: 2px 4px 2px 0;
+    }
+    .dropout-chip {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; margin: 2px 4px 2px 0;
+    }
+    .dropout-chip.meter_dropout_zero_filled {
+      background: #7f1d1d; color: #fee2e2; border: 1px solid #f87171;
+    }
+    .dropout-chip.suspected_meter_dropout {
+      background: #78350f; color: #fef3c7; border: 1px dashed #fbbf24;
+    }
+    .dropout-chip.valid_seasonal_zero {
+      background: #134e4a; color: #ccfbf1; border: 1px dotted #2dd4bf;
+    }
+    .warning-card {
+      margin-top: 14px; background: #451a0366; border: 1px solid #f59e0b; border-left: 5px solid #f59e0b;
+      border-radius: 10px; padding: 14px 16px;
+    }
+    .dual-fuel-card {
+      margin-top: 16px; background: #0f172a; border: 1px solid #0ea5e966; border-left: 5px solid var(--accent);
+      border-radius: 10px; padding: 14px 16px;
+    }
+    .wizard-steps {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px; margin: 14px 0 16px;
+    }
+    .wizard-step-btn {
+      background: #0f172a; color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 10px; border-radius: 8px; text-align: left; font-size: 0.82rem; font-weight: 600;
+    }
+    .wizard-step-btn.active {
+      border-color: var(--accent); color: var(--text); background: #0ea5e918;
+    }
+    .wizard-pane { display: none; }
+    .wizard-pane.active { display: block; }
+    .wizard-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 10px; flex-wrap: wrap; }
+    .wizard-nav button { width: auto; padding: 8px 18px; }
+    .nra-entry-row {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 10px;
+    }
+    .nre-card {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 14px; margin-top: 8px;
+    }
+    .nre-card summary {
+      cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 8px; font-weight: 600; font-size: 0.88rem;
+    }
+    .nre-meta {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 8px; margin-top: 10px; font-size: 0.8rem;
+    }
+    .provenance-box {
+      margin-top: 12px; background: #0f172a; border: 1px solid #334155;
+      border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; color: #cbd5e1;
+    }
+    .brand-bar {
+      display: none; margin-bottom: 10px; padding: 8px 12px; border-radius: 8px;
+      background: #0f172a; border: 1px solid var(--border); border-left: 4px solid var(--accent);
+      font-size: 0.82rem;
+    }
+    .compare-cards {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px; margin-top: 12px;
+    }
+    .period-card {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    }
+    .period-card.pre { border-top: 3px solid #38bdf8; }
+    .period-card.post { border-top: 3px solid #22c55e; }
+    .period-card h4 { margin: 0 0 8px; font-size: 0.88rem; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .period-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; font-size: 0.8rem;
+    }
+    .view-toggle {
+      display: inline-flex; border: 1px solid #64748b; border-radius: 8px; overflow: hidden;
+      background: #0f172a;
+    }
+    .view-toggle button {
+      width: auto; padding: 5px 12px; border: 1px solid transparent; border-radius: 0;
+      font-size: 0.8rem; background: transparent; color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .view-toggle button[aria-pressed="true"] {
+      background: #0ea5e933; color: #f1f5f9; border: 1px solid var(--accent);
+      box-shadow: inset 0 -2px 0 var(--accent);
+    }
+    .view-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .disclaimer-note {
+      margin: 6px 0 8px; padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;
+      background: #451a0355; border: 1px solid #f59e0b88; color: #fde68a;
+    }
+    .weather-context-bar {
+      display: none; margin-top: 12px; padding: 10px 14px; border-radius: 10px;
+      background: #0f172a; border: 1px solid #334155; font-size: 0.82rem;
+    }
+    .weather-context-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 6px;
+    }
+    .partial-badge {
+      display: none; margin-top: 10px; padding: 9px 12px; border-radius: 8px;
+      background: #451a0377; border: 1px solid #fbbf24; border-left: 4px solid #f59e0b;
+      color: #fef3c7; font-size: 0.83rem;
+    }
+    .chart-header-row {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 10px; margin: 16px 0 4px;
+    }
+    .temp-strip-svg { margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1 id="hdr-title">meter-audit — Automated M&amp;V 2.0 Verifier</h1>
+      <div id="hdr-sub" class="muted">Every certified number traces verbatim to deterministic OpenDSM MCP tool JSON outputs.</div>
+    </div>
+    <div class="header-actions">
+      <div id="locale-toggle" class="locale-toggle" role="group" aria-label="Language selector">
+        <button type="button" data-locale="en" class="active" aria-pressed="true">EN</button>
+        <button type="button" data-locale="fr" aria-pressed="false">FR</button>
+      </div>
+      <span class="badge" id="hdr-badge">V2.2 Demo UI · Audit-Gated Exports</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Pre-loaded 13 real-data presets (intact & backward compatible) -->
+    <section class="card">
+      <div class="grid-2">
+        <div>
+          <label for="preset" id="lbl-preset">Pre-loaded Real Dataset (OpenDSM / BDG2 / Syracuse / RMV2.0)</label>
+          <select id="preset"></select>
+          <div id="preset-desc" class="muted" style="margin-top:6px;"></div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label for="rate" id="lbl-rate">Flat Rate ($/kWh, optional)</label>
+            <input id="rate" type="number" step="0.01" min="0" value="0.15" />
+          </div>
+          <div>
+            <label for="co2" id="lbl-co2">CO₂ Factor (kg/kWh, optional)</label>
+            <input id="co2" type="number" step="0.01" min="0" value="0.40" />
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:14px; max-width:260px;">
+        <button id="run-preset" type="button">Run MCP Verification</button>
+      </div>
+    </section>
+
+    <!-- Guided Single-Building Upload Wizard -->
+    <details class="card" id="upload-wizard">
+      <summary id="wizard-summary" style="cursor:pointer; font-weight:700;">Guided Single-Building Upload Wizard (CSV / Excel / PDF / Green Button ESPI XML)</summary>
+
+      <div class="wizard-steps" role="tablist" aria-label="Upload wizard steps">
+        <button type="button" class="wizard-step-btn active" data-step="1" role="tab" aria-selected="true" id="tab-step-1">1. Data &amp; Fuel</button>
+        <button type="button" class="wizard-step-btn" data-step="2" role="tab" aria-selected="false" id="tab-step-2">2. Location &amp; Tariff</button>
+        <button type="button" class="wizard-step-btn" data-step="3" role="tab" aria-selected="false" id="tab-step-3">3. Manual NRA Events</button>
+        <button type="button" class="wizard-step-btn" data-step="4" role="tab" aria-selected="false" id="tab-step-4">4. Report &amp; Branding</button>
+      </div>
+
+      <form id="upload-form" novalidate>
+        <!-- Step 1: Fuel & Files -->
+        <div class="wizard-pane active" data-pane="1">
+          <div class="grid-3">
+            <div>
+              <label for="wiz-fuel" id="lbl-fuel">Fuel Type</label>
+              <select id="wiz-fuel" name="fuel_type">
+                <option value="electricity">Electricity</option>
+                <option value="natural_gas">Natural Gas</option>
+                <option value="dual_fuel">Dual Fuel (Electricity + Natural Gas)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-pre-file" id="lbl-pre-file">Pre-Retrofit Meter File (.csv/.xlsx/.xls/.pdf/.xml)</label>
+              <input id="wiz-pre-file" name="pre_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" required />
+            </div>
+            <div>
+              <label for="wiz-post-file" id="lbl-post-file">Post-Retrofit Meter File (.csv/.xlsx/.xls/.pdf/.xml)</label>
+              <input id="wiz-post-file" name="post_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" required />
+            </div>
+          </div>
+
+          <div id="gas-files-row" class="grid-2" style="display:none; margin-top:12px;">
+            <div>
+              <label for="wiz-gas-pre" id="lbl-gas-pre">Companion Gas Pre-Retrofit File</label>
+              <input id="wiz-gas-pre" name="gas_pre_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" />
+            </div>
+            <div>
+              <label for="wiz-gas-post" id="lbl-gas-post">Companion Gas Post-Retrofit File</label>
+              <input id="wiz-gas-post" name="gas_post_file" type="file" accept=".csv,.xlsx,.xls,.pdf,.xml" />
+            </div>
+          </div>
+          <div class="muted" style="margin-top:8px;" id="hint-upload">
+            Accepted formats: CSV, Excel (.xlsx/.xls), PDF utility bill, Green Button ESPI XML. Max 25 MiB per file.
+          </div>
+        </div>
+
+        <!-- Step 2: Location, Model & Tariff -->
+        <div class="wizard-pane" data-pane="2">
+          <div class="grid-3">
+            <div>
+              <label for="wiz-postal" id="lbl-postal">US ZIP or Canadian FSA Postal Code</label>
+              <input id="wiz-postal" name="postal_code" type="text" placeholder="13210 or M5V 2T6 / H3B 1A7" />
+            </div>
+            <div>
+              <label for="wiz-lat" id="lbl-lat">Latitude (optional if postal set)</label>
+              <input id="wiz-lat" name="latitude" type="number" step="any" placeholder="43.0392" />
+            </div>
+            <div>
+              <label for="wiz-lon" id="lbl-lon">Longitude (optional if postal set)</label>
+              <input id="wiz-lon" name="longitude" type="number" step="any" placeholder="-76.1351" />
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-top:12px;">
+            <div>
+              <label for="wiz-model" id="lbl-model">Baseline Model Type</label>
+              <select id="wiz-model" name="model_type">
+                <option value="caltrack_daily">caltrack_daily</option>
+                <option value="caltrack_billing">caltrack_billing</option>
+                <option value="hourly_non_solar">hourly_non_solar</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-tariff" id="lbl-tariff">Canadian / US Tariff Preset</label>
+              <select id="wiz-tariff" name="tariff_template_id">
+                <option value="">Flat rate fallback (manual $/kWh)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-region" id="lbl-region">Grid Emission Region (eGRID / ECCC NIR)</label>
+              <select id="wiz-region" name="emission_region_code">
+                <option value="">Manual CO₂ factor</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-top:12px;">
+            <div>
+              <label for="wiz-basis" id="lbl-basis">Emission Factor Basis</label>
+              <select id="wiz-basis" name="emission_factor_basis">
+                <option value="average">average</option>
+                <option value="marginal">marginal</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-peak-kw-pre">Baseline / Reporting Peak kW (optional)</label>
+              <div class="grid-2" style="gap:6px;">
+                <input id="wiz-peak-kw-pre" name="baseline_peak_kw" type="number" step="any" min="0" placeholder="Pre kW" />
+                <input id="wiz-peak-kw-post" name="reporting_peak_kw" type="number" step="any" min="0" placeholder="Post kW" />
+              </div>
+            </div>
+            <div>
+              <label for="wiz-peak-kva-pre">Baseline / Reporting Peak kVA (optional)</label>
+              <div class="grid-2" style="gap:6px;">
+                <input id="wiz-peak-kva-pre" name="baseline_peak_kva" type="number" step="any" min="0" placeholder="Pre kVA" />
+                <input id="wiz-peak-kva-post" name="reporting_peak_kva" type="number" step="any" min="0" placeholder="Post kVA" />
+              </div>
+            </div>
+          </div>
+          <div id="tariff-availability-note" class="muted" style="margin-top:8px;"></div>
+        </div>
+
+        <!-- Step 3: Manual NRA Site Events -->
+        <div class="wizard-pane" data-pane="3">
+          <div class="muted" style="margin-bottom:10px;" id="nra-help">
+            Optionally attach auditable Manual Non-Routine Adjustment (NRA) site-event records to the executive report appendix.
+          </div>
+          <div id="nra-entries-container"></div>
+          <button type="button" id="add-nra-btn" class="secondary" style="width:auto; padding:7px 14px;">+ Add NRA Site Event</button>
+        </div>
+
+        <!-- Step 4: Locale, Branding & Review -->
+        <div class="wizard-pane" data-pane="4">
+          <div class="grid-2">
+            <div>
+              <label for="wiz-locale" id="lbl-locale">Report &amp; Export Locale (EN / FR)</label>
+              <select id="wiz-locale" name="locale">
+                <option value="en">English (EN)</option>
+                <option value="fr">Français (FR)</option>
+              </select>
+            </div>
+            <div>
+              <label for="wiz-accent" id="lbl-accent">Brand Accent Color (#RRGGBB, optional)</label>
+              <input id="wiz-accent" type="text" placeholder="#38bdf8" pattern="^#[0-9A-Fa-f]{6}$" />
+            </div>
+            <div>
+              <label for="wiz-firm" id="lbl-firm">White-Label Firm Name (optional)</label>
+              <input id="wiz-firm" type="text" placeholder="e.g., NorthGrid Energy Audits" />
+            </div>
+            <div>
+              <label for="wiz-auditor" id="lbl-auditor">Auditor Name (optional)</label>
+              <input id="wiz-auditor" type="text" placeholder="e.g., Alex Tremblay, P.Eng., CEM" />
+            </div>
+            <div>
+              <label for="wiz-contact" id="lbl-contact">Auditor Contact (optional)</label>
+              <input id="wiz-contact" type="text" placeholder="audits@example.com" />
+            </div>
+          </div>
+          <div id="wizard-review" class="provenance-box" style="margin-top:14px;"></div>
+        </div>
+
+        <div class="wizard-nav">
+          <button type="button" id="wiz-prev" class="secondary" disabled>← Previous</button>
+          <div class="muted" id="wiz-step-indicator">Step 1 of 4</div>
+          <div class="btn-row">
+            <button type="button" id="wiz-next" class="secondary">Next →</button>
+            <button type="submit" id="wiz-submit">Verify Uploaded Files</button>
+          </div>
+        </div>
+      </form>
+    </details>
+
+    <div id="status-box" style="display:none;"></div>
+
+    <!-- Section 8 & 9: Non-Audit-Ready Exploratory Trend View (Insufficient Baseline Data) -->
+    <section id="exploratory-section" class="card" style="display:none; border-color:#dc2626;">
+      <div id="not-audit-banner" class="not-audit-banner" role="alert" aria-live="assertive">
+        NOT AUDIT-READY — INSUFFICIENT BASELINE DATA
+      </div>
+      <div id="not-audit-sub-fr" class="muted" style="text-align:center; margin-top:6px; display:none;">
+        NON PRÊT POUR L'AUDIT — DONNÉES DE RÉFÉRENCE INSUFFISANTES
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:14px;">
+        <div>
+          <h2 id="exp-title" style="margin:0; font-size:1.05rem;"></h2>
+          <div class="muted" id="exp-subtitle">Raw observed consumption and outdoor temperature only — zero savings, counterfactual baseline, cost, or CO₂ values are emitted.</div>
+        </div>
+        <div class="btn-row">
+          <button id="exp-btn-certified-report" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Certified Report (Disabled)</button>
+          <button id="exp-btn-export-pdf" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Export Certified PDF (Disabled)</button>
+          <button id="exp-btn-evidence-bundle" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">Evidence Bundle .zip (Disabled)</button>
+          <button id="exp-btn-retscreen" class="secondary" disabled aria-disabled="true" title="Disabled: baseline data insufficient">RETScreen Export (Disabled)</button>
+        </div>
+      </div>
+
+      <div id="exp-kpis" class="kpis"></div>
+
+      <!-- V2.2 Side-by-Side Pre | Post Data-Health & Weather Cards (ZERO kWh delta/subtraction) -->
+      <div id="exp-pre-post-cards" class="compare-cards" style="display:none;"></div>
+      <div id="exp-weather-shift-note" class="provenance-box" style="display:none;"></div>
+
+      <div class="remediation-box">
+        <div><strong id="lbl-missing-months">Missing Calendar Months:</strong> <span id="exp-missing-months"></span></div>
+        <div style="margin-top:6px;"><strong id="lbl-date-gaps">Explicit NaN Date Gaps:</strong> <span id="exp-date-gaps"></span></div>
+        <div style="margin-top:6px;"><strong id="lbl-remediation">Remediation Guidance:</strong> <span id="exp-remediation"></span></div>
+      </div>
+
+      <!-- Section 9: Zero-Dropout & Seasonal Zero Classification Panel -->
+      <div id="exp-zero-dropout-box" class="dropout-box">
+        <div style="font-weight:700; margin-bottom:6px;" id="lbl-zero-dropout">Zero-Dropout &amp; Meter-Outage Diagnostics (Section 9)</div>
+        <div><strong>Zero-Filled / Suspected Dropouts (Nulled):</strong> <span id="exp-dropout-spans"></span></div>
+        <div style="margin-top:6px;"><strong>Valid Seasonal Zeros (Preserved):</strong> <span id="exp-seasonal-zero-spans"></span></div>
+      </div>
+
+      <div class="chart-header-row">
+        <h3 style="font-size:0.95rem; margin:0;" id="lbl-exp-chart-title">Pre vs. Post Raw Consumption &amp; Outdoor Temperature Trend</h3>
+        <div id="exp-view-toggle" class="view-toggle" role="group" aria-label="Comparison layout mode">
+          <button type="button" id="btn-mode-overlap" data-mode="overlap" aria-pressed="true">Overlap</button>
+          <button type="button" id="btn-mode-side" data-mode="side_by_side" aria-pressed="false">Side-by-Side</button>
+        </div>
+      </div>
+      <div id="exp-comparison-disclaimer" class="disclaimer-note" role="note">
+        Un-normalized raw comparison — weather not adjusted; not verified savings.
+      </div>
+      <svg id="exploratory-chart" viewBox="0 0 860 320" aria-label="Exploratory raw consumption chart with missing-month and zero-dropout gap bands (no delta shading)"></svg>
+      <svg id="exploratory-temp-strip" class="temp-strip-svg" viewBox="0 0 860 115" aria-label="Synchronized Pre and Post outdoor air temperature strip in degrees Celsius" style="display:none;"></svg>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;" id="lbl-exp-scatter-title">Raw Energy vs. Temperature Scatter (No Regression Line)</h3>
+      <div class="muted" id="exp-scatter-sub" style="margin-bottom:6px;">Exploratory diagnostic dots only — no fitted regression curve and no counterfactual baseline.</div>
+      <svg id="exploratory-scatter" viewBox="0 0 860 280" aria-label="Raw Energy versus outdoor temperature scatter plot without regression line"></svg>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;">MCP Tool Execution Trace</h3>
+      <div id="exp-trace"></div>
+      <details style="margin-top:14px;">
+        <summary style="cursor:pointer; font-size:0.86rem; color:#fca5a5;">View Fail-Closed MCP &amp; Exploratory JSON</summary>
+        <pre id="exp-raw-json"></pre>
+      </details>
+    </section>
+
+    <!-- Audit-Ready Results Section -->
+    <section id="results" class="card" style="display:none;">
+      <div id="brand-bar" class="brand-bar"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <h2 id="res-title" style="margin:0; font-size:1.1rem;"></h2>
+        <div class="btn-row">
+          <span id="g14-pill" class="pill"></span>
+          <button id="export-pdf-btn" type="button">Download Certified PDF</button>
+          <button id="export-bundle-btn" type="button" class="secondary">Evidence Bundle (.zip)</button>
+          <button id="export-retscreen-csv-btn" type="button" class="secondary">RETScreen (.csv)</button>
+          <button id="export-retscreen-xlsx-btn" type="button" class="secondary">RETScreen (.xlsx)</button>
+        </div>
+      </div>
+      <div id="export-status" class="muted" style="margin-top:6px; display:none;"></div>
+
+      <!-- Cold-Climate Heat-Pump -15 °C Slope-Break Diagnostic Warning Card (flag-only) -->
+      <div id="slope-break-card" class="warning-card" style="display:none;" role="alert">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <strong id="slope-break-title">Cold-Climate Heat-Pump Slope-Break Warning (-15 °C)</strong>
+          <span class="pill warn">Flag-Only Diagnostic</span>
+        </div>
+        <div id="slope-break-body" class="muted" style="margin-top:6px;"></div>
+        <div id="slope-break-meta" class="nre-meta"></div>
+      </div>
+
+      <div id="kpis" class="kpis"></div>
+      <div id="partial-reporting-badge" class="partial-badge" role="status"></div>
+      <div id="audit-weather-bar" class="weather-context-bar"></div>
+      <div id="provenance-box" class="provenance-box" style="display:none;"></div>
+
+      <!-- Dual-Fuel Net Site Accounting Summary Card -->
+      <section id="dual-fuel-section" class="dual-fuel-card" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <h3 style="margin:0; font-size:0.98rem;" id="lbl-dual-fuel-title">Dual-Fuel Net Site Accounting Summary</h3>
+          <span id="df-currency-pill" class="pill info">USD</span>
+        </div>
+        <div id="df-kpis" class="kpis"></div>
+        <div style="overflow-x:auto; margin-top:10px;">
+          <table id="df-table">
+            <thead><tr>
+              <th>Fuel Stream</th><th>Counterfactual (kWh)</th><th>Actual (kWh)</th><th>Avoided (kWh)</th><th>Savings (%)</th><th>Cost Saved</th><th>CO₂e Saved (kg)</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 8px;" id="lbl-chart-title">Actual vs. Counterfactual Baseline</h3>
+      <svg id="chart" viewBox="0 0 820 260" aria-label="Actual vs counterfactual baseline chart"></svg>
+
+      <section id="audit-scatter-section" style="display:none; margin-top:20px;">
+        <h3 style="font-size:0.95rem; margin:0 0 6px;" id="lbl-audit-scatter-title">Energy vs. Temperature Scatter (OpenDSM Counterfactual Curve)</h3>
+        <div class="muted" id="audit-scatter-sub" style="margin-bottom:6px;">Pre and Post observed readings with verified OpenDSM baseline counterfactual curve (no client-side regression).</div>
+        <svg id="audit-scatter" viewBox="0 0 820 280" aria-label="Audit-ready Energy versus outdoor temperature scatter plot with OpenDSM counterfactual curve"></svg>
+      </section>
+
+      <!-- Interactive NRE Change-Point Drill-Down Section -->
+      <section id="nre-section" style="display:none; margin-top:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <h3 style="font-size:0.95rem; margin:0;">Non-Routine Event (NRE) Change-Point Screening</h3>
+          <span id="nre-pill" class="pill"></span>
+        </div>
+        <div id="nre-summary" class="muted" style="margin:6px 0 10px;"></div>
+        <svg id="nre-chart" viewBox="0 0 820 230" aria-label="Post-retrofit residuals and NRE change points"></svg>
+        <div id="nre-cards" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Manual NRA Site-Events Appendix -->
+      <section id="nra-manual-section" style="display:none; margin-top:20px;">
+        <h3 style="font-size:0.95rem; margin:0 0 6px;">Manual Non-Routine Adjustment (NRA) Site-Event Log</h3>
+        <div style="overflow-x:auto;">
+          <table id="nra-manual-table">
+            <thead><tr>
+              <th>Date</th><th>Category</th><th>Description</th><th>Reported By</th><th>Impact Note</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;" id="lbl-monthly-title">Monthly Comparison Table</h3>
+      <div style="overflow-x:auto;"><table id="monthly-table"><thead><tr>
+        <th>Period</th><th>Counterfactual (kWh)</th><th>Actual (kWh)</th><th>Avoided (kWh)</th>
+      </tr></thead><tbody></tbody></table></div>
+
+      <h3 style="font-size:0.95rem; margin:18px 0 6px;">MCP Tool Execution Trace</h3>
+      <div id="trace"></div>
+      <details style="margin-top:16px;">
+        <summary style="cursor:pointer; font-size:0.86rem; color:var(--accent);">View Verbatim MCP JSON Payload</summary>
+        <pre id="raw-json"></pre>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(Number(n))) ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+
+    const I18N = {
+      en: {
+        hdrTitle: 'meter-audit — Automated M&V 2.0 Verifier',
+        hdrSub: 'Every certified number traces verbatim to deterministic OpenDSM MCP tool JSON outputs.',
+        hdrBadge: 'V2.2 Demo UI · Audit-Gated Exports',
+        lblPreset: 'Pre-loaded Real Dataset (OpenDSM / BDG2 / Syracuse / RMV2.0)',
+        lblRate: 'Flat Rate ($/kWh, optional)',
+        lblCo2: 'CO₂ Factor (kg/kWh, optional)',
+        runPreset: 'Run MCP Verification',
+        wizardSummary: 'Guided Single-Building Upload Wizard (CSV / Excel / PDF / Green Button ESPI XML)',
+        tab1: '1. Data & Fuel',
+        tab2: '2. Location & Tariff',
+        tab3: '3. Manual NRA Events',
+        tab4: '4. Report & Branding',
+        prev: '← Previous',
+        next: 'Next →',
+        submit: 'Verify Uploaded Files',
+        exportPdf: 'Download Certified PDF',
+        exportBundle: 'Evidence Bundle (.zip)',
+        exportRsCsv: 'RETScreen (.csv)',
+        exportRsXlsx: 'RETScreen (.xlsx)',
+        lblMissingMonths: 'Missing Calendar Months:',
+        lblDateGaps: 'Explicit NaN Date Gaps:',
+        lblRemediation: 'Remediation Guidance:',
+        lblZeroDropout: 'Zero-Dropout & Meter-Outage Diagnostics (Section 9)',
+        lblChartTitle: 'Actual vs. Counterfactual Baseline',
+        lblMonthlyTitle: 'Monthly Comparison Table',
+        lblDualFuelTitle: 'Dual-Fuel Net Site Accounting Summary',
+        slopeBreakTitle: 'Cold-Climate Heat-Pump Slope-Break Warning (-15 °C)',
+        expSubtitle: 'Raw observed consumption and outdoor temperature only — zero savings, counterfactual baseline, cost, or CO₂ values are emitted.',
+        lblExpChartTitle: 'Pre vs. Post Raw Consumption & Outdoor Temperature Trend',
+        modeOverlap: 'Overlap',
+        modeSide: 'Side-by-Side',
+        expComparisonDisclaimer: 'Un-normalized raw comparison — weather not adjusted; not verified savings.',
+        lblExpScatterTitle: 'Raw Energy vs. Temperature Scatter (No Regression Line)',
+        expScatterSub: 'Exploratory diagnostic dots only — no fitted regression curve and no counterfactual baseline.',
+        lblAuditScatterTitle: 'Energy vs. Temperature Scatter (OpenDSM Counterfactual Curve)',
+        auditScatterSub: 'Pre and Post observed readings with verified OpenDSM baseline counterfactual curve (no client-side regression).',
+        partialSpanLabel: 'Partial Reporting Span',
+        noAnnualExtrapolation: 'No annual extrapolation applied.',
+        prePeriodTitle: 'Pre-Retrofit Period',
+        postPeriodTitle: 'Post-Retrofit Period',
+        weatherContextTitle: 'Pre | Post Period & Weather Context',
+        hddShiftLabel: 'HDD 18 °C Shift',
+        cddShiftLabel: 'CDD 18 °C Shift',
+        obsDaysLabel: 'Observed Days',
+        missingMonthsShort: 'Missing Months',
+        zeroDropoutShort: 'Zero-Dropout Spans',
+        meanTempLabel: 'Mean °C',
+        minMaxTempLabel: 'Min / Max °C',
+        hddCddLabel: 'HDD / CDD 18 °C',
+        weatherShiftTitle: 'Weather Shift (Post − Pre, °C / Degree-Days only — zero kWh subtraction):',
+        shiftPostPreLabel: 'Shift (Post − Pre)',
+      },
+      fr: {
+        hdrTitle: 'meter-audit — Vérificateur automatisé M&V 2.0',
+        hdrSub: 'Chaque chiffre certifié provient textuellement des sorties JSON déterministes des outils MCP OpenDSM.',
+        hdrBadge: 'IU Démo V2.2 · Exports soumis à audit',
+        lblPreset: 'Jeu de données réel préchargé (OpenDSM / BDG2 / Syracuse / RMV2.0)',
+        lblRate: 'Tarif fixe ($/kWh, optionnel)',
+        lblCo2: 'Facteur CO₂ (kg/kWh, optionnel)',
+        runPreset: 'Lancer la vérification MCP',
+        wizardSummary: 'Assistant de téléversement guidé (CSV / Excel / PDF / XML Green Button ESPI)',
+        tab1: '1. Données et combustible',
+        tab2: '2. Lieu et tarif',
+        tab3: '3. Événements NRA manuels',
+        tab4: '4. Rapport et image',
+        prev: '← Précédent',
+        next: 'Suivant →',
+        submit: 'Vérifier les fichiers',
+        exportPdf: 'Télécharger PDF certifié',
+        exportBundle: 'Dossier de preuves (.zip)',
+        exportRsCsv: 'RETScreen (.csv)',
+        exportRsXlsx: 'RETScreen (.xlsx)',
+        lblMissingMonths: 'Mois calendaires manquants :',
+        lblDateGaps: 'Lacunes explicites NaN :',
+        lblRemediation: 'Recommandations de remédiation :',
+        lblZeroDropout: 'Diagnostics de zéros / pannes de compteur (Section 9)',
+        lblChartTitle: 'Consommation réelle vs. référence contrefactuelle',
+        lblMonthlyTitle: 'Tableau comparatif mensuel',
+        lblDualFuelTitle: 'Bilan net multi-énergies du site',
+        slopeBreakTitle: 'Alerte de rupture de pente thermopompe climat froid (-15 °C)',
+        expSubtitle: 'Consommation brute observée et température extérieure uniquement — aucune économie, référence, coût ou CO₂ n’est émis.',
+        lblExpChartTitle: 'Tendance brute pré vs. post-rénovation et température extérieure',
+        modeOverlap: 'Superposition',
+        modeSide: 'Côte à côte',
+        expComparisonDisclaimer: 'Comparaison brute non normalisée — météo non ajustée ; ne constitue pas des économies vérifiées.',
+        lblExpScatterTitle: 'Nuage de points énergie vs. température brute (sans régression)',
+        expScatterSub: 'Points de diagnostic exploratoires uniquement — aucune courbe de régression ni référence contrefactuelle.',
+        lblAuditScatterTitle: 'Nuage de points énergie vs. température (courbe contrefactuelle OpenDSM)',
+        auditScatterSub: 'Lectures observées pré et post avec courbe contrefactuelle OpenDSM vérifiée (aucune régression côté client).',
+        partialSpanLabel: 'Période de déclaration partielle',
+        noAnnualExtrapolation: 'Aucune extrapolation annuelle appliquée.',
+        prePeriodTitle: 'Période pré-rénovation',
+        postPeriodTitle: 'Période post-rénovation',
+        weatherContextTitle: 'Contexte météo et périodes Pré | Post',
+        hddShiftLabel: 'Écart DJC 18 °C (HDD)',
+        cddShiftLabel: 'Écart DJR 18 °C (CDD)',
+        obsDaysLabel: 'Jours observés',
+        missingMonthsShort: 'Mois manquants',
+        zeroDropoutShort: 'Pannes à zéro',
+        meanTempLabel: 'Moyenne °C',
+        minMaxTempLabel: 'Min / Max °C',
+        hddCddLabel: 'DJC / DJR 18 °C',
+        weatherShiftTitle: 'Écart météo (Post − Pré, °C / degrés-jours uniquement — aucune soustraction kWh) :',
+        shiftPostPreLabel: 'Écart (Post − Pré)',
+      },
+    };
+
+    let currentLocale = 'en';
+    let currentStep = 1;
+    let presets = [];
+    let lastAuditResult = null;
+    let lastExploratoryData = null;
+    let expViewMode = 'overlap';
+    let lastDatasetId = null;
+    let nraCounter = 0;
+
+    function setLocale(loc) {
+      currentLocale = (loc === 'fr') ? 'fr' : 'en';
+      document.documentElement.lang = currentLocale;
+      const t = I18N[currentLocale];
+      document.querySelectorAll('#locale-toggle button').forEach(btn => {
+        const active = btn.dataset.locale === currentLocale;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      const wizLoc = document.getElementById('wiz-locale');
+      if (wizLoc) wizLoc.value = currentLocale;
+      document.getElementById('hdr-title').textContent = t.hdrTitle;
+      document.getElementById('hdr-sub').textContent = t.hdrSub;
+      document.getElementById('hdr-badge').textContent = t.hdrBadge;
+      document.getElementById('lbl-preset').textContent = t.lblPreset;
+      document.getElementById('lbl-rate').textContent = t.lblRate;
+      document.getElementById('lbl-co2').textContent = t.lblCo2;
+      document.getElementById('run-preset').textContent = t.runPreset;
+      document.getElementById('wizard-summary').textContent = t.wizardSummary;
+      document.getElementById('tab-step-1').textContent = t.tab1;
+      document.getElementById('tab-step-2').textContent = t.tab2;
+      document.getElementById('tab-step-3').textContent = t.tab3;
+      document.getElementById('tab-step-4').textContent = t.tab4;
+      document.getElementById('wiz-prev').textContent = t.prev;
+      document.getElementById('wiz-next').textContent = t.next;
+      document.getElementById('wiz-submit').textContent = t.submit;
+      document.getElementById('export-pdf-btn').textContent = t.exportPdf;
+      document.getElementById('export-bundle-btn').textContent = t.exportBundle;
+      document.getElementById('export-retscreen-csv-btn').textContent = t.exportRsCsv;
+      document.getElementById('export-retscreen-xlsx-btn').textContent = t.exportRsXlsx;
+      document.getElementById('lbl-missing-months').textContent = t.lblMissingMonths;
+      document.getElementById('lbl-date-gaps').textContent = t.lblDateGaps;
+      document.getElementById('lbl-remediation').textContent = t.lblRemediation;
+      document.getElementById('lbl-zero-dropout').textContent = t.lblZeroDropout;
+      document.getElementById('lbl-chart-title').textContent = t.lblChartTitle;
+      document.getElementById('lbl-monthly-title').textContent = t.lblMonthlyTitle;
+      document.getElementById('lbl-dual-fuel-title').textContent = t.lblDualFuelTitle;
+      document.getElementById('slope-break-title').textContent = t.slopeBreakTitle;
+      document.getElementById('exp-subtitle').textContent = t.expSubtitle;
+      document.getElementById('lbl-exp-chart-title').textContent = t.lblExpChartTitle;
+      document.getElementById('btn-mode-overlap').textContent = t.modeOverlap;
+      document.getElementById('btn-mode-side').textContent = t.modeSide;
+      document.getElementById('exp-comparison-disclaimer').textContent = t.expComparisonDisclaimer;
+      document.getElementById('lbl-exp-scatter-title').textContent = t.lblExpScatterTitle;
+      document.getElementById('exp-scatter-sub').textContent = t.expScatterSub;
+      document.getElementById('lbl-audit-scatter-title').textContent = t.lblAuditScatterTitle;
+      document.getElementById('audit-scatter-sub').textContent = t.auditScatterSub;
+      document.getElementById('not-audit-sub-fr').style.display = currentLocale === 'fr' ? 'block' : 'none';
+      if (lastExploratoryData) renderExploratory(lastExploratoryData);
+      if (lastAuditResult && lastAuditResult.audit_comparison) renderAuditComparison(lastAuditResult.audit_comparison);
+      updateWizardReview();
+    }
+
+    function setExpViewMode(mode) {
+      expViewMode = (mode === 'side_by_side') ? 'side_by_side' : 'overlap';
+      document.querySelectorAll('#exp-view-toggle button').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.mode === expViewMode));
+      });
+      if (lastExploratoryData && lastExploratoryData.exploratory_trend) {
+        renderExploratoryChart(lastExploratoryData.exploratory_trend);
+      }
+    }
+
+    function setWizardStep(step) {
+      currentStep = Math.max(1, Math.min(4, step));
+      document.querySelectorAll('.wizard-step-btn').forEach(btn => {
+        const active = Number(btn.dataset.step) === currentStep;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.wizard-pane').forEach(p => {
+        p.classList.toggle('active', Number(p.dataset.pane) === currentStep);
+      });
+      document.getElementById('wiz-prev').disabled = currentStep === 1;
+      document.getElementById('wiz-next').style.display = currentStep === 4 ? 'none' : 'inline-block';
+      document.getElementById('wiz-step-indicator').textContent = `Step ${currentStep} of 4`;
+      if (currentStep === 4) updateWizardReview();
+    }
+
+    function collectBranding() {
+      const firm = document.getElementById('wiz-firm').value.trim();
+      if (!firm) return null;
+      const accent = document.getElementById('wiz-accent').value.trim();
+      return {
+        firm_name: firm,
+        auditor_name: document.getElementById('wiz-auditor').value.trim() || null,
+        auditor_contact: document.getElementById('wiz-contact').value.trim() || null,
+        accent_color_hex: HEX_RE.test(accent) ? accent : null,
+      };
+    }
+
+    function collectManualNraEntries() {
+      const rows = Array.from(document.querySelectorAll('#nra-entries-container .nra-entry-row'));
+      const out = [];
+      rows.forEach((row, idx) => {
+        const eventDate = row.querySelector('.nra-date').value.trim();
+        const desc = row.querySelector('.nra-desc').value.trim();
+        if (!eventDate || !desc) return;
+        out.push({
+          entry_id: `nra-${idx + 1}`,
+          event_date: eventDate,
+          end_date: row.querySelector('.nra-end-date').value.trim() || null,
+          category: row.querySelector('.nra-category').value,
+          description: desc,
+          reported_by: row.querySelector('.nra-reported-by').value.trim() || null,
+          estimated_impact_note: row.querySelector('.nra-impact').value.trim() || null,
+        });
+      });
+      return out;
+    }
+
+    function updateWizardReview() {
+      const el = document.getElementById('wizard-review');
+      if (!el) return;
+      const fuel = document.getElementById('wiz-fuel').value;
+      const postal = document.getElementById('wiz-postal').value.trim();
+      const lat = document.getElementById('wiz-lat').value.trim();
+      const lon = document.getElementById('wiz-lon').value.trim();
+      const tariff = document.getElementById('wiz-tariff').value || 'flat_rate';
+      const region = document.getElementById('wiz-region').value || 'manual';
+      const basis = document.getElementById('wiz-basis').value;
+      const nraCount = collectManualNraEntries().length;
+      const locLabel = (lat && lon) ? `${lat}, ${lon}` : (postal || 'Not set');
+      el.innerHTML =
+        `<strong>Review:</strong> Fuel=<code>${esc(fuel)}</code> · Location=<code>${esc(locLabel)}</code> · `
+        + `Tariff=<code>${esc(tariff)}</code> · Emissions=<code>${esc(region)} (${esc(basis)})</code> · `
+        + `NRA events=<code>${nraCount}</code> · Locale=<code>${esc(currentLocale.toUpperCase())}</code>`;
+    }
+
+    function addNraRow() {
+      nraCounter += 1;
+      const container = document.getElementById('nra-entries-container');
+      const row = document.createElement('div');
+      row.className = 'nra-entry-row';
+      row.dataset.nraId = String(nraCounter);
+      row.innerHTML =
+        `<div class="grid-3">`
+        + `<div><label>Event Date *</label><input class="nra-date" type="date" /></div>`
+        + `<div><label>End Date (optional)</label><input class="nra-end-date" type="date" /></div>`
+        + `<div><label>Category</label><select class="nra-category">`
+        + `<option value="occupancy_change">occupancy_change</option>`
+        + `<option value="schedule_change">schedule_change</option>`
+        + `<option value="equipment_addition">equipment_addition</option>`
+        + `<option value="equipment_removal">equipment_removal</option>`
+        + `<option value="floor_area_change">floor_area_change</option>`
+        + `<option value="weather_anomaly">weather_anomaly</option>`
+        + `<option value="other">other</option>`
+        + `</select></div></div>`
+        + `<div class="grid-3" style="margin-top:8px;">`
+        + `<div><label>Description *</label><input class="nra-desc" type="text" placeholder="e.g., New server rack installed" /></div>`
+        + `<div><label>Reported By (optional)</label><input class="nra-reported-by" type="text" placeholder="Facility manager" /></div>`
+        + `<div><label>Impact Note (optional)</label><input class="nra-impact" type="text" placeholder="Est. +5 kW continuous" /></div>`
+        + `</div>`
+        + `<div style="margin-top:8px; text-align:right;"><button type="button" class="danger-outline remove-nra-btn" style="width:auto; padding:4px 12px; font-size:0.78rem;">Remove</button></div>`;
+      row.querySelector('.remove-nra-btn').onclick = () => row.remove();
+      container.appendChild(row);
+    }
+
+    async function loadPresets() {
+      const resp = await fetch('/api/datasets');
+      const data = await resp.json();
+      presets = data.datasets || [];
+      const sel = document.getElementById('preset');
+      sel.innerHTML = '';
+      if (!presets.length) {
+        const opt = document.createElement('option');
+        opt.textContent = 'No prepared datasets yet (run fetch scripts)';
+        opt.value = '';
+        sel.appendChild(opt);
+        document.getElementById('run-preset').disabled = true;
+        return;
+      }
+      presets.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.dataset_id;
+        opt.textContent = p.label + (p.ready ? '' : ' (missing files)');
+        sel.appendChild(opt);
+      });
+      const updateDesc = () => {
+        const cur = presets.find(x => x.dataset_id === sel.value);
+        document.getElementById('preset-desc').textContent = cur ? cur.description : '';
+      };
+      sel.onchange = updateDesc;
+      updateDesc();
+    }
+
+    async function loadTariffsAndRegions() {
+      try {
+        const resp = await fetch('/api/tariffs');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const tSel = document.getElementById('wiz-tariff');
+        const templates = data.canadian_tariff_templates || [];
+        templates.forEach(id => {
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = id;
+          tSel.appendChild(opt);
+        });
+        document.getElementById('tariff-availability-note').textContent = templates.length
+          ? `${templates.length} Canadian provincial tariff templates loaded from mv_engine (ON TOU/ULO, Class A/B, QC Rate G/M/DT, BC/AB).`
+          : 'Provincial tariff templates will activate automatically when modules.mv_engine V2.1 templates are loaded; flat rate fallback is active.';
+
+        const rSel = document.getElementById('wiz-region');
+        (data.emission_regions || []).forEach(code => {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = code;
+          rSel.appendChild(opt);
+        });
+      } catch (_err) {
+        // Leave default fallback options.
+      }
+    }
+
+    function renderTrace(targetId, trace) {
+      document.getElementById(targetId).innerHTML = (trace || []).map(t => {
+        const cls = t.status === 'ok' ? 'pass' : (t.status === 'insufficient_data' ? 'fail' : 'warn');
+        return `<div style="font-size:0.82rem; margin:4px 0;"><span class="pill ${cls}">${esc(t.status)}</span> <strong>${esc(t.tool)}</strong> — <span class="muted">${esc(t.detail)}</span></div>`;
+      }).join('');
+    }
+
+    function getZeroDropoutSpans(exp) {
+      if (Array.isArray(exp.zero_dropout_spans) && exp.zero_dropout_spans.length) return exp.zero_dropout_spans;
+      if (exp.meter_profile && Array.isArray(exp.meter_profile.zero_dropout_spans) && exp.meter_profile.zero_dropout_spans.length) {
+        return exp.meter_profile.zero_dropout_spans;
+      }
+      if (exp.meter_profile && exp.meter_profile.sufficiency && Array.isArray(exp.meter_profile.sufficiency.zero_dropout_spans)) {
+        return exp.meter_profile.sufficiency.zero_dropout_spans;
+      }
+      return [];
+    }
+
+    function getPostZeroDropoutSpans(exp) {
+      if (Array.isArray(exp.post_zero_dropout_spans) && exp.post_zero_dropout_spans.length) return exp.post_zero_dropout_spans;
+      if (exp.post_meter_profile && Array.isArray(exp.post_meter_profile.zero_dropout_spans) && exp.post_meter_profile.zero_dropout_spans.length) {
+        return exp.post_meter_profile.zero_dropout_spans;
+      }
+      if (exp.post_meter_profile && exp.post_meter_profile.sufficiency && Array.isArray(exp.post_meter_profile.sufficiency.zero_dropout_spans)) {
+        return exp.post_meter_profile.sufficiency.zero_dropout_spans;
+      }
+      return [];
+    }
+
+    function formatSigned(n, d = 1) {
+      if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+      const v = Number(n);
+      return `${v >= 0 ? '+' : ''}${fmt(v, d)}`;
+    }
+
+    function renderPrePostDataHealthCards(exp) {
+      const cardsEl = document.getElementById('exp-pre-post-cards');
+      const shiftEl = document.getElementById('exp-weather-shift-note');
+      const t = I18N[currentLocale];
+      const hasPost = Boolean(exp.post_meter_profile || (exp.post_raw_points && exp.post_raw_points.length));
+      if (!hasPost) {
+        cardsEl.style.display = 'none';
+        shiftEl.style.display = 'none';
+        return;
+      }
+      const makeCard = (cls, title, profile, missingMonths, dropoutSpans, wSum) => {
+        const suff = profile && profile.sufficiency ? profile.sufficiency : null;
+        const obsDays = suff ? `${suff.observed_days} / ${suff.min_required_days}` : '—';
+        const span = profile ? `${profile.date_start} → ${profile.date_end}` : '—';
+        const mmCount = (missingMonths || []).length;
+        const drCount = (dropoutSpans || []).filter(s => s.classification !== 'valid_seasonal_zero').length;
+        const tMean = wSum && wSum.mean_temp_c !== null && wSum.mean_temp_c !== undefined ? `${fmt(wSum.mean_temp_c, 1)} °C` : '—';
+        const tRange = (wSum && wSum.min_temp_c !== null && wSum.max_temp_c !== null)
+          ? `${fmt(wSum.min_temp_c, 1)} / ${fmt(wSum.max_temp_c, 1)} °C` : '—';
+        const hdd = wSum && wSum.hdd_18c !== null && wSum.hdd_18c !== undefined ? `${fmt(wSum.hdd_18c, 1)}` : '—';
+        const cdd = wSum && wSum.cdd_18c !== null && wSum.cdd_18c !== undefined ? `${fmt(wSum.cdd_18c, 1)}` : '—';
+        return `<div class="period-card ${esc(cls)}">`
+          + `<h4><span>${esc(title)}</span><span class="muted">${esc(span)}</span></h4>`
+          + `<div class="period-stats">`
+          + `<div><span class="muted">${esc(t.obsDaysLabel)}</span><br/><strong>${esc(obsDays)}</strong></div>`
+          + `<div><span class="muted">${esc(t.missingMonthsShort)}</span><br/><strong>${esc(mmCount)}</strong></div>`
+          + `<div><span class="muted">${esc(t.zeroDropoutShort)}</span><br/><strong>${esc(drCount)}</strong></div>`
+          + `<div><span class="muted">${esc(t.meanTempLabel)}</span><br/><strong>${esc(tMean)}</strong></div>`
+          + `<div><span class="muted">${esc(t.minMaxTempLabel)}</span><br/><strong>${esc(tRange)}</strong></div>`
+          + `<div><span class="muted">${esc(t.hddCddLabel)}</span><br/><strong>${esc(hdd)} / ${esc(cdd)}</strong></div>`
+          + `</div></div>`;
+      };
+
+      cardsEl.innerHTML =
+        makeCard('pre', t.prePeriodTitle, exp.meter_profile, exp.missing_month_bands, getZeroDropoutSpans(exp), exp.pre_weather_summary)
+        + makeCard('post', t.postPeriodTitle, exp.post_meter_profile, exp.post_missing_month_bands, getPostZeroDropoutSpans(exp), exp.post_weather_summary);
+      cardsEl.style.display = 'grid';
+
+      const wc = exp.weather_comparison;
+      if (wc) {
+        shiftEl.innerHTML =
+          `<strong>${esc(t.weatherShiftTitle)}</strong> `
+          + `${esc(t.meanTempLabel)}: <strong>${esc(formatSigned(wc.mean_temp_delta_c, 1))} °C</strong> · `
+          + `${esc(t.hddShiftLabel)}: <strong>${esc(formatSigned(wc.hdd_18c_delta, 1))}</strong> · `
+          + `${esc(t.cddShiftLabel)}: <strong>${esc(formatSigned(wc.cdd_18c_delta, 1))}</strong>`
+          + (wc.summary_note ? ` — <span class="muted">${esc(wc.summary_note)}</span>` : '');
+        shiftEl.style.display = 'block';
+      } else {
+        shiftEl.style.display = 'none';
+      }
+    }
+
+    function _appendBandOverlays(parts, xFn, plotY, plotH, missingMonths, zeroSpans, prefix) {
+      (missingMonths || []).forEach(ym => {
+        const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+        const d1 = new Date(Date.UTC(y, m - 1, 1)).toISOString();
+        const d2 = new Date(Date.UTC(y, m, 0)).toISOString();
+        const x1 = xFn(d1, 0);
+        const x2 = xFn(d2, 0);
+        if (x1 === null || x2 === null) return;
+        const left = Math.min(x1, x2), w = Math.max(Math.abs(x2 - x1), 4);
+        parts.push(`<rect x="${left.toFixed(1)}" y="${plotY}" width="${w.toFixed(1)}" height="${plotH}" fill="#ef4444" fill-opacity="0.20" stroke="#ef4444" stroke-dasharray="4,3"/>`);
+        parts.push(`<text x="${(left + w / 2).toFixed(1)}" y="${plotY + 13}" fill="#fca5a5" font-size="8.5" font-weight="700" text-anchor="middle">${esc(prefix)}NaN ${esc(ym)}</text>`);
+      });
+      (zeroSpans || []).forEach(s => {
+        const x1 = xFn(s.span_start + 'T00:00:00Z', 0);
+        const x2 = xFn(s.span_end + 'T00:00:00Z', 0);
+        if (x1 === null || x2 === null) return;
+        const left = Math.min(x1, x2), w = Math.max(Math.abs(x2 - x1), 6);
+        if (s.classification === 'meter_dropout_zero_filled') {
+          parts.push(`<rect x="${left.toFixed(1)}" y="${plotY}" width="${w.toFixed(1)}" height="${plotH}" fill="url(#hatch-dropout)" stroke="#f97316" stroke-width="1.3"><title>${esc(prefix)}meter_dropout_zero_filled: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+          parts.push(`<text x="${(left + w / 2).toFixed(1)}" y="${plotY + 25}" fill="#fed7aa" font-size="8" font-weight="700" text-anchor="middle">DROPOUT ${esc(s.zero_days)}d</text>`);
+        } else if (s.classification === 'suspected_meter_dropout') {
+          parts.push(`<rect x="${left.toFixed(1)}" y="${plotY}" width="${w.toFixed(1)}" height="${plotH}" fill="#f59e0b" fill-opacity="0.18" stroke="#fbbf24" stroke-dasharray="6,3" stroke-width="1.3"><title>${esc(prefix)}suspected_meter_dropout: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+          parts.push(`<text x="${(left + w / 2).toFixed(1)}" y="${plotY + 25}" fill="#fef08a" font-size="8" font-weight="700" text-anchor="middle">SUSPECT 0 ${esc(s.zero_days)}d</text>`);
+        } else {
+          parts.push(`<rect x="${left.toFixed(1)}" y="${plotY}" width="${w.toFixed(1)}" height="${plotH}" fill="#14b8a6" fill-opacity="0.12" stroke="#2dd4bf" stroke-dasharray="2,3" stroke-width="1.1"><title>${esc(prefix)}valid_seasonal_zero: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d) — ${esc(s.evidence)}</title></rect>`);
+        }
+      });
+    }
+
+    function _drawPolyline(parts, pts, xFn, yFn, stroke, width, dash, valKey) {
+      let seg = [];
+      pts.forEach((p, idx) => {
+        const v = p[valKey];
+        const px = xFn(p.timestamp, idx);
+        if (v !== null && v !== undefined && px !== null) {
+          seg.push(`${px.toFixed(1)},${yFn(v).toFixed(1)}`);
+        } else if (seg.length) {
+          parts.push(`<polyline fill="none" stroke="${stroke}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''} points="${seg.join(' ')}"/>`);
+          seg = [];
+        }
+      });
+      if (seg.length) {
+        parts.push(`<polyline fill="none" stroke="${stroke}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''} points="${seg.join(' ')}"/>`);
+      }
+    }
+
+    function renderExploratoryChart(exp) {
+      const svg = document.getElementById('exploratory-chart');
+      const tempSvg = document.getElementById('exploratory-temp-strip');
+      const prePts = exp.raw_points || [];
+      const postPts = exp.post_raw_points || [];
+      const hasPost = postPts.length > 0;
+      if (!prePts.length) { svg.innerHTML = ''; tempSvg.style.display = 'none'; return; }
+
+      const allVals = [...prePts, ...postPts].map(p => p.observed_value).filter(v => v !== null && v !== undefined);
+      const maxV = Math.max(...allVals, 1) * 1.15;
+      const allTemps = [...prePts, ...postPts].map(p => p.temperature_c).filter(t => t !== null && t !== undefined);
+      const hasTemp = allTemps.length > 0;
+      const minTemp = hasTemp ? Math.min(...allTemps) - 2 : 0;
+      const maxTemp = hasTemp ? Math.max(...allTemps) + 2 : 30;
+      const spanTemp = Math.max(maxTemp - minTemp, 1);
+
+      const preSpans = getZeroDropoutSpans(exp);
+      const postSpans = getPostZeroDropoutSpans(exp);
+      const hatchDef = `<defs><pattern id="hatch-dropout" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="8" stroke="#f97316" stroke-width="2" stroke-opacity="0.55" /></pattern></defs>`;
+
+      const W = 860, H = 320, padL = 62, padR = 24, padT = 26, padB = 72;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const yVal = v => padT + plotH - (v / maxV) * plotH;
+
+      const tH = 115, tPadT = 18, tPadB = 26, tPlotH = tH - tPadT - tPadB;
+      const yTemp = t => tPadT + tPlotH - ((t - minTemp) / spanTemp) * tPlotH;
+
+      if (hasPost && expViewMode === 'side_by_side') {
+        const gap = 34, panelW = (plotW - gap) / 2;
+        const makeTimeMapper = (pts, missing, spans, x0) => {
+          const msList = pts.map(p => Date.parse(p.timestamp));
+          const extra = [];
+          (missing || []).forEach(ym => {
+            const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+            extra.push(Date.UTC(y, m - 1, 1), Date.UTC(y, m, 0));
+          });
+          (spans || []).forEach(s => extra.push(Date.parse(s.span_start), Date.parse(s.span_end)));
+          const minT = Math.min(...msList, ...extra);
+          const maxT = Math.max(...msList, ...extra);
+          const spanT = Math.max(maxT - minT, 86400000);
+          return (iso) => x0 + ((Date.parse(iso) - minT) / spanT) * panelW;
+        };
+        const xPre = makeTimeMapper(prePts, exp.missing_month_bands, preSpans, padL);
+        const xPost = makeTimeMapper(postPts, exp.post_missing_month_bands, postSpans, padL + panelW + gap);
+
+        const parts = [hatchDef];
+        _appendBandOverlays(parts, xPre, padT, plotH, exp.missing_month_bands, preSpans, '');
+        _appendBandOverlays(parts, xPost, padT, plotH, exp.post_missing_month_bands, postSpans, '');
+
+        // Equal Y-axis grid across both panels
+        for (let i = 0; i <= 4; i++) {
+          const gv = (maxV / 4) * i, gy = yVal(gv);
+          parts.push(`<line x1="${padL}" y1="${gy}" x2="${padL + panelW}" y2="${gy}" stroke="#1e293b"/>`);
+          parts.push(`<line x1="${padL + panelW + gap}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+          parts.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="9.5" text-anchor="end">${gv.toFixed(1)}</text>`);
+        }
+        parts.push(`<rect x="${padL}" y="${padT}" width="${panelW}" height="${plotH}" fill="none" stroke="#475569"/>`);
+        parts.push(`<rect x="${padL + panelW + gap}" y="${padT}" width="${panelW}" height="${plotH}" fill="none" stroke="#475569"/>`);
+        parts.push(`<text x="${padL + panelW / 2}" y="${padT - 8}" fill="#38bdf8" font-size="10.5" font-weight="700" text-anchor="middle">PRE (${esc(exp.meter_profile.date_start)} → ${esc(exp.meter_profile.date_end)})</text>`);
+        parts.push(`<text x="${padL + panelW + gap + panelW / 2}" y="${padT - 8}" fill="#22c55e" font-size="10.5" font-weight="700" text-anchor="middle">POST (${esc(exp.post_meter_profile ? exp.post_meter_profile.date_start + ' → ' + exp.post_meter_profile.date_end : '')})</text>`);
+
+        _drawPolyline(parts, prePts, xPre, yVal, '#38bdf8', '1.8', '6,4', 'observed_value');
+        _drawPolyline(parts, postPts, xPost, yVal, '#22c55e', '1.8', '', 'observed_value');
+
+        parts.push(`<g transform="translate(${padL + plotW / 2}, ${padT + plotH / 2}) rotate(-10)"><text x="0" y="6" fill="#ef4444" fill-opacity="0.25" font-size="20" font-weight="900" text-anchor="middle" letter-spacing="1.2">NOT AUDIT-READY — INSUFFICIENT BASELINE DATA</text></g>`);
+        parts.push(`<line x1="${padL}" y1="${H - 28}" x2="${padL + 18}" y2="${H - 28}" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6,4"/><text x="${padL + 24}" y="${H - 24}" fill="#cbd5e1" font-size="10">Pre Raw (dashed, ${esc(exp.meter_profile.detected_unit)})</text>`);
+        parts.push(`<line x1="${padL + 205}" y1="${H - 28}" x2="${padL + 223}" y2="${H - 28}" stroke="#22c55e" stroke-width="2"/><text x="${padL + 229}" y="${H - 24}" fill="#cbd5e1" font-size="10">Post Raw (solid, equal Y-scale)</text>`);
+        parts.push(`<rect x="${padL + 425}" y="${H - 33}" width="12" height="10" fill="#ef4444" fill-opacity="0.28" stroke="#ef4444"/><text x="${padL + 443}" y="${H - 24}" fill="#fca5a5" font-size="10">Explicit NaN Missing-Month</text>`);
+        parts.push(`<rect x="${padL}" y="${H - 13}" width="12" height="10" fill="url(#hatch-dropout)" stroke="#f97316"/><text x="${padL + 18}" y="${H - 4}" fill="#fed7aa" font-size="10">meter_dropout_zero_filled</text>`);
+        parts.push(`<rect x="${padL + 205}" y="${H - 13}" width="12" height="10" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-dasharray="4,2"/><text x="${padL + 223}" y="${H - 4}" fill="#fef08a" font-size="10">suspected_meter_dropout</text>`);
+        parts.push(`<rect x="${padL + 405}" y="${H - 13}" width="12" height="10" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-dasharray="2,2"/><text x="${padL + 423}" y="${H - 4}" fill="#99f6e4" font-size="10">valid_seasonal_zero</text>`);
+        svg.innerHTML = parts.join('');
+
+        if (hasTemp) {
+          const tp = [];
+          for (let i = 0; i <= 2; i++) {
+            const gt = minTemp + (spanTemp / 2) * i, gy = yTemp(gt);
+            tp.push(`<line x1="${padL}" y1="${gy}" x2="${padL + panelW}" y2="${gy}" stroke="#1e293b"/>`);
+            tp.push(`<line x1="${padL + panelW + gap}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+            tp.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="8.5" text-anchor="end">${gt.toFixed(0)}°C</text>`);
+          }
+          tp.push(`<rect x="${padL}" y="${tPadT}" width="${panelW}" height="${tPlotH}" fill="none" stroke="#475569"/>`);
+          tp.push(`<rect x="${padL + panelW + gap}" y="${tPadT}" width="${panelW}" height="${tPlotH}" fill="none" stroke="#475569"/>`);
+          _drawPolyline(tp, prePts, xPre, yTemp, '#38bdf8', '1.4', '5,3', 'temperature_c');
+          _drawPolyline(tp, postPts, xPost, yTemp, '#22c55e', '1.4', '', 'temperature_c');
+          tp.push(`<text x="${padL}" y="${tH - 8}" fill="#94a3b8" font-size="9">Outdoor Temp (°C) — Pre (dashed)</text>`);
+          tp.push(`<text x="${padL + panelW + gap}" y="${tH - 8}" fill="#94a3b8" font-size="9">Outdoor Temp (°C) — Post (solid)</text>`);
+          tempSvg.innerHTML = tp.join('');
+          tempSvg.style.display = 'block';
+        } else {
+          tempSvg.style.display = 'none';
+        }
+        return;
+      }
+
+      // Overlap mode (default): calendar-aligned MM-DD when hasPost, chronological when single-period
+      const useCalendar = hasPost && exp.alignment_mode !== 'elapsed_day';
+      const doyFromKey = (iso) => {
+        const d = new Date(Date.parse(iso));
+        const start = Date.UTC(2020, 0, 1);
+        const cur = Date.UTC(2020, d.getUTCMonth(), d.getUTCDate());
+        return (cur - start) / 86400000;
+      };
+
+      let xPreFn, xPostFn, tickLabels = [];
+      if (hasPost && useCalendar) {
+        const xDay = (iso) => padL + (doyFromKey(iso) / 365) * plotW;
+        xPreFn = xDay;
+        xPostFn = xDay;
+        ['01-01', '03-01', '05-01', '07-01', '09-01', '11-01', '12-31'].forEach(mmdd => {
+          tickLabels.push([padL + (doyFromKey(`2020-${mmdd}T00:00:00Z`) / 365) * plotW, mmdd]);
+        });
+      } else if (hasPost) {
+        const maxLen = Math.max(prePts.length, postPts.length, 2) - 1;
+        xPreFn = (_iso, idx) => padL + (idx / maxLen) * plotW;
+        xPostFn = (_iso, idx) => padL + (idx / maxLen) * plotW;
+        for (let i = 0; i <= 6; i++) {
+          const d = Math.round((maxLen / 6) * i) + 1;
+          tickLabels.push([padL + (i / 6) * plotW, `D${String(d).padStart(3, '0')}`]);
+        }
+      } else {
+        const msList = prePts.map(p => Date.parse(p.timestamp));
+        const bandMs = [];
+        (exp.missing_month_bands || []).forEach(ym => {
+          const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+          bandMs.push(Date.UTC(y, m - 1, 1), Date.UTC(y, m, 0));
+        });
+        preSpans.forEach(s => bandMs.push(Date.parse(s.span_start), Date.parse(s.span_end)));
+        const minT = Math.min(...msList, ...bandMs);
+        const maxT = Math.max(...msList, ...bandMs);
+        const spanT = Math.max(maxT - minT, 86400000);
+        xPreFn = (iso) => padL + ((Date.parse(iso) - minT) / spanT) * plotW;
+        xPostFn = xPreFn;
+        for (let i = 0; i <= 6; i++) {
+          const ms = minT + (spanT / 6) * i;
+          const d = new Date(ms);
+          tickLabels.push([padL + (i / 6) * plotW, `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`]);
+        }
+      }
+
+      const parts = [hatchDef];
+      _appendBandOverlays(parts, xPreFn, padT, plotH, exp.missing_month_bands, preSpans, hasPost ? 'Pre ' : '');
+      if (hasPost) {
+        _appendBandOverlays(parts, xPostFn, padT, plotH, exp.post_missing_month_bands, postSpans, 'Post ');
+      }
+
+      parts.push(`<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#475569"/>`);
+      parts.push(`<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#475569"/>`);
+      for (let i = 0; i <= 4; i++) {
+        const gv = (maxV / 4) * i, gy = yVal(gv);
+        parts.push(`<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+        parts.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="9.5" text-anchor="end">${gv.toFixed(1)}</text>`);
+      }
+
+      // NO delta shading between Pre and Post lines — lines only!
+      _drawPolyline(parts, prePts, xPreFn, yVal, '#38bdf8', '1.8', hasPost ? '6,4' : '', 'observed_value');
+      if (hasPost) {
+        _drawPolyline(parts, postPts, xPostFn, yVal, '#22c55e', '1.8', '', 'observed_value');
+      }
+
+      tickLabels.forEach(([tx, lbl]) => {
+        parts.push(`<text x="${tx.toFixed(1)}" y="${H - 48}" fill="#94a3b8" font-size="9.5" text-anchor="middle">${esc(lbl)}</text>`);
+      });
+
+      parts.push(`<g transform="translate(${padL + plotW / 2}, ${padT + plotH / 2}) rotate(-14)"><text x="0" y="6" fill="#ef4444" fill-opacity="0.28" font-size="22" font-weight="900" text-anchor="middle" letter-spacing="1.5">NOT AUDIT-READY — INSUFFICIENT BASELINE DATA</text></g>`);
+
+      // Row 1 Legend
+      parts.push(`<line x1="${padL}" y1="${H - 28}" x2="${padL + 18}" y2="${H - 28}" stroke="#38bdf8" stroke-width="2"${hasPost ? ' stroke-dasharray="6,4"' : ''}/><text x="${padL + 24}" y="${H - 24}" fill="#cbd5e1" font-size="10">${hasPost ? 'Pre Raw (dashed)' : 'Raw Observed'} (${esc(exp.meter_profile.detected_unit)})</text>`);
+      if (hasPost) {
+        parts.push(`<line x1="${padL + 205}" y1="${H - 28}" x2="${padL + 223}" y2="${H - 28}" stroke="#22c55e" stroke-width="2"/><text x="${padL + 229}" y="${H - 24}" fill="#cbd5e1" font-size="10">Post Raw (solid, NO delta shading)</text>`);
+      }
+      parts.push(`<rect x="${padL + 440}" y="${H - 33}" width="12" height="10" fill="#ef4444" fill-opacity="0.28" stroke="#ef4444"/><text x="${padL + 458}" y="${H - 24}" fill="#fca5a5" font-size="10">Explicit NaN Missing-Month Band</text>`);
+
+      // Row 2 Legend (Section 9 Zero-Dropout categories)
+      parts.push(`<rect x="${padL}" y="${H - 13}" width="12" height="10" fill="url(#hatch-dropout)" stroke="#f97316"/><text x="${padL + 18}" y="${H - 4}" fill="#fed7aa" font-size="10">meter_dropout_zero_filled (nulled)</text>`);
+      parts.push(`<rect x="${padL + 225}" y="${H - 13}" width="12" height="10" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-dasharray="4,2"/><text x="${padL + 243}" y="${H - 4}" fill="#fef08a" font-size="10">suspected_meter_dropout (nulled)</text>`);
+      parts.push(`<rect x="${padL + 455}" y="${H - 13}" width="12" height="10" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-dasharray="2,2"/><text x="${padL + 473}" y="${H - 4}" fill="#99f6e4" font-size="10">valid_seasonal_zero (preserved)</text>`);
+      svg.innerHTML = parts.join('');
+
+      // Synchronized Pre/Post Outdoor Temperature (°C) strip directly underneath
+      if (hasTemp) {
+        const tp = [];
+        tp.push(`<line x1="${padL}" y1="${tPadT + tPlotH}" x2="${W - padR}" y2="${tPadT + tPlotH}" stroke="#475569"/>`);
+        tp.push(`<line x1="${padL}" y1="${tPadT}" x2="${padL}" y2="${tPadT + tPlotH}" stroke="#475569"/>`);
+        for (let i = 0; i <= 2; i++) {
+          const gt = minTemp + (spanTemp / 2) * i, gy = yTemp(gt);
+          tp.push(`<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+          tp.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="8.5" text-anchor="end">${gt.toFixed(0)}°C</text>`);
+        }
+        _drawPolyline(tp, prePts, xPreFn, yTemp, '#38bdf8', '1.4', '5,3', 'temperature_c');
+        if (hasPost) {
+          _drawPolyline(tp, postPts, xPostFn, yTemp, '#22c55e', '1.4', '', 'temperature_c');
+        }
+        tp.push(`<line x1="${padL}" y1="${tH - 10}" x2="${padL + 16}" y2="${tH - 10}" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="5,3"/><text x="${padL + 22}" y="${tH - 7}" fill="#cbd5e1" font-size="9">Pre °C (dashed)</text>`);
+        if (hasPost) {
+          tp.push(`<line x1="${padL + 130}" y1="${tH - 10}" x2="${padL + 146}" y2="${tH - 10}" stroke="#22c55e" stroke-width="1.5"/><text x="${padL + 152}" y="${tH - 7}" fill="#cbd5e1" font-size="9">Post °C (solid)</text>`);
+        }
+        tp.push(`<text x="${W - padR}" y="${tH - 7}" fill="#94a3b8" font-size="9" text-anchor="end">Synchronized Outdoor Temp (°C)</text>`);
+        tempSvg.innerHTML = tp.join('');
+        tempSvg.style.display = 'block';
+      } else {
+        tempSvg.style.display = 'none';
+      }
+    }
+
+    function renderEnergyTempScatter(svgId, points, options = {}) {
+      const svg = document.getElementById(svgId);
+      const showCounterfactual = Boolean(options.showCounterfactual);
+      const unit = options.unit || 'kWh';
+      const valid = (points || []).filter(p =>
+        p.temperature_c !== null && p.temperature_c !== undefined
+        && p.observed_value !== null && p.observed_value !== undefined
+      );
+      if (!valid.length) {
+        svg.innerHTML = `<text x="410" y="140" fill="#94a3b8" font-size="12" text-anchor="middle">No paired energy &amp; temperature observations available.</text>`;
+        return;
+      }
+      const W = svgId === 'audit-scatter' ? 820 : 860, H = 280, padL = 62, padR = 24, padT = 22, padB = 48;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const temps = valid.map(p => p.temperature_c);
+      const vals = valid.map(p => p.observed_value);
+      const cfPts = showCounterfactual
+        ? (points || []).filter(p =>
+            p.period === 'post'
+            && p.temperature_c !== null && p.temperature_c !== undefined
+            && p.counterfactual_value !== null && p.counterfactual_value !== undefined
+          ).sort((a, b) => a.temperature_c - b.temperature_c)
+        : [];
+      const allY = [...vals, ...cfPts.map(p => p.counterfactual_value)];
+      const minT = Math.min(...temps) - 2, maxT = Math.max(...temps) + 2;
+      const spanT = Math.max(maxT - minT, 1);
+      const maxY = Math.max(...allY, 1) * 1.12;
+      const x = t => padL + ((t - minT) / spanT) * plotW;
+      const y = v => padT + plotH - (v / maxY) * plotH;
+
+      const parts = [
+        `<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#475569"/>`,
+        `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#475569"/>`,
+      ];
+      for (let i = 0; i <= 4; i++) {
+        const gv = (maxY / 4) * i, gy = y(gv);
+        parts.push(`<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+        parts.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="9.5" text-anchor="end">${gv.toFixed(1)}</text>`);
+      }
+      for (let i = 0; i <= 5; i++) {
+        const gt = minT + (spanT / 5) * i, gx = x(gt);
+        parts.push(`<text x="${gx}" y="${padT + plotH + 16}" fill="#94a3b8" font-size="9.5" text-anchor="middle">${gt.toFixed(0)}°C</text>`);
+      }
+
+      // Pre points: hollow circles (WCAG 1.4.1 non-color shape encoding)
+      valid.filter(p => p.period === 'pre').forEach(p => {
+        const cx = x(p.temperature_c), cy = y(p.observed_value);
+        parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.6" fill="none" stroke="#38bdf8" stroke-width="1.5"><title>Pre ${esc(p.timestamp)}: ${fmt(p.observed_value)} ${esc(unit)} @ ${fmt(p.temperature_c, 1)} °C</title></circle>`);
+      });
+      // Post points: filled diamonds
+      valid.filter(p => p.period === 'post').forEach(p => {
+        const cx = x(p.temperature_c), cy = y(p.observed_value), r = 3.8;
+        const pts = `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}`;
+        parts.push(`<polygon points="${pts}" fill="#22c55e" fill-opacity="0.85"><title>Post ${esc(p.timestamp)}: ${fmt(p.observed_value)} ${esc(unit)} @ ${fmt(p.temperature_c, 1)} °C</title></polygon>`);
+      });
+
+      // OpenDSM counterfactual curve ONLY in audit-ready mode (zero client-side regression math)
+      if (showCounterfactual && cfPts.length > 1) {
+        const linePts = cfPts.map(p => `${x(p.temperature_c).toFixed(1)},${y(p.counterfactual_value).toFixed(1)}`).join(' ');
+        parts.push(`<polyline fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6,3" points="${linePts}"><title>OpenDSM Counterfactual Curve</title></polyline>`);
+      }
+
+      // Legend
+      parts.push(`<circle cx="${padL + 6}" cy="${H - 12}" r="4" fill="none" stroke="#38bdf8" stroke-width="1.6"/><text x="${padL + 16}" y="${H - 8}" fill="#cbd5e1" font-size="10">Pre Observed (hollow circle)</text>`);
+      parts.push(`<polygon points="${padL + 190},${H - 16} ${padL + 194},${H - 12} ${padL + 190},${H - 8} ${padL + 186},${H - 12}" fill="#22c55e"/><text x="${padL + 200}" y="${H - 8}" fill="#cbd5e1" font-size="10">Post Observed (diamond)</text>`);
+      if (showCounterfactual && cfPts.length > 1) {
+        parts.push(`<line x1="${padL + 360}" y1="${H - 12}" x2="${padL + 380}" y2="${H - 12}" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6,3"/><text x="${padL + 386}" y="${H - 8}" fill="#fde68a" font-size="10">OpenDSM Counterfactual Curve</text>`);
+      } else {
+        parts.push(`<text x="${W - padR}" y="${H - 8}" fill="#fca5a5" font-size="9.5" font-weight="700" text-anchor="end">Raw Scatter — NO regression line</text>`);
+      }
+      svg.innerHTML = parts.join('');
+    }
+
+    function renderAuditComparison(ac) {
+      const partialEl = document.getElementById('partial-reporting-badge');
+      const weatherEl = document.getElementById('audit-weather-bar');
+      const scatterSec = document.getElementById('audit-scatter-section');
+      const t = I18N[currentLocale];
+      if (!ac) {
+        partialEl.style.display = 'none';
+        weatherEl.style.display = 'none';
+        scatterSec.style.display = 'none';
+        return;
+      }
+
+      if (ac.is_partial_reporting_period) {
+        partialEl.innerHTML =
+          `<strong>${esc(t.partialSpanLabel)}: ${esc(ac.reporting_span_days)}d</strong> — `
+          + `${esc(ac.partial_reporting_note || '')} `
+          + `<span class="muted">(${esc(t.noAnnualExtrapolation)})</span>`;
+        partialEl.style.display = 'block';
+      } else {
+        partialEl.style.display = 'none';
+      }
+
+      const preW = ac.pre_weather_summary, postW = ac.post_weather_summary, wc = ac.weather_comparison;
+      if (preW && postW && wc) {
+        weatherEl.innerHTML =
+          `<strong>${esc(t.weatherContextTitle)}</strong>`
+          + `<div class="weather-context-grid">`
+          + `<div><span class="muted">${esc(t.prePeriodTitle)}</span><br/>${esc(preW.period_start)} → ${esc(preW.period_end)}<br/>Mean: <strong>${fmt(preW.mean_temp_c, 1)} °C</strong> (${fmt(preW.min_temp_c, 1)} / ${fmt(preW.max_temp_c, 1)}) · HDD/CDD: <strong>${fmt(preW.hdd_18c, 1)} / ${fmt(preW.cdd_18c, 1)}</strong></div>`
+          + `<div><span class="muted">${esc(t.postPeriodTitle)}</span><br/>${esc(postW.period_start)} → ${esc(postW.period_end)}<br/>Mean: <strong>${fmt(postW.mean_temp_c, 1)} °C</strong> (${fmt(postW.min_temp_c, 1)} / ${fmt(postW.max_temp_c, 1)}) · HDD/CDD: <strong>${fmt(postW.hdd_18c, 1)} / ${fmt(postW.cdd_18c, 1)}</strong></div>`
+          + `<div><span class="muted">${esc(t.shiftPostPreLabel)}</span><br/>Mean Δ: <strong>${esc(formatSigned(wc.mean_temp_delta_c, 1))} °C</strong><br/>${esc(t.hddShiftLabel)}: <strong>${esc(formatSigned(wc.hdd_18c_delta, 1))}</strong> · ${esc(t.cddShiftLabel)}: <strong>${esc(formatSigned(wc.cdd_18c_delta, 1))}</strong></div>`
+          + `</div>`
+          + (wc.summary_note ? `<div class="muted" style="margin-top:6px;">${esc(wc.summary_note)}</div>` : '');
+        weatherEl.style.display = 'block';
+      } else {
+        weatherEl.style.display = 'none';
+      }
+
+      if (Array.isArray(ac.energy_vs_temp_points) && ac.energy_vs_temp_points.length) {
+        scatterSec.style.display = 'block';
+        renderEnergyTempScatter('audit-scatter', ac.energy_vs_temp_points, {
+          showCounterfactual: true,
+          unit: ac.savings && ac.savings.unit ? ac.savings.unit : 'kWh',
+        });
+      } else {
+        scatterSec.style.display = 'none';
+      }
+    }
+
+    function renderExploratory(data) {
+      const exp = data.exploratory_trend;
+      const suff = exp.meter_profile.sufficiency;
+      document.getElementById('status-box').style.display = 'none';
+      document.getElementById('results').style.display = 'none';
+      document.getElementById('exploratory-section').style.display = 'block';
+      document.getElementById('not-audit-banner').textContent = exp.warning_banner;
+      document.getElementById('not-audit-sub-fr').style.display = currentLocale === 'fr' ? 'block' : 'none';
+      document.getElementById('exp-title').textContent = `${data.label} · exploratory raw view`;
+
+      // Explicitly ensure all certified export controls remain disabled in exploratory mode.
+      ['exp-btn-certified-report', 'exp-btn-export-pdf', 'exp-btn-evidence-bundle', 'exp-btn-retscreen'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      });
+
+      const zeroSpans = getZeroDropoutSpans(exp);
+      const dropoutSpans = zeroSpans.filter(s => s.classification !== 'valid_seasonal_zero');
+      const seasonalSpans = zeroSpans.filter(s => s.classification === 'valid_seasonal_zero');
+
+      const kpis = [
+        ['Audit Status', 'NOT AUDIT-READY', 'Insufficient baseline data'],
+        ['Observed Days', `${suff.observed_days} / ${suff.min_required_days}`, 'Required for CalTRACK'],
+        ['Missing Intervals', `${suff.missing_interval_count} (${fmt(suff.missing_interval_pct)}%)`, `${exp.meter_profile.date_start} → ${exp.meter_profile.date_end}`],
+        ['Missing Months', `${(exp.missing_month_bands || []).length}`, 'Explicit missing calendar months'],
+        ['Zero-Dropout Spans', `${dropoutSpans.length}`, `${seasonalSpans.length} valid seasonal zero(s)`],
+        ['Certified Savings', 'WITHHELD', 'Fail-closed guardrail'],
+      ];
+      document.getElementById('exp-kpis').innerHTML = kpis.map(([k, v, sub]) =>
+        `<div class="kpi"><div class="label">${esc(k)}</div><div class="val">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`
+      ).join('');
+
+      document.getElementById('exp-missing-months').innerHTML = (exp.missing_month_bands && exp.missing_month_bands.length)
+        ? exp.missing_month_bands.map(m => `<span class="gap-chip">${esc(m)}</span>`).join('')
+        : '<span class="muted">None detected within expected span</span>';
+
+      // Separate explicit NaN missing-data gaps from zero-dropout gaps
+      const explicitGaps = (exp.date_gaps || []).filter(g => !g.reason || g.reason === 'explicit_missing');
+      document.getElementById('exp-date-gaps').innerHTML = explicitGaps.length
+        ? explicitGaps.map(g => `<span class="gap-chip">${esc(g.gap_start)} → ${esc(g.gap_end)} (${esc(g.missing_days)}d · NaN)</span>`).join('')
+        : '<span class="muted">None</span>';
+
+      document.getElementById('exp-remediation').textContent = exp.remediation_summary;
+
+      document.getElementById('exp-dropout-spans').innerHTML = dropoutSpans.length
+        ? dropoutSpans.map(s =>
+            `<span class="dropout-chip ${esc(s.classification)}" title="${esc(s.evidence)}">${esc(s.classification)}: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d${s.converted_to_null ? ', nulled' : ''})</span>`
+          ).join('')
+        : '<span class="muted">None detected</span>';
+
+      document.getElementById('exp-seasonal-zero-spans').innerHTML = seasonalSpans.length
+        ? seasonalSpans.map(s =>
+            `<span class="dropout-chip valid_seasonal_zero" title="${esc(s.evidence)}">valid_seasonal_zero: ${esc(s.span_start)} → ${esc(s.span_end)} (${esc(s.zero_days)}d, preserved)</span>`
+          ).join('')
+        : '<span class="muted">None detected</span>';
+
+      renderPrePostDataHealthCards(exp);
+      renderExploratoryChart(exp);
+      const scatterPts = [
+        ...(exp.raw_points || []).map(p => ({ period: 'pre', timestamp: p.timestamp, observed_value: p.observed_value, temperature_c: p.temperature_c, counterfactual_value: null })),
+        ...(exp.post_raw_points || []).map(p => ({ period: 'post', timestamp: p.timestamp, observed_value: p.observed_value, temperature_c: p.temperature_c, counterfactual_value: null })),
+      ];
+      renderEnergyTempScatter('exploratory-scatter', scatterPts, {
+        showCounterfactual: false,
+        unit: exp.meter_profile.detected_unit,
+      });
+      renderTrace('exp-trace', data.tool_trace);
+      document.getElementById('exp-raw-json').textContent = JSON.stringify(data, null, 2);
+    }
+
+    function renderSlopeBreak(sb) {
+      const card = document.getElementById('slope-break-card');
+      if (!sb || !sb.detected) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      document.getElementById('slope-break-body').textContent =
+        `${sb.diagnostic_note} (Flag-only diagnostic: verified OpenDSM savings are never altered.)`;
+      document.getElementById('slope-break-meta').innerHTML =
+        `<div><span class="muted">Threshold</span><br/><strong>${fmt(sb.threshold_temp_c, 1)} °C</strong></div>`
+        + `<div><span class="muted">Cold Obs (&lt; threshold)</span><br/><strong>${esc(sb.cold_observation_count)}</strong></div>`
+        + `<div><span class="muted">Warm Slope</span><br/><strong>${fmt(sb.warm_slope_kwh_per_c)} kWh/°C</strong></div>`
+        + `<div><span class="muted">Cold Slope</span><br/><strong>${fmt(sb.cold_slope_kwh_per_c)} kWh/°C</strong></div>`
+        + `<div><span class="muted">Slope Ratio</span><br/><strong>${fmt(sb.slope_ratio)}×</strong></div>`
+        + `<div><span class="muted">Breakpoint</span><br/><strong>${sb.breakpoint_temp_c !== null && sb.breakpoint_temp_c !== undefined ? fmt(sb.breakpoint_temp_c, 1) + ' °C' : '—'}</strong></div>`;
+    }
+
+    function renderDualFuel(df) {
+      const sec = document.getElementById('dual-fuel-section');
+      if (!df) {
+        sec.style.display = 'none';
+        return;
+      }
+      sec.style.display = 'block';
+      const cur = df.currency || 'USD';
+      document.getElementById('df-currency-pill').textContent = cur;
+      const items = [
+        ['Net Counterfactual', `${fmt(df.net_counterfactual_kwh)} kWh`, 'Electricity + Natural Gas'],
+        ['Net Actual', `${fmt(df.net_actual_kwh)} kWh`, `${esc(df.reporting_start)} → ${esc(df.reporting_end)}`],
+        ['Net Avoided', `${fmt(df.net_avoided_kwh)} kWh`, `${fmt(df.net_savings_pct)}% net savings`],
+        ['Net Cost Saved', df.net_cost_saved !== null && df.net_cost_saved !== undefined ? `${esc(cur)} ${fmt(df.net_cost_saved)}` : '—', 'Combined fuel bill impact'],
+        ['Net CO₂e Saved', df.net_co2_saved_kg !== null && df.net_co2_saved_kg !== undefined ? `${fmt(df.net_co2_saved_kg)} kg` : '—', 'Combined site emissions'],
+      ];
+      document.getElementById('df-kpis').innerHTML = items.map(([k, v, sub]) =>
+        `<div class="kpi"><div class="label">${esc(k)}</div><div class="val">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`
+      ).join('');
+
+      const rows = [
+        ['Electricity', df.electricity_savings],
+        ['Natural Gas', df.gas_savings],
+      ];
+      document.querySelector('#df-table tbody').innerHTML = rows.map(([label, s]) =>
+        `<tr><td>${esc(label)}</td><td>${fmt(s.counterfactual_kwh)}</td><td>${fmt(s.actual_kwh)}</td>`
+        + `<td>${fmt(s.avoided_kwh)}</td><td>${fmt(s.savings_pct)}%</td>`
+        + `<td>${s.cost_saved !== null && s.cost_saved !== undefined ? esc(cur) + ' ' + fmt(s.cost_saved) : '—'}</td>`
+        + `<td>${s.co2_saved_kg !== null && s.co2_saved_kg !== undefined ? fmt(s.co2_saved_kg) : '—'}</td></tr>`
+      ).join('');
+    }
+
+    function renderManualNraAppendix(entries) {
+      const sec = document.getElementById('nra-manual-section');
+      if (!entries || !entries.length) {
+        sec.style.display = 'none';
+        return;
+      }
+      sec.style.display = 'block';
+      document.querySelector('#nra-manual-table tbody').innerHTML = entries.map(e =>
+        `<tr><td>${esc(e.event_date)}${e.end_date ? ' → ' + esc(e.end_date) : ''}</td>`
+        + `<td><code>${esc(e.category)}</code></td><td>${esc(e.description)}</td>`
+        + `<td>${esc(e.reported_by || '—')}</td><td>${esc(e.estimated_impact_note || '—')}</td></tr>`
+      ).join('');
+    }
+
+    function renderChart(rows) {
+      const svg = document.getElementById('chart');
+      if (!rows.length) { svg.innerHTML = ''; return; }
+      const W = 820, H = 260, padL = 62, padR = 20, padT = 20, padB = 46;
+      const maxV = Math.max(...rows.flatMap(r => [r.counterfactual_kwh, r.actual_kwh]), 1) * 1.12;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const bw = Math.max(4, (plotW / rows.length) * 0.36);
+      const y = v => padT + plotH - (v / maxV) * plotH;
+      const parts = [`<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#475569"/>`];
+      parts.push(`<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#475569"/>`);
+      for (let i = 0; i <= 4; i++) {
+        const gv = (maxV / 4) * i;
+        const gy = y(gv);
+        parts.push(`<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1e293b"/>`);
+        parts.push(`<text x="${padL - 6}" y="${gy + 4}" fill="#94a3b8" font-size="10" text-anchor="end">${Math.round(gv).toLocaleString()}</text>`);
+      }
+      rows.forEach((r, idx) => {
+        const cx = padL + (idx + 0.5) * (plotW / rows.length);
+        const h1 = Math.max(0, padT + plotH - y(r.counterfactual_kwh));
+        const h2 = Math.max(0, padT + plotH - y(r.actual_kwh));
+        parts.push(`<rect x="${cx - bw - 1}" y="${y(r.counterfactual_kwh)}" width="${bw}" height="${h1}" fill="#38bdf8" rx="2"/>`);
+        parts.push(`<rect x="${cx + 1}" y="${y(r.actual_kwh)}" width="${bw}" height="${h2}" fill="#22c55e" rx="2"/>`);
+        parts.push(`<text x="${cx}" y="${H - 26}" fill="#94a3b8" font-size="9" text-anchor="middle">${esc(r.period_start.slice(0, 7))}</text>`);
+      });
+      parts.push(`<rect x="${padL}" y="${H - 14}" width="10" height="10" fill="#38bdf8" rx="2"/><text x="${padL + 14}" y="${H - 5}" fill="#cbd5e1" font-size="11">Counterfactual Baseline (kWh)</text>`);
+      parts.push(`<rect x="${padL + 200}" y="${H - 14}" width="10" height="10" fill="#22c55e" rx="2"/><text x="${padL + 214}" y="${H - 5}" fill="#cbd5e1" font-size="11">Actual Consumption (kWh)</text>`);
+      svg.innerHTML = parts.join('');
+    }
+
+    function renderNre(nre, rows) {
+      const sec = document.getElementById('nre-section');
+      if (!nre) { sec.style.display = 'none'; return; }
+      sec.style.display = 'block';
+      const pill = document.getElementById('nre-pill');
+      const cps = nre.change_points || [];
+      pill.textContent = cps.length ? `${cps.length} Change Point(s)` : 'No NRE Detected';
+      pill.className = 'pill ' + (cps.length ? 'warn' : 'pass');
+      document.getElementById('nre-summary').textContent =
+        `${nre.method} · n=${nre.n_observations} · penalty=${fmt(nre.penalty_value)} · min_segment=${nre.min_segment_size} — ${nre.diagnostic_summary}`;
+
+      const svg = document.getElementById('nre-chart');
+      if (rows && rows.length) {
+        const W = 820, H = 230, padL = 62, padR = 20, padT = 22, padB = 42;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const residuals = rows.map(r => r.actual_kwh - r.counterfactual_kwh);
+        const maxAbs = Math.max(...residuals.map(Math.abs), 1) * 1.2;
+        const y = v => padT + plotH / 2 - (v / maxAbs) * (plotH / 2);
+        const y0 = y(0);
+        const bw = Math.max(5, (plotW / rows.length) * 0.55);
+        const parts = [`<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#64748b"/>`];
+        parts.push(`<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#475569"/>`);
+        [-maxAbs, 0, maxAbs].forEach(gv => {
+          parts.push(`<text x="${padL - 6}" y="${y(gv) + 4}" fill="#94a3b8" font-size="9.5" text-anchor="end">${Math.round(gv).toLocaleString()}</text>`);
+        });
+        rows.forEach((r, idx) => {
+          const val = residuals[idx];
+          const cx = padL + (idx + 0.5) * (plotW / rows.length);
+          const top = val >= 0 ? y(val) : y0;
+          const bh = Math.max(1, Math.abs(y(val) - y0));
+          parts.push(`<rect x="${cx - bw / 2}" y="${top}" width="${bw}" height="${bh}" fill="${val >= 0 ? '#ef4444' : '#22c55e'}" fill-opacity="0.78" rx="1.5"><title>${esc(r.period_start)}: residual ${fmt(val)}</title></rect>`);
+          parts.push(`<text x="${cx}" y="${H - 22}" fill="#94a3b8" font-size="8.5" text-anchor="middle">${esc(r.period_start.slice(0, 7))}</text>`);
+        });
+        const sevColors = { low: '#f59e0b', moderate: '#f97316', high: '#ef4444' };
+        const minMs = Date.parse(rows[0].period_start);
+        const maxMs = Math.max(Date.parse(rows[rows.length - 1].period_end), minMs + 86400000);
+        cps.forEach(cp => {
+          const ratio = Math.min(1, Math.max(0, (Date.parse(cp.change_date) - minMs) / (maxMs - minMs)));
+          const cx = padL + ratio * plotW;
+          const color = sevColors[cp.severity] || '#ef4444';
+          parts.push(`<line x1="${cx}" y1="${padT}" x2="${cx}" y2="${padT + plotH}" stroke="${color}" stroke-width="2" stroke-dasharray="4,3"/>`);
+          parts.push(`<text x="${cx + 4}" y="${padT + 12}" fill="${color}" font-size="9" font-weight="700">${esc(cp.change_date)} (z=${fmt(cp.z_score)})</text>`);
+        });
+        svg.innerHTML = parts.join('');
+      } else {
+        svg.innerHTML = '';
+      }
+
+      document.getElementById('nre-cards').innerHTML = cps.map((cp, idx) =>
+        `<details class="nre-card"${idx === 0 ? ' open' : ''}>`
+        + `<summary><span>Change Point: ${esc(cp.change_date)} (${esc(cp.segment_start)} → ${esc(cp.segment_end)})</span>`
+        + `<span><span class="pill ${esc(cp.severity)}">${esc(cp.severity)}</span> · z=${fmt(cp.z_score)} · Δ=${fmt(cp.mean_shift)}</span></summary>`
+        + `<div class="nre-meta">`
+        + `<div><span class="muted">Pre Mean Residual</span><br/><strong>${fmt(cp.pre_mean_residual)}</strong></div>`
+        + `<div><span class="muted">Post Mean Residual</span><br/><strong>${fmt(cp.post_mean_residual)}</strong></div>`
+        + `<div><span class="muted">Mean Shift</span><br/><strong>${fmt(cp.mean_shift)}</strong></div>`
+        + `<div><span class="muted">z-score</span><br/><strong>${fmt(cp.z_score)}</strong></div>`
+        + `</div>`
+        + `<div class="muted" style="margin-top:8px;">${esc(cp.explanation)}</div>`
+        + `</details>`
+      ).join('');
+    }
+
+    function renderResult(data, datasetId = null) {
+      const box = document.getElementById('status-box');
+      const sec = document.getElementById('results');
+      const expSec = document.getElementById('exploratory-section');
+      document.getElementById('export-status').style.display = 'none';
+
+      if (!data.ok && data.exploratory_trend) {
+        lastAuditResult = null;
+        lastExploratoryData = data;
+        lastDatasetId = null;
+        renderExploratory(data);
+        return;
+      }
+
+      lastExploratoryData = null;
+      expSec.style.display = 'none';
+      if (!data.ok) {
+        lastAuditResult = null;
+        lastDatasetId = null;
+        box.style.display = 'block';
+        box.className = 'error';
+        box.textContent = data.error_message || 'Verification failed.';
+        sec.style.display = 'none';
+        return;
+      }
+
+      lastAuditResult = data;
+      lastDatasetId = datasetId;
+      box.style.display = 'none';
+      sec.style.display = 'block';
+
+      // Optional white-label branding header (strict hex validation before CSS assignment)
+      const brandBar = document.getElementById('brand-bar');
+      if (data.branding && data.branding.firm_name) {
+        const accent = (data.branding.accent_color_hex && HEX_RE.test(data.branding.accent_color_hex))
+          ? data.branding.accent_color_hex : '#38bdf8';
+        brandBar.style.borderLeftColor = accent;
+        brandBar.innerHTML = `<strong>${esc(data.branding.firm_name)}</strong>`
+          + (data.branding.auditor_name ? ` · ${esc(data.branding.auditor_name)}` : '')
+          + (data.branding.auditor_contact ? ` · <span class="muted">${esc(data.branding.auditor_contact)}</span>` : '');
+        brandBar.style.display = 'block';
+      } else {
+        brandBar.style.display = 'none';
+      }
+
+      document.getElementById('res-title').textContent = `${data.label} · weather: ${data.weather_source}`;
+      const fit = data.goodness_of_fit, sav = data.savings;
+      const pill = document.getElementById('g14-pill');
+      pill.textContent = fit.passes_ashrae_g14 ? 'ASHRAE G14 PASS' : 'ASHRAE G14 FAIL';
+      pill.className = 'pill ' + (fit.passes_ashrae_g14 ? 'pass' : 'fail');
+
+      const cur = sav.currency || 'USD';
+      const items = [
+        ['Avoided Energy', `${fmt(sav.avoided_kwh)} ${sav.unit}`, `${fmt(sav.savings_pct)}% vs. baseline`],
+        ['Uncertainty (±)', `${fmt(sav.uncertainty_pct)}%`, `${fmt(sav.confidence_level * 100, 0)}% confidence`],
+        ['Counterfactual', `${fmt(sav.counterfactual_kwh)} ${sav.unit}`, `Actual: ${fmt(sav.actual_kwh)} ${sav.unit}`],
+        ['Cost Saved', sav.cost_saved !== null ? `${cur} ${fmt(sav.cost_saved)}` : '—', sav.tariff_id ? `Tariff: ${sav.tariff_id}` : (sav.rate_per_kwh !== null ? `${cur} ${fmt(sav.rate_per_kwh)}/${sav.unit}` : '')],
+        ['CO₂ Saved', sav.co2_saved_kg !== null ? `${fmt(sav.co2_saved_kg)} kg` : '—', sav.emission_factor_metadata ? `${sav.emission_factor_metadata.source} ${sav.emission_factor_metadata.region_code}` : ''],
+        ['CV(RMSE) / NMBE / R²', `${fmt(fit.cv_rmse)}% / ${fmt(fit.nmbe)}% / ${fmt(fit.r_squared, 3)}`, `n=${fit.n_observations}`],
+      ];
+      document.getElementById('kpis').innerHTML = items.map(([k, v, sub]) =>
+        `<div class="kpi"><div class="label">${esc(k)}</div><div class="val">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`
+      ).join('');
+
+      const prov = document.getElementById('provenance-box');
+      const provParts = [];
+      if (sav.tariff_id) {
+        provParts.push(`<strong>Tariff:</strong> ${esc(sav.tariff_id)} (energy: ${sav.energy_cost_saved !== null ? esc(cur) + ' ' + fmt(sav.energy_cost_saved) : '—'}, demand: ${sav.demand_cost_saved !== null ? esc(cur) + ' ' + fmt(sav.demand_cost_saved) : '—'})`);
+      }
+      if (sav.emission_factor_metadata) {
+        const ef = sav.emission_factor_metadata;
+        provParts.push(`<strong>Emission Factor:</strong> ${esc(ef.source)} ${esc(ef.edition)} (${esc(ef.region_code)}, ${esc(ef.effective_year)}, ${esc(ef.factor_basis || 'average')}) — ${esc(ef.kg_co2e_per_kwh)} kg CO₂e/${esc(sav.unit)}`);
+      }
+      if (provParts.length) {
+        prov.innerHTML = provParts.join(' &nbsp;|&nbsp; ');
+        prov.style.display = 'block';
+      } else {
+        prov.style.display = 'none';
+      }
+
+      renderAuditComparison(data.audit_comparison || null);
+      renderSlopeBreak(data.slope_break_diagnostic || sav.slope_break_diagnostic || null);
+      renderDualFuel(data.dual_fuel_summary || null);
+      renderChart(sav.monthly_comparison || []);
+      renderNre(data.nre_result, sav.monthly_comparison || []);
+      renderManualNraAppendix(data.manual_nra_entries || sav.manual_nra_entries || []);
+      document.querySelector('#monthly-table tbody').innerHTML = (sav.monthly_comparison || []).map(r =>
+        `<tr><td>${esc(r.period_start)} → ${esc(r.period_end)}</td><td>${fmt(r.counterfactual_kwh)}</td><td>${fmt(r.actual_kwh)}</td><td>${fmt(r.avoided_kwh)}</td></tr>`
+      ).join('');
+      renderTrace('trace', data.tool_trace);
+      document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
+    }
+
+    function buildExportPayload(extra = {}) {
+      const branding = collectBranding();
+      const nraEntries = collectManualNraEntries();
+      const base = lastDatasetId
+        ? {
+            dataset_id: lastDatasetId,
+            rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
+            co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
+          }
+        : { run_result: lastAuditResult };
+      return Object.assign(base, {
+        locale: currentLocale,
+        branding: branding,
+        manual_nra_entries: nraEntries.length ? nraEntries : (lastAuditResult?.manual_nra_entries || []),
+      }, extra);
+    }
+
+    async function triggerDownload(endpoint, filename, extra = {}, btnId = null) {
+      const statusEl = document.getElementById('export-status');
+      const btn = btnId ? document.getElementById(btnId) : null;
+      if (!lastAuditResult) return;
+      if (btn) btn.disabled = true;
+      statusEl.style.display = 'block';
+      statusEl.textContent = `Generating ${filename}...`;
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildExportPayload(extra)),
+        });
+        if (!resp.ok) {
+          let detail = resp.statusText;
+          try {
+            const err = await resp.json();
+            detail = err.error_message || detail;
+          } catch (_e) { /* ignore */ }
+          statusEl.textContent = `Export refused (${resp.status}): ${detail}`;
+          return;
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        statusEl.textContent = `Downloaded ${filename}.`;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    const safeSlug = () => (lastDatasetId || 'meter-audit-report').replace(/[^A-Za-z0-9_-]/g, '-');
+
+    document.getElementById('export-pdf-btn').onclick = () =>
+      triggerDownload('/api/export/pdf', `${safeSlug()}.pdf`, {}, 'export-pdf-btn');
+    document.getElementById('export-bundle-btn').onclick = () =>
+      triggerDownload('/api/export/evidence-bundle', `${safeSlug()}-evidence-bundle.zip`, {}, 'export-bundle-btn');
+    document.getElementById('export-retscreen-csv-btn').onclick = () =>
+      triggerDownload('/api/export/retscreen', `${safeSlug()}-retscreen.csv`, { format: 'csv' }, 'export-retscreen-csv-btn');
+    document.getElementById('export-retscreen-xlsx-btn').onclick = () =>
+      triggerDownload('/api/export/retscreen', `${safeSlug()}-retscreen.xlsx`, { format: 'xlsx' }, 'export-retscreen-xlsx-btn');
+
+    document.getElementById('run-preset').onclick = async () => {
+      const btn = document.getElementById('run-preset');
+      const dsId = document.getElementById('preset').value;
+      btn.disabled = true;
+      try {
+        const resp = await fetch('/api/run/preset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dataset_id: dsId,
+            rate_per_kwh: document.getElementById('rate').value ? Number(document.getElementById('rate').value) : null,
+            co2_factor_kg_per_kwh: document.getElementById('co2').value ? Number(document.getElementById('co2').value) : null,
+            locale: currentLocale,
+            branding: collectBranding(),
+            manual_nra_entries: collectManualNraEntries(),
+          }),
+        });
+        renderResult(await resp.json(), dsId);
+      } finally { btn.disabled = false; }
+    };
+
+    document.getElementById('upload-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      if (document.getElementById('rate').value) fd.append('rate_per_kwh', document.getElementById('rate').value);
+      if (document.getElementById('co2').value) fd.append('co2_factor_kg_per_kwh', document.getElementById('co2').value);
+      fd.set('locale', currentLocale);
+      const branding = collectBranding();
+      if (branding) fd.set('branding_json', JSON.stringify(branding));
+      const nraEntries = collectManualNraEntries();
+      if (nraEntries.length) fd.set('manual_nra_entries', JSON.stringify(nraEntries));
+      const submitBtn = document.getElementById('wiz-submit');
+      submitBtn.disabled = true;
+      try {
+        const resp = await fetch('/api/run/upload', { method: 'POST', body: fd });
+        renderResult(await resp.json(), null);
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+
+    // Wire wizard controls & locale toggle
+    document.querySelectorAll('#locale-toggle button').forEach(btn => {
+      btn.onclick = () => setLocale(btn.dataset.locale);
+    });
+    document.getElementById('wiz-locale').onchange = (e) => setLocale(e.target.value);
+    document.querySelectorAll('.wizard-step-btn').forEach(btn => {
+      btn.onclick = () => setWizardStep(Number(btn.dataset.step));
+    });
+    document.getElementById('wiz-prev').onclick = () => setWizardStep(currentStep - 1);
+    document.getElementById('wiz-next').onclick = () => setWizardStep(currentStep + 1);
+    document.getElementById('add-nra-btn').onclick = addNraRow;
+    document.getElementById('wiz-fuel').onchange = (e) => {
+      document.getElementById('gas-files-row').style.display = e.target.value === 'dual_fuel' ? 'grid' : 'none';
+    };
+    document.querySelectorAll('#exp-view-toggle button').forEach(btn => {
+      btn.onclick = () => setExpViewMode(btn.dataset.mode);
+    });
+
+    loadPresets();
+    loadTariffsAndRegions();
+  </script>
+</body>
+</html>

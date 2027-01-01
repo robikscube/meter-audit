@@ -41,7 +41,7 @@ from modules.reporting import (
     export_executive_pdf,
 )
 
-_INDEX_HTML_PATH = Path(__file__).resolve().parent / "index.html"
+_INDEX_HTML_PATH = Path(__file__).resolve().parent / "index_v2.2_outdated.html"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _CANADIAN_POSTAL_RE = re.compile(r"^[A-Za-z]\d[A-Za-z](?:[ -]?\d[A-Za-z]\d)?$")
