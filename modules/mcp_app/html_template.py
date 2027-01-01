@@ -1027,6 +1027,9 @@ _BOARD_JS = r"""
     "ui/message": true,
     "tools/call": true
   };
+  var ALLOWED_NOTIFICATIONS = {
+    "ui/notifications/initialized": true
+  };
 
   var I18N = {
     en: {
@@ -1445,6 +1448,17 @@ _BOARD_JS = r"""
     if (safeCtx.displayMode === "inline" || safeCtx.displayMode === "fullscreen") {
       state.displayMode = safeCtx.displayMode;
       render();
+    }
+  }
+
+  function sendJsonRpcNotification(method, params) {
+    if (!ALLOWED_NOTIFICATIONS[method]) return;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ jsonrpc: "2.0", method: method, params: params || {} }, "*");
+      }
+    } catch (err) {
+      // Host bridge unavailable; ignore notification failures.
     }
   }
 
@@ -3995,6 +4009,7 @@ _BOARD_JS = r"""
     appInfo: { name: "meter-audit-review-board", version: "2.8.0" },
     appCapabilities: {}
   }).then(function (res) {
+    sendJsonRpcNotification("ui/notifications/initialized", {});
     if (res && (res.hostContext || res.hostInfo)) {
       applyHostContext(res.hostContext, res.hostInfo);
     }
